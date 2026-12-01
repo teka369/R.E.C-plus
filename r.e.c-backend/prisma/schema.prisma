@@ -1,13 +1,14 @@
 generator client {
+  // Prisma 7 también ofrece el generador `prisma-client`, pero emite ESM.
+  // Este backend y sus scripts de mantenimiento siguen en CommonJS.
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider  = "postgresql"
-  // Neon: URL con -pooler y ?sslmode=require (runtime de Render).
-  url       = env("DATABASE_URL")
-  // Neon: URL directa, sin pooler. Prisma migrate deploy usa esta.
-  directUrl = env("DATABASE_DIRECT_URL")
+  provider = "postgresql"
+  // Prisma 7: las URLs ya no van en el schema.
+  // Migraciones: DATABASE_DIRECT_URL en prisma.config.ts.
+  // Runtime: DATABASE_URL, vía @prisma/adapter-pg.
 }
 
 enum Role {

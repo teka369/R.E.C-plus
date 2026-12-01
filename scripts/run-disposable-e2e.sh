@@ -29,12 +29,12 @@ export E2E_BASE_URL="${E2E_BASE_URL:-http://127.0.0.1:3000}"
 export E2E_FIXTURE="${E2E_FIXTURE:-$root/r.e.c-backend/test/e2e/.generated/fixture.json}"
 
 cd "$root/r.e.c-backend"
-npx ts-node --project test/e2e/tsconfig.seed.json test/e2e/run-e2e-guard.ts
-npx prisma generate
-npx prisma migrate deploy
-NODE_ENV=test npm run test:e2e
-npm run seed:e2e
-npm run build
+pnpm exec ts-node --project test/e2e/tsconfig.seed.json test/e2e/run-e2e-guard.ts
+pnpm exec prisma generate
+pnpm exec prisma migrate deploy
+NODE_ENV=test pnpm run test:e2e
+pnpm run seed:e2e
+pnpm run build
 
 log="${TMPDIR:-/tmp}/recedu-e2e-backend.log"
 NODE_ENV=test node dist/main.js > "$log" 2>&1 &
@@ -64,4 +64,4 @@ if [ "$ready" -ne 1 ]; then
 fi
 
 cd "$root/r.e.c-frontend"
-npm run test:e2e
+pnpm run test:e2e

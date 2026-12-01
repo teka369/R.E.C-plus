@@ -73,7 +73,21 @@ function postLogoutRedirectPath(): string {
   return "/login";
 }
 
+function isProtectedClientPath(): boolean {
+  if (typeof window === "undefined") return false;
+  const p = window.location.pathname;
+  return (
+    p.startsWith("/secretaria") ||
+    p.startsWith("/docente") ||
+    p.startsWith("/estudiante") ||
+    p.startsWith("/super-admin") ||
+    p.startsWith("/profile")
+  );
+}
+
 function redirectToLogin() {
+  // Una página pública no debe ir al login porque un aviso global recibió 401.
+  if (!isProtectedClientPath()) return;
   const target = postLogoutRedirectPath();
   const targetPath = target.split("?")[0];
   fetch("/api/auth/session", { method: "DELETE" })

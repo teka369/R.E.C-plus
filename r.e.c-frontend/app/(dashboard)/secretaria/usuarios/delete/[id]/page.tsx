@@ -34,13 +34,11 @@ export default function DeleteUsuarioPage() {
 
   return (
     <section className="sec-page space-y-5">
-      <div className="sec-hero">
-        <div>
-          <h2 className="sec-title">Eliminar Usuario #{id}</h2>
-          <p className="sec-subtitle">Confirmación segura para evitar eliminaciones accidentales de cuentas institucionales.</p>
-        </div>
-        <span className="sec-chip">Acción crítica</span>
-      </div>
+      <header className="border-b border-rec-border-default pb-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
+        <h1 className="sec-title mt-1">{user ? `Eliminar a ${user.nombres} ${user.apellidos}` : "Eliminar cuenta"}</h1>
+        <p className="sec-subtitle max-w-2xl">Esta acción quita el acceso. No se deshace desde esta pantalla.</p>
+      </header>
       {loading && <p className="text-sm text-rec-text-muted">Cargando usuario...</p>}
       {error && <p className="text-sm text-rec-danger-text">{error}</p>}
       {!loading && !error && !user ? (

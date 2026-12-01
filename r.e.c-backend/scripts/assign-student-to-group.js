@@ -1,7 +1,7 @@
 // Script para asignar un estudiante a un grupo y verificar la asignación
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('./create-prisma-client');
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function assignAndVerify() {
   try {

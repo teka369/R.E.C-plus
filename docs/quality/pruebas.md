@@ -1,23 +1,31 @@
 # Pruebas
 
-Entorno de referencia: Node.js 26. La integración y el E2E usan PostgreSQL 15 local y Redis 7. No apuntan a una base remota.
+Entorno de referencia: Node.js 26 y pnpm 12. La integración y el E2E usan PostgreSQL 15 local y Redis 7. No apuntan a una base remota.
+
+> Node.js 26 ya no incluye Corepack. Instala pnpm con `npm install -g pnpm@12.25.1`. En Node 24, si `pnpm` no está en PATH, usa `corepack pnpm` con los mismos argumentos.
 
 ## Backend
 
+Instala el workspace desde la raíz antes de ejecutar las pruebas:
+
+```bash
+pnpm install --frozen-lockfile
+```
+
 ```bash
 cd r.e.c-backend
-npm run lint
-npm run test:unit
-npm run test:cov
-npm run build
-npx prisma validate
+pnpm run lint
+pnpm run test:unit
+pnpm run test:cov
+pnpm run build
+pnpm exec prisma validate
 ```
 
 Integración, con `DATABASE_URL` apuntando a una base de prueba vacía (en CI, `recedu_test`):
 
 ```bash
-npx prisma migrate deploy
-npm run test:integration
+pnpm exec prisma migrate deploy
+pnpm run test:integration
 ```
 
 No uses `--forceExit`. Si Jest no termina, hay un handle abierto.
@@ -37,9 +45,9 @@ export JWT_AUDIENCE=recedu-ci
 bash scripts/run-disposable-e2e.sh
 ```
 
-Ese script aplica migraciones, corre el E2E de Nest, siembra los usuarios y levanta el backend en `127.0.0.1:4000` antes de Playwright. Chromium debe estar instalado (`npx playwright install chromium` en `r.e.c-frontend`).
+Ese script aplica migraciones, corre el E2E de Nest, siembra los usuarios y levanta el backend en `127.0.0.1:4000` antes de Playwright. Chromium debe estar instalado (`pnpm exec playwright install chromium` en `r.e.c-frontend`).
 
-El seed (`npm run seed:e2e` en el backend) borra y recrea la institución `e2e-recedu`. Las contraseñas pasan por bcrypt con 12 rondas, el mismo coste que el alta de usuarios. El fixture queda en `r.e.c-backend/test/e2e/.generated/fixture.json` y no se versiona. No hay cuentas de ejemplo en el código de Playwright: si falta el fixture, el login real falla.
+El seed (`pnpm run seed:e2e` en el backend) borra y recrea la institución `e2e-recedu`. Las contraseñas pasan por bcrypt con 12 rondas, el mismo coste que el alta de usuarios. El fixture queda en `r.e.c-backend/test/e2e/.generated/fixture.json` y no se versiona. No hay cuentas de ejemplo en el código de Playwright: si falta el fixture, el login real falla.
 
 Usuarios sembrados, todos con la misma contraseña de prueba del fixture:
 

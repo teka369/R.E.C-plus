@@ -34,12 +34,12 @@ export default function EstudianteLigasPage() {
       setError(null);
       try {
         const studentGroup = await academicApi.getStudentGroup(studentId);
-        setGroupName(studentGroup?.group.nombre ?? "");
-        setGradeName(studentGroup?.group.grade?.nombre ?? "");
-        setCurrentGroupId(studentGroup?.group.id ?? null);
+        setGroupName(studentGroup?.group?.nombre ?? "");
+        setGradeName(studentGroup?.group?.grade?.nombre ?? "");
+        setCurrentGroupId(studentGroup?.group?.id ?? null);
 
-        const groupId = studentGroup?.group.id;
-        const gradeId = studentGroup?.group.grade?.id;
+        const groupId = studentGroup?.group?.id;
+        const gradeId = studentGroup?.group?.grade?.id;
         if (!groupId) {
           setStats(null);
           setRanking([]);
@@ -108,25 +108,23 @@ export default function EstudianteLigasPage() {
   return (
     <>
       <div className="max-w-5xl mx-auto px-3 sm:px-4 lg:px-6 pt-4 sm:pt-6">
-        <div
-          id="tour-est-lig-header"
-          className="rounded-2xl border p-4 sm:p-6 text-rec-text-on-media"
-          style={{
-            borderColor: "var(--rec-soft)",
-            background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))",
-          }}
-        >
-          <h1 className="text-2xl font-bold">Ligas</h1>
-          <p className="text-rec-text-on-media/90 mt-1 text-sm">
-            Vista general de rendimiento, asistencia y comparativo de tu grupo.
+        <header id="tour-est-lig-header" className="border-b border-rec-border-default pb-5">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi aprendizaje</p>
+          <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Ligas</h1>
+          <p className="mt-1 text-sm text-rec-text-muted">
+            {groupName
+              ? "Rendimiento calculado con los datos cargados de tu grupo."
+              : "Todavía no tienes grupo. No hay ranking que mostrar."}
           </p>
-        </div>
+        </header>
       </div>
 
       <div className="max-w-5xl mx-auto px-3 sm:px-4 lg:px-6 py-4 sm:py-6 space-y-6">
-        <div className="bg-rec-info-bg border border-rec-info-border rounded-xl p-4 text-xs text-rec-info-text">
-          Este ranking se calcula automáticamente con datos reales de gestión académica y módulos relacionados.
-        </div>
+        {groupName ? (
+          <p className="text-sm text-rec-text-muted">
+            El ranking sale de la gestión académica cargada. Si no hay notas, no hay posiciones.
+          </p>
+        ) : null}
 
         <div id="tour-est-lig-grupo" className="bg-rec-bg-elevated border border-rec-border-default rounded-xl p-4 shadow-sm">
           <p className="text-sm text-rec-text-secondary">
@@ -140,29 +138,9 @@ export default function EstudianteLigasPage() {
 
         {!loading && !error && (
           <>
-            <div id="tour-est-lig-posicion" className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <article className="bg-rec-bg-elevated border border-rec-border-default rounded-xl shadow-sm p-4">
-                <p className="text-xs text-rec-text-subtle">Posición de tu grupo</p>
-                <p className="text-2xl font-bold text-rec-text-primary mt-1">
-                  {currentPosition ? `#${currentPosition}` : "N/A"}
-                </p>
-                <p className="text-xs text-rec-text-subtle mt-1">de {ranking.length || 0} grupos</p>
-              </article>
-              <article className="bg-rec-bg-elevated border border-rec-border-default rounded-xl shadow-sm p-4">
-                <p className="text-xs text-rec-text-subtle">Puntaje global</p>
-                <p className="text-2xl font-bold text-rec-success-text mt-1">
-                  {currentScore != null ? currentScore.toFixed(1) : "N/A"}
-                </p>
-                <p className="text-xs text-rec-text-subtle mt-1">escala de 0 a 100</p>
-              </article>
-              <article className="bg-rec-bg-elevated border border-rec-border-default rounded-xl shadow-sm p-4">
-                <p className="text-xs text-rec-text-subtle">Brecha con el líder</p>
-                <p className="text-2xl font-bold text-rec-warning-text mt-1">
-                  {gapToLeader != null ? `${gapToLeader.toFixed(1)} pts` : "N/A"}
-                </p>
-                <p className="text-xs text-rec-text-subtle mt-1">menos es mejor</p>
-              </article>
-            </div>
+            <p id="tour-est-lig-posicion" className="text-sm text-rec-text-secondary">
+              Posición {currentPosition ? `#${currentPosition}` : "sin dato"} de {ranking.length || 0} · puntaje {currentScore != null ? currentScore.toFixed(1) : "sin dato"} · brecha {gapToLeader != null ? `${gapToLeader.toFixed(1)} pts` : "sin dato"}
+            </p>
 
             <div id="tour-est-lig-stats" className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <StatCard

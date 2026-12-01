@@ -53,13 +53,11 @@ export default function EditUsuarioPage() {
 
   return (
     <section className="sec-page space-y-5">
-      <div className="sec-hero">
-        <div>
-          <h2 className="sec-title">Editar Usuario #{id}</h2>
-          <p className="sec-subtitle">Actualiza datos personales y rol manteniendo integridad de información.</p>
-        </div>
-        <span className="sec-chip">Edición</span>
-      </div>
+      <header className="border-b border-rec-border-default pb-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
+        <h1 className="sec-title mt-1">{user ? `Editar a ${user.nombres} ${user.apellidos}` : "Editar cuenta"}</h1>
+        <p className="sec-subtitle max-w-2xl">Cambia nombre, correo o rol. El código de acceso no se modifica aquí.</p>
+      </header>
       {!user ? (
         <p className="sec-muted">Usuario no encontrado.</p>
       ) : (

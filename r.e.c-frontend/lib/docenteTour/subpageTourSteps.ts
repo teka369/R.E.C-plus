@@ -6,7 +6,6 @@ export const MATERIALES_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: Materiales",
       description:
         "Aquí ves todo lo que publicaste como docente: PDFs, enlaces, videos y más. Filtra por grupo, materia y visibilidad, y cambia entre lista y cuadrícula.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -65,7 +64,6 @@ export const MATERIALES_TOUR_STEPS: TourStepDef[] = [
       title: "Crear, editar y miniaturas",
       description:
         "**Crear material** abre el formulario completo por pasos. **Editar** te lleva a la misma estructura con datos cargados. Si subes una imagen local entre 1 y 2 MB puede aparecer un modal preguntando si quieres usarla igualmente.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -76,7 +74,6 @@ export const MATERIALES_TOUR_STEPS: TourStepDef[] = [
       title: "Materiales listos",
       description:
         "Cuando subas contenido, tus estudiantes lo verán según la visibilidad que elijas. Puedes repetir esta guía cuando quieras desde la barra «Guía docente» (si la tienes visible en el panel) o desde «Ver guía otra vez».",
-      side: "over",
       align: "center",
     },
     voice:
@@ -90,7 +87,6 @@ export const HORARIOS_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: Horarios",
       description:
         "Organiza la semana de tus grupos: grilla por días, entradas recurrentes, eventos puntuales y notas. Si eres director de grupo, también creas y editas bloques.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -149,7 +145,6 @@ export const HORARIOS_TOUR_STEPS: TourStepDef[] = [
       title: "Horarios bajo control",
       description:
         "Mantén la grilla al día para que el panel docente y tus estudiantes reflejen la realidad del aula. Repite la guía desde la barra cuando quieras.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -163,7 +158,6 @@ export const TEMARIOS_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: Temarios",
       description:
         "Crea y administra temarios por grupo y materia: estados borrador, activo o archivado, filtros ricos y edición de contenidos por secciones.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -222,7 +216,6 @@ export const TEMARIOS_TOUR_STEPS: TourStepDef[] = [
       title: "Temarios alineados",
       description:
         "Un temario activo ayuda a que materiales y clase vayan en la misma dirección. Vuelve a la guía desde la barra si lo necesitas.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -236,7 +229,6 @@ export const FEEDBACK_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: Feedback",
       description:
         "Registra retroalimentación para estudiantes: tipos positiva, negativa, informativa o seguimiento, y estado pendiente o atendida.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -295,7 +287,6 @@ export const FEEDBACK_TOUR_STEPS: TourStepDef[] = [
       title: "Formulario en modal",
       description:
         "Tras elegir grupo, **Nuevo feedback** abre un modal: estudiante, tipo (positiva, negativa, informativa, seguimiento), título, fortalezas, áreas de mejora y estado. Lo mismo aplica al **editar** un registro existente.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -306,7 +297,6 @@ export const FEEDBACK_TOUR_STEPS: TourStepDef[] = [
       title: "Feedback registrado",
       description:
         "Mantener feedback claro ayuda a coordinación y familias. Repite la guía desde la barra cuando quieras.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -320,7 +310,6 @@ export const GESTION_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: Gestión académica",
       description:
         "Registra notas por corte, inasistencias y observaciones por estudiante y materia. Es la vista más detallada del rendimiento en tus grupos.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -391,7 +380,6 @@ export const GESTION_TOUR_STEPS: TourStepDef[] = [
       title: "Gestión al día",
       description:
         "Registrar a tiempo mantiene coherentes ligas, recuperaciones y reportes. Repite la guía desde la barra cuando quieras.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -405,7 +393,6 @@ export const RECUPERACIONES_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: Recuperaciones",
       description:
         "Atiende solicitudes de estudiantes, cambia estados, asigna actividades y conversa por mensajes según las reglas del colegio.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -476,7 +463,6 @@ export const RECUPERACIONES_TOUR_STEPS: TourStepDef[] = [
       title: "Recuperaciones atendidas",
       description:
         "Responder a tiempo mejora la confianza del estudiante. Repite la guía desde la barra cuando quieras.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -490,7 +476,6 @@ export const LIGAS_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: Ligas",
       description:
         "Consulta métricas automáticas por grupo y comparativas en el grado: rendimiento, asistencia y ranking. Los valores se calculan con datos reales del sistema.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -537,7 +522,6 @@ export const LIGAS_TOUR_STEPS: TourStepDef[] = [
       title: "Ligas como espejo",
       description:
         "Si mejoras notas y asistencia en gestión académica, Ligas lo reflejará. Repite la guía desde la barra cuando quieras.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -552,7 +536,6 @@ export const MATERIALES_CREAR_STEPS: TourStepDef[] = [
       title: "Guía: crear material",
       description:
         "Vas a publicar un recurso nuevo: primero asignación (grupo y materia), luego título y tipo de contenido, miniatura opcional y visibilidad. Puedes volver al listado con «Volver».",
-      side: "over",
       align: "center",
     },
     voice:
@@ -635,7 +618,6 @@ export const MATERIALES_CREAR_STEPS: TourStepDef[] = [
       title: "Listo",
       description:
         "Tras crear, puedes seguir publicando o volver al listado. La guía de Materiales en el panel marca este módulo como visto cuando terminas el último paso.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -650,7 +632,6 @@ export const MATERIALES_EDITAR_STEPS: TourStepDef[] = [
       title: "Guía: editar material",
       description:
         "Actualizas título, descripción, recurso, miniatura y visibilidad. Grupo y materia suelen ser fijos en esta vista para no romper la asignación.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -721,7 +702,6 @@ export const MATERIALES_EDITAR_STEPS: TourStepDef[] = [
       title: "Edición lista",
       description:
         "Los mismos avisos de miniatura pesada que en crear pueden aparecer al subir imagen local. Repite la guía cuando quieras desde el panel.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -736,7 +716,6 @@ export const TEMARIO_DETALLE_STEPS: TourStepDef[] = [
       title: "Guía: detalle del temario",
       description:
         "Vista de solo lectura del plan: metadatos, fechas y contenido por secciones (o texto único si no usaste encabezados ##). Desde aquí comprendes qué ven los estudiantes cuando el temario está activo.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -795,7 +774,6 @@ export const TEMARIO_DETALLE_STEPS: TourStepDef[] = [
       title: "Temario revisado",
       description:
         "Para cambiar el contenido o el estado debes ir al listado y abrir la edición desde allí. Repite esta guía desde el panel cuando la necesites.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -809,7 +787,6 @@ export const PERFIL_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: tu perfil",
       description:
         "Aquí ves tus datos de docente, resumen de asignaciones y atajos a secciones frecuentes. La contraseña se cambia en la pantalla dedicada.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -892,7 +869,6 @@ export const PERFIL_TOUR_STEPS: TourStepDef[] = [
       title: "Perfil listo",
       description:
         "Mantén tus datos al día con secretaría si algo no coincide. Repite la guía desde la barra inferior cuando quieras.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -906,7 +882,6 @@ export const PASSWORD_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: cambiar contraseña",
       description:
         "Debes conocer la contraseña actual. La nueva debe coincidir en los dos últimos campos y cumplir la longitud mínima del colegio.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -941,7 +916,6 @@ export const PASSWORD_TOUR_STEPS: TourStepDef[] = [
       title: "Listo",
       description:
         "Vuelve al perfil o al panel cuando termines. Repite esta guía desde la barra si la necesitas.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -956,7 +930,6 @@ export const TEMARIO_MODAL_CREAR_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: crear temario (modal)",
       description:
         "Define grupo, materia, título y metadatos; luego el contenido por secciones o en un solo campo. Cancelar cierra sin guardar.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -1030,7 +1003,6 @@ export const TEMARIO_MODAL_EDITAR_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: editar temario",
       description:
         "Ajustas título, periodo, estado, duración y el cuerpo con el mismo criterio de modo separado o único que al crear.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -1092,7 +1064,6 @@ export const TEMARIO_MODAL_ELIMINAR_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: eliminar temario",
       description:
         "Confirmación irreversible: el temario deja de estar disponible para estudiantes y listados. Verifica el título mostrado.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -1130,7 +1101,6 @@ export const FEEDBACK_MODAL_FORM_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: formulario de feedback",
       description:
         "Al **crear**, eliges estudiante y materia arriba. Al **editar**, esos campos suelen estar fijos. Luego tipo, estado, título y texto obligatorio.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -1153,7 +1123,6 @@ export const FEEDBACK_MODAL_FORM_TOUR_STEPS: TourStepDef[] = [
       title: "Estudiante y materia (solo al crear)",
       description:
         "Si el modal es **Nuevo feedback**, arriba del formulario verás estudiante obligatorio y materia opcional. En **Editar** ese bloque no aparece porque el caso ya está ligado.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -1215,7 +1184,6 @@ export const FEEDBACK_MODAL_DELETE_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: eliminar feedback",
       description:
         "Se borra el registro de observación. Asegúrate de que ya no lo necesitas para seguimiento o auditoría.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -1253,7 +1221,6 @@ export const FEEDBACK_MODAL_DETALLE_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: detalle de feedback",
       description:
         "Vista de solo lectura con tipo, estado, texto y listas de fortalezas y mejoras si existen.",
-      side: "over",
       align: "center",
     },
     voice:

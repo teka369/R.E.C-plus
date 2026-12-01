@@ -138,10 +138,11 @@ export default function CrearMaterialPage() {
 
   return (
     <section className="space-y-4">
-      <div id="tour-mat-cr-header" className="flex flex-wrap items-center justify-between gap-2">
+      <header id="tour-mat-cr-header" className="flex flex-col gap-3 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="text-xl font-semibold" style={{ color: "var(--rec-title)" }}>Crear material</h2>
-          <p className="text-sm text-rec-text-muted">Publica recursos para tus estudiantes con miniatura y vista previa.</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mis materiales</p>
+          <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Crear material</h1>
+          <p className="mt-1 text-sm text-rec-text-muted">Publica un recurso para el grupo y la materia que ya tienes asignados.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -151,9 +152,9 @@ export default function CrearMaterialPage() {
           >
             Guía del formulario
           </button>
-          <Link href="/docente/materiales" prefetch={false} className="px-3 py-1.5 rounded-md text-sm border text-rec-text-secondary hover:bg-rec-bg-muted" style={{ borderColor: "var(--rec-soft)" }}>Volver</Link>
+          <Link href="/docente/materiales" prefetch={false} className="inline-flex min-h-11 items-center text-sm font-semibold text-rec-primary">Volver</Link>
         </div>
-      </div>
+      </header>
 
       <div id="tour-mat-cr-resumen" className="rounded-xl border px-3 py-2 text-xs flex flex-wrap gap-2" style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)", color: "var(--rec-primary-strong)" }}>
         <span className="font-medium">Resumen:</span>
@@ -168,6 +169,10 @@ export default function CrearMaterialPage() {
 
       {error && <p className="text-sm text-rec-danger-text border border-rec-danger-border bg-rec-danger-bg rounded-lg px-3 py-2">{error}</p>}
       {ok && <p className="text-sm rounded-lg px-3 py-2" style={{ color: "var(--rec-primary-strong)", border: "1px solid var(--rec-soft)", background: "var(--rec-soft)" }}>{ok}</p>}
+
+      {!loadingAssignments && groupOptions.length === 0 ? (
+        <p className="text-sm text-rec-text-muted">Secretaría todavía no te asignó un grupo y una materia. Sin eso no se puede publicar un material.</p>
+      ) : null}
 
       {loadingAssignments ? (
         <div className="space-y-4 animate-pulse" aria-label="Cargando formulario">
@@ -386,7 +391,7 @@ export default function CrearMaterialPage() {
         </div>
 
         <div id="tour-mat-cr-actions" className="rounded-xl border bg-rec-bg-elevated p-3 flex justify-end" style={{ borderColor: "var(--rec-soft)" }}>
-          <button disabled={!canSubmit || saving} className="px-4 py-2 rounded-md text-sm text-rec-text-on-media hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed" style={{ background: "var(--rec-primary)" }}>
+          <button disabled={!canSubmit || saving} className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary disabled:opacity-50 sm:w-auto">
             {saving ? "Guardando..." : "Crear material"}
           </button>
         </div>

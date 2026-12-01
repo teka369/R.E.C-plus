@@ -27,9 +27,14 @@ function connectSrcWebSocketFromApiBase(): string {
  * parece “sin estilos” (HTML con clases Tailwind pero sin aplicar bien en cliente).
  */
 function setSecurityHeaders(response: NextResponse, nonce: string): NextResponse {
+  // Next/Turbopack usa eval solo en desarrollo para reconstruir stacks. En producción no.
+  const scriptSrc =
+    process.env.NODE_ENV === "production"
+      ? "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'"
+      : "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'";
   const csp = [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+    scriptSrc,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https://images.pexels.com https://images.unsplash.com https://media2.giphy.com",
     "font-src 'self' data:",

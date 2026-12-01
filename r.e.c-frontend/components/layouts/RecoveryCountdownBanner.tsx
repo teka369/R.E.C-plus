@@ -90,20 +90,15 @@ function recoveryPathForRole(role: string | undefined): string {
   return "/";
 }
 
-/** Sin sesión en estas rutas: no llamar al API (evita 401 + ruido en consola). */
-function isPublicAccessPath(pathname: string): boolean {
+/** El aviso de recuperaciones solo vive en paneles con sesión académica. */
+function isDashboardPath(pathname: string): boolean {
   const p = pathname || "/";
-  if (p === "/login" || p.startsWith("/login/")) return true;
-  if (p === "/forgot-password" || p.startsWith("/forgot-password/")) return true;
-  if (p === "/reset-password" || p.startsWith("/reset-password/")) return true;
-  if (p === "/acceso-secretaria" || p.startsWith("/acceso-secretaria/")) return true;
-  if (p === "/") return true;
-  if (p.startsWith("/Informacion")) return true;
-  if (p.startsWith("/Contacto")) return true;
-  if (p.startsWith("/tutorial")) return true;
-  if (p.startsWith("/portafolio")) return true;
-  if (p.startsWith("/materiales")) return true;
-  return false;
+  return (
+    p.startsWith("/secretaria") ||
+    p.startsWith("/docente") ||
+    p.startsWith("/estudiante") ||
+    p.startsWith("/profile")
+  );
 }
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
@@ -131,8 +126,11 @@ export default function RecoveryCountdownBanner() {
   const router = useRouter();
   const pathname = usePathname();
   const { user } = useAuth();
+  const canLoad =
+    isDashboardPath(pathname) &&
+    (user?.role === "SECRETARIA" || user?.role === "PROFESOR" || user?.role === "ESTUDIANTE");
   const [loadedConfig, setLoadedConfig] = useState<RecoveryConfig | null>(null);
-  const config = isPublicAccessPath(pathname) ? null : loadedConfig;
+  const config = canLoad ? loadedConfig : null;
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [expanded, setExpanded] = useState(() =>
     typeof window === "undefined" ? false : readStoredOpen(),
@@ -149,7 +147,7 @@ export default function RecoveryCountdownBanner() {
   }, [expanded]);
 
   useEffect(() => {
-    if (isPublicAccessPath(pathname)) {
+    if (!canLoad) {
       return;
     }
     let cancelled = false;
@@ -167,7 +165,7 @@ export default function RecoveryCountdownBanner() {
       cancelled = true;
       clearInterval(id);
     };
-  }, [pathname]);
+  }, [pathname, canLoad]);
 
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 1000);

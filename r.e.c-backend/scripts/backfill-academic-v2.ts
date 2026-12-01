@@ -15,9 +15,9 @@
  *   node -r ts-node/register scripts/backfill-academic-v2.ts
  */
 
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from './create-prisma-client';
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 const TOLERANCE = 0.1;
 const BATCH_SIZE = 200;

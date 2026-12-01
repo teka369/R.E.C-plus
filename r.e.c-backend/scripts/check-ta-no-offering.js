@@ -1,5 +1,5 @@
-const { PrismaClient } = require('@prisma/client');
-const p = new PrismaClient();
+const { createPrismaClient } = require('./create-prisma-client');
+const p = createPrismaClient();
 async function main() {
   const rows = await p.$queryRawUnsafe(`
     SELECT ta.id, ta."teacherId", ta."groupId", ta."subjectId",

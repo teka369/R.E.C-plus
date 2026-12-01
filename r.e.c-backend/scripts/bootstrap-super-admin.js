@@ -1,7 +1,7 @@
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('./create-prisma-client');
 const bcrypt = require('bcryptjs');
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   const email = (process.env.SUPER_ADMIN_EMAIL || 'guarinromerojuandavid@gmail.com').trim().toLowerCase();

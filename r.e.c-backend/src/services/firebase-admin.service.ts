@@ -1,12 +1,20 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import * as admin from 'firebase-admin';
+import {
+  cert,
+  getApp,
+  getApps,
+  initializeApp,
+  type App,
+  type ServiceAccount,
+} from 'firebase-admin/app';
+import { getMessaging } from 'firebase-admin/messaging';
 import * as fs from 'fs';
 import * as path from 'path';
 
 @Injectable()
 export class FirebaseAdminService implements OnModuleInit {
   private readonly logger = new Logger(FirebaseAdminService.name);
-  private app: admin.app.App | null = null;
+  private app: App | null = null;
 
   onModuleInit() {
     try {
@@ -22,13 +30,13 @@ export class FirebaseAdminService implements OnModuleInit {
       }
       const serviceAccount = JSON.parse(
         fs.readFileSync(serviceAccountPath, 'utf-8'),
-      ) as admin.ServiceAccount;
-      if (admin.apps.length === 0) {
-        this.app = admin.initializeApp({
-          credential: admin.credential.cert(serviceAccount),
+      ) as ServiceAccount;
+      if (getApps().length === 0) {
+        this.app = initializeApp({
+          credential: cert(serviceAccount),
         });
       } else {
-        this.app = admin.app();
+        this.app = getApp();
       }
       this.logger.log('Firebase Admin inicializado correctamente');
     } catch (err) {
@@ -44,7 +52,7 @@ export class FirebaseAdminService implements OnModuleInit {
   ): Promise<void> {
     if (!this.app || tokens.length === 0) return;
     try {
-      const messaging = admin.messaging(this.app);
+      const messaging = getMessaging(this.app);
       const chunks: string[][] = [];
       for (let i = 0; i < tokens.length; i += 500) {
         chunks.push(tokens.slice(i, i + 500));

@@ -575,41 +575,21 @@ export default function DocenteGestionAcademicaPage() {
 
   return (
     <section className="space-y-5">
-      <header
-        id="tour-ges-header"
-        className="relative overflow-hidden rounded-2xl p-4 sm:p-6 text-rec-text-on-media shadow-lg"
-        style={{ background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))" }}
-      >
-        <div
-          className="absolute inset-0 opacity-10"
-          style={{
-            backgroundImage:
-              "radial-gradient(circle at 75% 40%, color-mix(in srgb, var(--rec-bg-elevated) 95%, transparent) 0%, transparent 60%)",
-          }}
-        />
-        <div className="relative flex flex-col sm:flex-row sm:items-start gap-4">
-          <div className="w-12 h-12 bg-rec-bg-elevated/20 rounded-xl flex items-center justify-center shrink-0">
-            <FiBook className="w-6 h-6" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <h1 className="text-2xl font-bold">Gestión Académica</h1>
-            <p className="text-sm mt-0.5 text-rec-text-on-media/85">
-              Evaluaciones por período, inasistencias y observaciones por estudiante y materia (API v2)
+      <header id="tour-ges-header" className="border-b border-rec-border-default pb-5">
+        <div>
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi jornada</p>
+            <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Gestión académica</h1>
+            <p className="mt-1 text-sm text-rec-text-muted">
+              Evaluaciones por período, inasistencias y observaciones por estudiante y materia.
             </p>
-            {overview?.academicPeriod != null && (
-              <p className="text-sm text-rec-text-on-media/90 mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="text-rec-text-on-media/75">Ciclo académico:</span>
-                <span className="font-semibold">{overview.academicPeriod.nombre}</span>
-                {overview.academicPeriod.codigo ? (
-                  <span className="text-rec-text-on-media/80">({overview.academicPeriod.codigo})</span>
-                ) : null}
-                {overview.academicPeriod.estado === "CLOSED" && (
-                  <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-rec-bg-elevated/20 text-rec-text-on-media border border-rec-text-on-media/30">
-                    Período cerrado
-                  </span>
-                )}
+            {overview?.academicPeriod != null ? (
+              <p className="mt-2 text-sm text-rec-text-secondary">
+                {overview.academicPeriod.nombre}
+                {overview.academicPeriod.codigo ? ` (${overview.academicPeriod.codigo})` : ""}
+                {overview.academicPeriod.estado === "CLOSED" ? " · período cerrado" : ""}
               </p>
-            )}
+            ) : null}
           </div>
         </div>
       </header>
@@ -716,44 +696,13 @@ export default function DocenteGestionAcademicaPage() {
           </div>
 
           {groupStats && !loadingOverview && (
-            <div id="tour-ges-kpis" className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
-              <StatKpi
-                icon={<FiUsers className="w-5 h-5 text-[color:var(--rec-primary)]" />}
-                bg="bg-[color:var(--rec-soft)]"
-                value={String(groupStats.total)}
-                label="Estudiantes"
-                sub="en el grupo"
-              />
-              <StatKpi
-                icon={<FiBarChart2 className="w-5 h-5 text-[color:var(--rec-primary-strong)]" />}
-                bg="bg-[color:var(--rec-soft)]"
-                value={groupStats.promedio != null ? groupStats.promedio.toFixed(2) : "—"}
-                label="Promedio grupo"
-                sub="solo estudiantes con al menos una nota registrada"
-              />
-              <StatKpi
-                icon={<FiCheckCircle className="w-5 h-5 text-[color:var(--rec-primary)]" />}
-                bg="bg-[color:var(--rec-soft)]"
-                value={`${groupStats.pctAprobados}%`}
-                label="Tasa de aprobación"
-                sub={`${groupStats.aprobados} de ${groupStats.total} estudiantes`}
-              />
-              <StatKpi
-                icon={<FiGrid className="w-5 h-5 text-rec-info-text" />}
-                bg="bg-rec-info-bg"
-                value={`${groupCoverageDisplay.pct}%`}
-                label="Cobertura"
-                labelTooltip={COBERTURA_GRUPO_TOOLTIP}
-                sub={`${groupCoverageDisplay.count}/${groupStats.total} estudiantes · ${getTermSlotFilterLabel(termSlotFilter)}`}
-              />
-              <StatKpi
-                icon={<FiAlertTriangle className="w-5 h-5 text-rec-danger-text" />}
-                bg="bg-rec-danger-bg"
-                value={String(groupStats.enRiesgo)}
-                label="En riesgo"
-                sub={`bajo umbral ${passingThreshold.toFixed(1)} en el filtro actual`}
-              />
-            </div>
+            <p id="tour-ges-kpis" className="text-sm text-rec-text-secondary">
+              {groupStats.total} estudiantes · promedio {groupStats.promedio != null ? groupStats.promedio.toFixed(2) : "—"} · aprobación {groupStats.pctAprobados}% ({groupStats.aprobados} de {groupStats.total}) · cobertura {groupCoverageDisplay.pct}% ({groupCoverageDisplay.count}/{groupStats.total}, {getTermSlotFilterLabel(termSlotFilter)})
+              <InfoTooltip text={COBERTURA_GRUPO_TOOLTIP}>
+                <span className="ml-1 inline-flex text-rec-text-muted" aria-label="Más información sobre cobertura"><FiInfo className="h-3.5 w-3.5" /></span>
+              </InfoTooltip>
+              {" "}· {groupStats.enRiesgo} en riesgo bajo {passingThreshold.toFixed(1)}
+            </p>
           )}
 
           {loadingOverview && (

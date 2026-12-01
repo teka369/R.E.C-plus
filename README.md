@@ -11,51 +11,57 @@ Sistema escolar para instituciones: usuarios, grupos, materiales, recuperación 
 ## Requisitos locales
 
 - Node.js 26 (LTS activo). Node 20 está fuera de soporte.
-- PostgreSQL 15 o superior.
-- npm.
+- pnpm 12 (`npm install -g pnpm@12.25.1`). Node.js 26 ya no incluye Corepack.
+- Docker Desktop para PostgreSQL y, si la necesitas, Redis.
 
 Redis, Resend, Firebase y Sentry son opcionales. Sin ellos el proceso arranca, pero el correo, el push y el reporte de errores no salen del servidor. El detalle está en [docs/integrations/servicios.md](docs/integrations/servicios.md).
 
 ## Desarrollo
 
-```bash
-cd r.e.c-backend
-cp .env.example .env
-npm ci
-npx prisma generate
-npx prisma migrate deploy
-npm run start:dev
-```
+Todo el monorepo se instala y se ejecuta desde la raíz con pnpm:
 
 ```bash
-cd r.e.c-frontend
-cp .env.example .env.local
-npm ci
-npm run dev
+pnpm install
+pnpm setup   # crea .env, .env.local y .env.docker con secretos aleatorios
+pnpm dev     # PostgreSQL + migraciones + accesos demo + backend + frontend
 ```
 
-El frontend queda en `http://localhost:3000` y el API en `http://localhost:4000`.
+El primer `setup` genera secretos nuevos y accesos de desarrollo. El primer `dev` crea el contenedor `postgres_rec`, aplica las migraciones y crea:
+
+- Super Admin: `admin@rec-dev.local` / `RecDev2026!Sa` (entra por `/acceso-secretaria`).
+- Secretaría: `secretaria@rec-dev.local` / `RecDev2026!Se` (entra por `/acceso-secretaria`).
+
+El frontend queda en `http://localhost:3000`, el API en `http://localhost:4000` y Swagger en `http://localhost:4000/docs`.
+
+Comandos útiles:
+
+```bash
+pnpm dev -- -DbOnly       # solo PostgreSQL
+pnpm dev -- -WithRedis    # PostgreSQL + Redis + apps
+pnpm dev -- -SkipInstall  # arranca sin reinstalar dependencias
+pnpm dev:db:logs          # logs de PostgreSQL
+pnpm dev:db:down          # detiene la base
+```
+
+La guía detallada, incluido el flujo manual, está en [docs/development/local.md](docs/development/local.md).
 
 ## Pruebas
 
 ```bash
-cd r.e.c-backend
-npm run lint
-npm run test:unit
-npm run build
+pnpm --filter r.e.c-backend run lint
+pnpm --filter r.e.c-backend run test:unit
+pnpm build
 ```
 
 La integración necesita PostgreSQL y Redis de prueba. En GitHub Actions los levanta el workflow. Localmente:
 
 ```bash
-cd r.e.c-backend
-npm run test:integration
+pnpm --filter r.e.c-backend run test:integration
 ```
 
 ```bash
-cd r.e.c-frontend
-npm run lint
-npm run build
+pnpm --filter r.e.c-frontend run lint
+pnpm --filter r.e.c-frontend run build
 ```
 
 ## Documentación

@@ -366,39 +366,17 @@ export default function EstudianteGestionAcademicaPage() {
 
   return (
     <section className="space-y-5">
-      <header
-        id="tour-est-ges-header"
-        className="rounded-2xl border p-4 sm:p-6 text-rec-text-on-media"
-        style={{
-          borderColor: "var(--rec-soft)",
-          background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))",
-        }}
-      >
-        <div className="flex flex-col sm:flex-row sm:items-start gap-4">
-          <div className="w-12 h-12 bg-rec-bg-elevated/20 rounded-xl flex items-center justify-center shrink-0">
-            <FiBook className="w-6 h-6" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <h1 className="text-2xl font-bold">Mi Gestión Académica</h1>
-            <p className="text-sm mt-0.5 text-rec-text-on-media/90">
-              Notas por corte, simulador con tu escala institucional y seguimiento por materia.
-            </p>
-            {data?.academicPeriod != null && (
-              <p className="text-sm text-rec-text-on-media/90 mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span className="text-rec-text-on-media/75">Ciclo académico:</span>
-                <span className="font-semibold">{data.academicPeriod.nombre}</span>
-                {data.academicPeriod.codigo ? (
-                  <span className="text-rec-text-on-media/80">({data.academicPeriod.codigo})</span>
-                ) : null}
-                {data.academicPeriod.estado === "CLOSED" && (
-                  <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-rec-bg-elevated/20 text-rec-text-on-media border border-rec-text-on-media/30">
-                    Período cerrado
-                  </span>
-                )}
-              </p>
-            )}
-          </div>
-        </div>
+      <header id="tour-est-ges-header" className="border-b border-rec-border-default pb-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi aprendizaje</p>
+        <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Mis notas</h1>
+        <p className="mt-1 text-sm text-rec-text-muted">Notas por corte y seguimiento por materia, con la escala de tu institución.</p>
+        {data?.academicPeriod != null ? (
+          <p className="mt-2 text-sm text-rec-text-secondary">
+            {data.academicPeriod.nombre}
+            {data.academicPeriod.codigo ? ` (${data.academicPeriod.codigo})` : ""}
+            {data.academicPeriod.estado === "CLOSED" ? " · período cerrado" : ""}
+          </p>
+        ) : null}
       </header>
 
       {loading && (
@@ -495,67 +473,10 @@ export default function EstudianteGestionAcademicaPage() {
             </div>
           </div>
 
-          <div id="tour-est-ges-kpis" className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            <SummaryKpi
-              icon={<FiBarChart2 className="w-5 h-5 text-rec-text-secondary" />}
-              bg="bg-rec-bg-muted"
-              value={promedioFiltrado != null ? promedioFiltrado.toFixed(2) : "—"}
-              label={
-                termSlotFilter === "all"
-                  ? "Promedio general"
-                  : `Promedio ${getTermSlotFilterLabel(termSlotFilter).toLowerCase()}`
-              }
-              extra={
-                <span
-                  className={`text-xs font-semibold px-2 py-0.5 rounded-full ${gradeBadgeClass(promedioFiltrado)}`}
-                >
-                  {gradeLabel(promedioFiltrado)}
-                </span>
-              }
-            />
-            <SummaryKpi
-              icon={<FiBook className="w-5 h-5 text-rec-info-text" />}
-              bg="bg-rec-info-bg"
-              value={String(materiasConRegistroFiltradas)}
-              label={
-                termSlotFilter === "all"
-                  ? "Materias con nota"
-                  : `Materias con nota en ${getTermSlotFilterLabel(termSlotFilter).toLowerCase()}`
-              }
-              extra={null}
-            />
-            <SummaryKpi
-              icon={<FiGrid className="w-5 h-5 text-rec-info-text" />}
-              bg="bg-rec-info-bg"
-              value={`${periodProgress}%`}
-              label={
-                termSlotFilter === "all"
-                  ? "Cobertura de notas"
-                  : `Cobertura ${getTermSlotFilterLabel(termSlotFilter).toLowerCase()}`
-              }
-              labelTooltip={COBERTURA_RESUMEN_ESTUDIANTE_TOOLTIP}
-              extra={
-                <span className="text-xs text-rec-text-subtle">
-                  {materiasConRegistroFiltradas}/{records.length || 0} materias ·{" "}
-                  {getTermSlotFilterLabel(termSlotFilter)}
-                </span>
-              }
-            />
-            <SummaryKpi
-              icon={<FiCalendar className="w-5 h-5 text-rec-warning-text" />}
-              bg="bg-rec-warning-bg"
-              value={String(totalAbsences)}
-              label="Inasistencias (materia)"
-              extra={
-                totalAbsences > 0 ? (
-                  <span className="text-xs text-rec-text-subtle">
-                    {records.reduce((acc, record) => acc + getRecordAbsences(record).justificadas, 0)}J /{" "}
-                    {records.reduce((acc, record) => acc + getRecordAbsences(record).injustificadas, 0)}I
-                  </span>
-                ) : null
-              }
-            />
-          </div>
+          <p id="tour-est-ges-kpis" className="text-sm text-rec-text-secondary">
+            {termSlotFilter === "all" ? "Promedio general" : `Promedio ${getTermSlotFilterLabel(termSlotFilter).toLowerCase()}`} {promedioFiltrado != null ? promedioFiltrado.toFixed(2) : "—"} ({gradeLabel(promedioFiltrado)}) · {materiasConRegistroFiltradas} materias con nota · cobertura {periodProgress}% · {totalAbsences} inasistencias
+          </p>
+
 
           <div id="tour-est-ges-grupo" className="bg-rec-bg-elevated rounded-2xl border border-rec-border-default shadow-sm px-5 py-4 flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[var(--rec-primary)] to-[var(--rec-primary-strong)] flex items-center justify-center text-rec-text-on-media shrink-0">
@@ -564,7 +485,9 @@ export default function EstudianteGestionAcademicaPage() {
             <div>
               <p className="text-xs text-rec-text-subtle uppercase font-semibold tracking-wide">Grupo asignado</p>
               <p className="text-sm font-bold text-rec-text-primary">
-                {data.group.grade.nombre} – {data.group.nombre}
+                {data.group?.grade?.nombre && data.group?.nombre
+                  ? `${data.group.grade.nombre} – ${data.group.nombre}`
+                  : "Sin grupo asignado"}
               </p>
             </div>
           </div>

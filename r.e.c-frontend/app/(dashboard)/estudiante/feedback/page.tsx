@@ -78,24 +78,14 @@ export default function FeedbackEstudiantePage() {
     <>
       {/* Header */}
       <div className="max-w-3xl mx-auto px-3 sm:px-4 lg:px-6 pt-4 sm:pt-6">
-        <div
-          id="tour-est-fb-header"
-          className="rounded-2xl border p-4 sm:p-6 text-rec-text-on-media"
-          style={{
-            borderColor: "var(--rec-soft)",
-            background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))",
-          }}
-        >
-          <h1 className="text-2xl font-bold">Feedback &amp; Observaciones</h1>
-          <p className="text-rec-text-on-media/90 mt-1 text-sm">
-            Consulta la retroalimentación de tus docentes.
+        <header id="tour-est-fb-header" className="border-b border-rec-border-default pb-5">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi aprendizaje</p>
+          <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Observaciones</h1>
+          <p className="mt-1 text-sm text-rec-text-muted">
+            Retroalimentación de tus docentes.
+            {!loading && pendientes > 0 ? ` ${pendientes} pendiente${pendientes === 1 ? "" : "s"}.` : ""}
           </p>
-          {!loading && pendientes > 0 && (
-            <p className="mt-3 text-sm bg-rec-bg-elevated/20 inline-block px-3 py-1 rounded-full">
-              {pendientes} observaci{pendientes !== 1 ? "ones" : "ón"} pendiente{pendientes !== 1 ? "s" : ""}
-            </p>
-          )}
-        </div>
+        </header>
       </div>
 
       <div className="max-w-3xl mx-auto px-3 sm:px-4 lg:px-6 py-4 sm:py-6 space-y-6">
@@ -103,7 +93,10 @@ export default function FeedbackEstudiantePage() {
           <>
             <div id="tour-est-fb-resumen">
               {feedback.length > 0 ? (
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => setFilterTipo("")} className="min-h-11 rounded-lg border border-rec-border-default px-3 text-sm text-rec-text-secondary">
+                    Todas ({feedback.length})
+                  </button>
                   {(["POSITIVA", "NEGATIVA", "INFORMATIVA", "SEGUIMIENTO"] as FeedbackTipo[]).map((tipo) => {
                     const count = feedback.filter((fb) => fb.tipo === tipo).length;
                     return (
@@ -111,14 +104,13 @@ export default function FeedbackEstudiantePage() {
                         key={tipo}
                         type="button"
                         onClick={() => setFilterTipo(filterTipo === tipo ? "" : tipo)}
-                        className={`rounded-xl p-3 border text-left transition-all ${
+                        className={`min-h-11 rounded-lg border px-3 text-sm ${
                           filterTipo === tipo
-                            ? TIPO_STYLE[tipo] + " ring-2 ring-offset-1 ring-current"
-                            : "bg-rec-bg-elevated border-rec-border-default text-rec-text-secondary hover:bg-rec-bg-base"
+                            ? "border-rec-primary bg-rec-primary text-rec-text-on-primary"
+                            : "border-rec-border-default text-rec-text-secondary"
                         }`}
                       >
-                        <p className="text-lg font-bold">{count}</p>
-                        <p className="text-xs">{TIPO_LABEL[tipo]}</p>
+                        {TIPO_LABEL[tipo]} ({count})
                       </button>
                     );
                   })}

@@ -98,6 +98,8 @@ export default function SecretariaPromocionesPage() {
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!canSubmit) return;
+    const count = selectedGroupIds.size;
+    if (!window.confirm(`¿Promocionar ${count} ${count === 1 ? "grupo" : "grupos"}? Esta acción mueve estudiantes de grado y no se deshace desde esta pantalla.`)) return;
     setSubmitting(true);
     setResult(null);
     setPromotionProgress(null);
@@ -176,23 +178,11 @@ export default function SecretariaPromocionesPage() {
 
   return (
     <section className="sec-page space-y-6">
-      <div className="sec-hero">
-        <div>
-          <h2 className="sec-title">Promoción de Grado</h2>
-          <p className="sec-subtitle">Simula, valida y ejecuta promociones por grupo con control explícito de estudiantes repetidores.</p>
-        </div>
-        <span className="sec-chip">Cierre de periodo</span>
-      </div>
-
-      <div className="sec-toolbar">
-        <div className="sec-flow-nav">
-          <span className="sec-flow-link">1. Origen/Destino</span>
-          <span className="sec-flow-link">2. Mapeo de grupos</span>
-          <span className="sec-flow-link">3. Simulación</span>
-          <span className="sec-flow-link">4. Confirmación</span>
-        </div>
-        <span className="sec-muted">Primero simula, luego confirma la promoción para evitar errores operativos</span>
-      </div>
+      <header className="border-b border-rec-border-default pb-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
+        <h1 className="sec-title mt-1">Promoción académica</h1>
+        <p className="sec-subtitle max-w-2xl">Elige el grado de origen y el de destino, marca quién repite y simula antes de confirmar. Confirmar mueve estudiantes de grado.</p>
+      </header>
 
       <form onSubmit={onSubmit} className="space-y-6">
         <div className="sec-card p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -211,7 +201,7 @@ export default function SecretariaPromocionesPage() {
               </div>
             </div>
             <div className="overflow-x-auto">
-              <table className="min-w-full text-sm sec-table">
+              <table className="rec-stack-wide min-w-full text-sm">
                 <thead className="bg-rec-bg-muted">
                   <tr>
                     <th className="p-2 text-left" style={{ width: "32px" }}>Sel.</th>
@@ -226,9 +216,10 @@ export default function SecretariaPromocionesPage() {
                     const isSelected = selectedGroupIds.has(g.id);
                     return (
                       <tr key={g.id} className={`border-t border-rec-border-default align-top ${isSelected ? "bg-rec-success-bg" : ""}`}>
-                        <td className="p-2">
+                        <td className="p-2" data-label="Sel.">
                           <input
                             type="checkbox"
+                            aria-label={`Seleccionar grupo ${g.nombre}`}
                             checked={isSelected}
                             onChange={(e) => {
                               const checked = e.target.checked;
@@ -244,8 +235,8 @@ export default function SecretariaPromocionesPage() {
                             }}
                           />
                         </td>
-                        <td className="p-2">{g.nombre}</td>
-                        <td className="p-2">
+                        <td className="p-2" data-label="Origen">{g.nombre}</td>
+                        <td className="p-2" data-label="Destino">
                           <Select
                             label=""
                             options={[{ label: "Seleccione", value: "" }, ...targetGroupOptions]}
@@ -256,8 +247,8 @@ export default function SecretariaPromocionesPage() {
                             }}
                           />
                         </td>
-                        <td className="p-2">
-                          <div className="space-y-1">
+                        <td className="p-2" data-label="Estudiantes">
+                          <div className="space-y-1 text-left">
                             {(gm?.students || []).map((s) => (
                               <label key={s.id} className="flex items-center gap-2">
                                 <input
@@ -324,7 +315,7 @@ export default function SecretariaPromocionesPage() {
                     <span className="">% promoción: {pct}%</span>
                   </div>
                   <div className="overflow-x-auto">
-                    <table className="min-w-full border border-rec-border-default text-sm">
+                    <table className="rec-stack-wide min-w-full text-sm">
                       <thead className="bg-rec-bg-muted">
                         <tr>
                           <th className="p-2 text-left">Origen</th>
@@ -342,13 +333,13 @@ export default function SecretariaPromocionesPage() {
                           const groupPct = groupTotal > 0 ? Math.round((r.promotedCount / groupTotal) * 100) : 0;
                           return (
                             <tr key={idx} className="border-t border-rec-border-default">
-                              <td className="p-2">{r.sourceGroupName || nameById[r.sourceGroupId] || `Grupo ${r.sourceGroupId}`}</td>
-                              <td className="p-2">{r.targetGroupName || nameById[r.targetGroupId] || `Grupo ${r.targetGroupId}`}</td>
-                              <td className="p-2">{r.promotedCount}</td>
-                              <td className="p-2">{r.repeatCount}</td>
-                              <td className="p-2">{r.beforeCount ?? '-'}</td>
-                              <td className="p-2">{r.afterCount ?? '-'}</td>
-                              <td className="p-2">{groupPct}%</td>
+                              <td className="p-2" data-label="Origen">{r.sourceGroupName || nameById[r.sourceGroupId] || `Grupo ${r.sourceGroupId}`}</td>
+                              <td className="p-2" data-label="Destino">{r.targetGroupName || nameById[r.targetGroupId] || `Grupo ${r.targetGroupId}`}</td>
+                              <td className="p-2" data-label="Promovidos">{r.promotedCount}</td>
+                              <td className="p-2" data-label="Repiten">{r.repeatCount}</td>
+                              <td className="p-2" data-label="Antes">{r.beforeCount ?? '-'}</td>
+                              <td className="p-2" data-label="Después">{r.afterCount ?? '-'}</td>
+                              <td className="p-2" data-label="%">{groupPct}%</td>
                             </tr>
                           );
                         })}

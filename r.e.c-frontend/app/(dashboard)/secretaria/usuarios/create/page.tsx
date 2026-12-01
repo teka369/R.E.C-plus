@@ -107,13 +107,13 @@ function CrearUsuarioContent() {
 
   return (
     <section className="sec-page space-y-5">
-      <div className="sec-hero">
-        <div>
-          <h2 className="sec-title">Crear Usuario</h2>
-          <p className="sec-subtitle">Registra usuarios con validaciones por rol para mantener consistencia institucional.</p>
-        </div>
-        <span className="sec-chip">Alta de usuario</span>
-      </div>
+      <header className="border-b border-rec-border-default pb-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
+        <h1 className="sec-title mt-1">
+          {role === "ESTUDIANTE" ? "Registrar estudiante" : role === "PROFESOR" ? "Registrar docente" : role === "SECRETARIA" ? "Registrar secretaría" : "Crear usuario"}
+        </h1>
+        <p className="sec-subtitle max-w-2xl">La contraseña, si se genera, es distinta del código y se muestra una sola vez al guardar.</p>
+      </header>
       <form onSubmit={onSubmit} className="sec-card p-4 space-y-3 max-w-xl">
         <Input label="Nombres" value={nombres} onChange={(e) => setNombres(e.target.value)} />
         <Input label="Apellidos" value={apellidos} onChange={(e) => setApellidos(e.target.value)} />

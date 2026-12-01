@@ -31,13 +31,11 @@ export default function ForgotPasswordPage() {
     <main className="rec-auth-shell min-h-screen">
       <Navbar />
       <section className="mx-auto max-w-md px-4 py-12">
-        <div className="rounded-3xl border border-[color:var(--rec-soft)] bg-rec-bg-elevated p-6 shadow-[0_22px_55px_-35px_color-mix(in_srgb,var(--rec-primary-strong)_50%,transparent)] md:p-8">
+        <div className="rounded-3xl border border-rec-border-default bg-rec-bg-elevated p-6 md:p-8">
           {sent ? (
             <>
-              <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-[color:var(--rec-soft)]">
-                <span className="text-xl">✉️</span>
-              </div>
-              <h1 className="text-2xl font-bold text-[color:var(--rec-title)]">Revisa tu correo</h1>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Acceso</p>
+              <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Revisa tu correo</h1>
               <p className="mt-3 text-sm text-rec-text-muted leading-relaxed">
                 Si existe una cuenta con <strong>{email}</strong>, recibirás un correo con un enlace a la página de
                 restablecimiento y un <strong>token de recuperación</strong> que debes copiar y pegar allí (no va en la
@@ -55,7 +53,8 @@ export default function ForgotPasswordPage() {
             </>
           ) : (
             <>
-              <h1 className="text-2xl font-bold text-[color:var(--rec-title)]">Restablecer contraseña</h1>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Acceso</p>
+              <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Restablecer contraseña</h1>
               <p className="mt-2 text-sm text-rec-text-muted">
                 Ingresa tu correo institucional. Te enviaremos un enlace a la página de restablecimiento y un token que
                 deberás pegar en el formulario (más seguro que llevarlo en la URL).

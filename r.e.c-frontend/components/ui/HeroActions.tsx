@@ -30,36 +30,39 @@ export default function HeroActions() {
         (heroReady ? "translate-y-0 opacity-100" : "translate-y-4 opacity-0")
       }
     >
-      <p className="inline-flex rounded-full border border-rec-text-on-media/30 bg-rec-bg-elevated/10 px-4 py-1 text-xs font-semibold uppercase tracking-[0.14em] text-rec-text-on-media">
-        Plataforma academica institucional
+      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-text-on-media">
+        Para rectoría y secretaría
       </p>
-      <h1 className="mt-5 text-4xl font-black leading-tight text-rec-text-on-media md:text-6xl">
-        R.E.C Education
+      <h1 className="mt-4 max-w-3xl text-4xl font-semibold leading-tight text-rec-text-on-media md:text-5xl">
+        La jornada académica del colegio, en un solo lugar.
       </h1>
       <p className="mt-5 max-w-2xl text-base text-rec-text-on-media/90 md:text-lg">
-        Refuerzo Educativo Complementario para instituciones que necesitan claridad,
-        seguimiento academico y una experiencia digital confiable para estudiantes,
-        docentes y secretaria.
+        REC ordena notas, recuperaciones, horarios y materiales para secretaría, docentes y estudiantes. Sin cifras de marketing: lo que ves en la plataforma es lo que el colegio cargó.
       </p>
 
       <div className="mt-8 flex flex-wrap items-center gap-3">
         {!token ? (
           <>
             <Link
+              href="/Contacto"
+              prefetch={false}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-rec-bg-elevated px-5 text-sm font-semibold text-rec-primary"
+            >
+              Hablar con el equipo
+            </Link>
+            <Link
               href="/login"
               prefetch={false}
-              className="inline-flex items-center gap-2 rounded-full bg-rec-bg-elevated px-6 py-3 text-sm font-semibold text-[color:var(--rec-primary)] shadow-md hover:scale-[1.02]"
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-rec-text-on-media/40 px-5 text-sm font-semibold text-rec-text-on-media"
             >
-              <IconBolt className="h-4 w-4" />
-              Iniciar sesion
+              Entrar como estudiante o docente
             </Link>
             <Link
               href="/acceso-secretaria"
               prefetch={false}
-              className="inline-flex items-center gap-2 rounded-full border border-rec-text-on-media/50 bg-rec-bg-elevated/10 px-6 py-3 text-sm font-semibold text-rec-text-on-media hover:bg-rec-bg-elevated/20"
+              className="inline-flex min-h-11 items-center text-sm font-semibold text-rec-text-on-media"
             >
-              <IconUser className="h-4 w-4" />
-              Acceso secretaria
+              Acceso secretaría
             </Link>
             <HelpHubLauncher />
           </>
@@ -103,14 +106,6 @@ export default function HeroActions() {
         </div>
       </div>
     </div>
-  );
-}
-
-function IconBolt(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
-      <path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z" />
-    </svg>
   );
 }
 

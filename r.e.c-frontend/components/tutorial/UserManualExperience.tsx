@@ -199,38 +199,24 @@ export default function UserManualExperience() {
   return (
     <div className="relative">
       {/* Hero */}
-      <header className="relative overflow-hidden border-b border-rec-border-default/60">
-        <div
-          className="pointer-events-none absolute inset-0 opacity-[0.35]"
-          style={{
-            background:
-              "radial-gradient(ellipse 120% 80% at 0% -20%, color-mix(in srgb, var(--rec-primary) 45%, transparent), transparent 55%), radial-gradient(ellipse 90% 70% at 100% 0%, color-mix(in srgb, var(--rec-accent) 35%, transparent), transparent 50%), radial-gradient(ellipse 60% 50% at 50% 100%, color-mix(in srgb, var(--rec-success-text) 20%, transparent), transparent 45%)",
-          }}
-        />
-        <div className="rec-grid-bg pointer-events-none absolute inset-0 opacity-[0.12]" />
-        <div className="relative mx-auto max-w-6xl px-4 pb-16 pt-14 sm:px-6 sm:pb-20 sm:pt-20 lg:px-8">
+      <header className="border-b border-rec-border-default">
+        <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
           <motion.div
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45 }}
-            className="mx-auto max-w-3xl text-center"
+            className="max-w-3xl"
           >
-            <span className="inline-flex items-center gap-2 rounded-full border border-rec-border-default bg-rec-bg-elevated/80 px-4 py-1.5 text-[11px] font-bold uppercase tracking-[0.25em] text-rec-text-subtle backdrop-blur-sm">
-              <FiBookOpen className="h-3.5 w-3.5 text-rec-primary" aria-hidden />
-              Manual de usuario
-            </span>
-            <h1 className="mt-6 text-4xl font-black leading-[1.1] tracking-tight text-rec-text-primary sm:text-5xl md:text-6xl">
-              Domina Recedu
-              <span className="block bg-gradient-to-r from-rec-primary via-rec-accent to-rec-primary bg-clip-text text-transparent">
-                en lectura guiada
-              </span>
+            <p className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">
+              <FiBookOpen className="h-3.5 w-3.5" aria-hidden />
+              Manual
+            </p>
+            <h1 className="mt-2 text-3xl font-semibold text-rec-text-primary sm:text-4xl">
+              Cómo se usa REC, por rol
             </h1>
-            <p className="mx-auto mt-5 max-w-xl text-base leading-relaxed text-rec-text-secondary sm:text-lg">
-              Tres formatos complementarios:{" "}
-              <strong className="text-rec-text-primary">tour interactivo</strong> dentro de la app,{" "}
-              <strong className="text-rec-text-primary">este manual</strong> para profundizar, y{" "}
-              <strong className="text-rec-text-primary">video</strong>{" "}
-              {HAS_TUTORIAL_VIDEO ? "disponible con recorrido audiovisual." : "en preparación."}
+            <p className="mt-3 max-w-xl text-base leading-relaxed text-rec-text-muted">
+              El tour está dentro de la app. Este manual es para leer. El video{" "}
+              {HAS_TUTORIAL_VIDEO ? "está disponible." : "todavía no está."}
             </p>
           </motion.div>
 
@@ -239,7 +225,7 @@ export default function UserManualExperience() {
             initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.5, delay: 0.08 }}
-            className="mx-auto mt-12 grid max-w-5xl gap-4 sm:grid-cols-3"
+            className="mt-8 grid gap-4 sm:grid-cols-3"
           >
             <div className="group relative overflow-hidden rounded-3xl border border-rec-border-default bg-rec-bg-elevated/90 p-6 shadow-sm backdrop-blur-md transition hover:border-rec-primary/30 hover:shadow-md">
               <div className="mb-3 inline-flex rounded-xl bg-rec-primary/15 p-2.5 text-rec-primary">
@@ -258,7 +244,7 @@ export default function UserManualExperience() {
               </Link>
             </div>
 
-            <div className="relative overflow-hidden rounded-3xl border-2 border-rec-primary/40 bg-gradient-to-b from-rec-primary/10 to-rec-bg-elevated p-6 shadow-lg ring-2 ring-rec-primary/20">
+            <div className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5">
               <div className="absolute right-3 top-3 rounded-full bg-rec-primary px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rec-text-on-media">
                 Aquí estás
               </div>

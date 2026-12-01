@@ -490,13 +490,17 @@ export default function SuperAdminDashboardPage() {
   return (
     <main className="min-h-screen bg-rec-bg-base p-6 md:p-8">
       <section className="mx-auto max-w-7xl space-y-6">
-        <header className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-6 shadow-sm">
-          <div className="flex items-start justify-between">
+        <header className="flex flex-col gap-4 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-rec-info-text">SaaS Platform</p>
-              <h1 className="mt-2 text-3xl font-black text-rec-text-primary">Panel Super Admin</h1>
-              <p className="mt-2 text-sm text-rec-text-muted">
-                Crea, provisiona y controla el ciclo de vida de instituciones multi-tenant.
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Administración global</p>
+              <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary sm:text-3xl">Instituciones</h1>
+              <p className="mt-1 text-sm text-rec-text-muted">
+                {loading
+                  ? "Cargando colegios…"
+                  : error
+                  ? "No se pudo leer el censo. El aislamiento entre colegios no cambia."
+                  : `${institutions.length} ${institutions.length === 1 ? "institución" : "instituciones"} · ${activeCount} ${activeCount === 1 ? "activa" : "activas"} · ${institutions.length - activeCount} ${institutions.length - activeCount === 1 ? "inactiva" : "inactivas"}. El aislamiento entre colegios no cambia.`}
               </p>
             </div>
             <div className="flex flex-shrink-0 items-center gap-2">
@@ -510,26 +514,13 @@ export default function SuperAdminDashboardPage() {
             </div>
           </div>
 
-          <div className="mt-5 grid gap-3 sm:grid-cols-3">
-            <article className="rounded-xl border border-rec-border-default bg-rec-bg-base p-4">
-              <p className="text-xs uppercase tracking-[0.14em] text-rec-text-subtle">Instituciones</p>
-              <p className="mt-2 text-2xl font-bold text-rec-text-primary">{institutions.length}</p>
-            </article>
-            <article className="rounded-xl border border-rec-success-border bg-rec-success-bg p-4">
-              <p className="text-xs uppercase tracking-[0.14em] text-rec-success-text">Activas</p>
-              <p className="mt-2 text-2xl font-bold text-rec-success-text">{activeCount}</p>
-            </article>
-            <article className="rounded-xl border border-rec-warning-border bg-rec-warning-bg p-4">
-              <p className="text-xs uppercase tracking-[0.14em] text-rec-warning-text">Inactivas</p>
-              <p className="mt-2 text-2xl font-bold text-rec-warning-text">{institutions.length - activeCount}</p>
-            </article>
-          </div>
+
         </header>
 
         <section className="grid gap-6">
           <form onSubmit={handleProvision} className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 shadow-sm">
-            <h2 className="text-lg font-bold text-rec-text-primary">Provisionar institución</h2>
-            <p className="mt-1 text-sm text-rec-text-subtle">Crea tenant + secretarias</p>
+            <h2 className="text-sm font-semibold text-rec-text-primary">Nuevo colegio</h2>
+            <p className="mt-1 text-sm text-rec-text-muted">Crea la institución y al menos una secretaría. El aislamiento entre colegios no cambia.</p>
 
             <div className="mt-4 grid gap-3">
               <input
@@ -544,8 +535,9 @@ export default function SuperAdminDashboardPage() {
                       : normalizeSlug(institutionNombre),
                   }));
                 }}
-                placeholder="Nombre institucion"
-                className="rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
+                placeholder="Nombre de la institución"
+                aria-label="Nombre de la institución"
+                className="min-h-11 rounded-lg border border-rec-border-default px-3 text-sm"
                 required
               />
               <input
@@ -555,8 +547,9 @@ export default function SuperAdminDashboardPage() {
                   setProvisionForm((p) => ({ ...p, institutionSlug }));
                   setProvisionSlugTouched(institutionSlug.length > 0);
                 }}
-                placeholder="Slug (colegio-norte)"
-                className="rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
+                placeholder="Identificador, por ejemplo colegio-norte"
+                aria-label="Identificador del colegio"
+                className="min-h-11 rounded-lg border border-rec-border-default px-3 text-sm"
                 required
               />
               <input
@@ -564,8 +557,9 @@ export default function SuperAdminDashboardPage() {
                 onChange={(e) =>
                   setProvisionForm((p) => ({ ...p, institutionDominio: e.target.value.trim().toLowerCase().replace(/^@+/, "") }))
                 }
-                placeholder="Dominio de correo (ej: colegio.edu.co)"
-                className="rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
+                placeholder="Dominio de correo, por ejemplo colegio.edu.co"
+                aria-label="Dominio de correo"
+                className="min-h-11 rounded-lg border border-rec-border-default px-3 text-sm"
               />
               <div className="h-px bg-rec-bg-subtle" />
               <h3 className="font-semibold text-rec-text-secondary">Secretarias</h3>
@@ -668,7 +662,30 @@ export default function SuperAdminDashboardPage() {
           ) : null}
 
           {!loading && !error ? (
-            <div className="mt-4 overflow-x-auto">
+            <ul className="mt-4 divide-y divide-rec-border-default border-y border-rec-border-default lg:hidden">
+              {pagedInstitutions.map((inst) => (
+                <li key={`card-${inst.publicId}`} className="space-y-2 py-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-rec-text-primary">{inst.nombre}</p>
+                      <p className="text-xs text-rec-text-muted">{inst.slug} · {inst.dominio || "sin dominio"}</p>
+                    </div>
+                    <span className="text-xs font-semibold text-rec-text-secondary">{inst.activa ? "Activa" : "Inactiva"}</span>
+                  </div>
+                  <p className="text-sm text-rec-text-secondary">{inst.usersCount} de {inst.maxUsers} usuarios</p>
+                  <div className="flex flex-wrap gap-3 text-sm font-semibold">
+                    <button type="button" className="text-rec-primary" onClick={() => handleEditInstitution(inst)}>Editar</button>
+                    <button type="button" className="text-rec-text-secondary" onClick={() => togglePeriods(inst.publicId)}>Periodos</button>
+                    <button type="button" className="text-rec-text-secondary" onClick={() => void handleToggleActive(inst)}>{inst.activa ? "Inactivar" : "Activar"}</button>
+                    <button type="button" className="text-rec-danger-text" onClick={() => { setDeleteTarget(inst); setDeleteConfirmText(""); }}>Eliminar</button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+
+          {!loading && !error ? (
+            <div className="mt-4 hidden overflow-x-auto lg:block">
               <table className="min-w-full text-left text-sm">
                 <thead>
                   <tr className="border-b border-rec-border-default text-rec-text-subtle">
@@ -705,7 +722,7 @@ export default function SuperAdminDashboardPage() {
                 <tbody>
                   {pagedInstitutions.map((inst, idx) => (
                     <tr key={inst.publicId ?? `inst-${idx}`} className="border-b border-rec-border-subtle text-rec-text-secondary">
-                      <td className="py-3 pr-4">
+                      <td className="py-3 pr-4" data-label="Institución">
                         {editingInstitutionId === inst.publicId ? (
                           <input
                             value={editingInstitutionNombre}
@@ -717,7 +734,7 @@ export default function SuperAdminDashboardPage() {
                           inst.nombre
                         )}
                       </td>
-                      <td className="py-3 pr-4">
+                      <td className="py-3 pr-4" data-label="Slug">
                         {editingInstitutionId === inst.publicId ? (
                           <input
                             value={editingInstitutionSlug}
@@ -728,7 +745,7 @@ export default function SuperAdminDashboardPage() {
                           inst.slug
                         )}
                       </td>
-                      <td className="py-3 pr-4">
+                      <td className="py-3 pr-4" data-label="Dominio">
                         {editingInstitutionId === inst.publicId ? (
                           <input
                             value={editingInstitutionDominio}
@@ -740,8 +757,8 @@ export default function SuperAdminDashboardPage() {
                           <span className="text-xs text-rec-text-subtle">{inst.dominio || "—"}</span>
                         )}
                       </td>
-                      <td className="py-3 pr-4">{inst.usersCount}</td>
-                      <td className="py-3 pr-4">
+                      <td className="py-3 pr-4" data-label="Usuarios">{inst.usersCount}</td>
+                      <td className="py-3 pr-4" data-label="Límite">
                         {editingMaxUsersId === inst.publicId ? (
                           <div className="flex gap-2">
                             <input
@@ -774,8 +791,8 @@ export default function SuperAdminDashboardPage() {
                           </button>
                         )}
                       </td>
-                      <td className="py-3 pr-4">{inst.activa ? "Activa" : "Inactiva"}</td>
-                      <td className="py-3 pr-4">
+                      <td className="py-3 pr-4" data-label="Estado">{inst.activa ? "Activa" : "Inactiva"}</td>
+                      <td className="py-3 pr-4" data-label="Periodo">
                         <button
                           onClick={() => togglePeriods(inst.publicId)}
                           className="text-xs font-semibold text-rec-info-text hover:underline"
@@ -783,7 +800,7 @@ export default function SuperAdminDashboardPage() {
                           {expandedPeriods[inst.publicId] ? "Ocultar" : "Periodos"} ▾
                         </button>
                       </td>
-                      <td className="py-3 pr-4">
+                      <td className="py-3 pr-4" data-label="Acciones">
                         {editingInstitutionId === inst.publicId ? (
                           <div className="flex gap-2">
                             <button
@@ -802,7 +819,7 @@ export default function SuperAdminDashboardPage() {
                             </button>
                           </div>
                         ) : (
-                          <div className="flex gap-2">
+                          <div className="flex flex-wrap justify-end gap-2">
                             <button
                               onClick={() => handleEditInstitution(inst)}
                               disabled={

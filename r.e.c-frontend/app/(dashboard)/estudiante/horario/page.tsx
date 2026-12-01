@@ -8,6 +8,7 @@ import { getErrorMessage } from "@/lib/errors";
 
 const DAYS = [1, 2, 3, 4, 5];
 const DAY_SHORT: Record<number, string> = { 1: "Lun", 2: "Mar", 3: "Mie", 4: "Jue", 5: "Vie" };
+const DAY_FULL: Record<number, string> = { 1: "Lunes", 2: "Martes", 3: "Miércoles", 4: "Jueves", 5: "Viernes" };
 
 const HOUR_HEIGHT = 42;
 
@@ -138,7 +139,11 @@ export default function EstudianteHorarioPage() {
           return;
         }
 
-        setGroupLabel(`${studentGroup.group.grade.nombre} - ${studentGroup.group.nombre}`);
+        setGroupLabel(
+          studentGroup?.group?.grade?.nombre && studentGroup.group.nombre
+            ? `${studentGroup.group.grade.nombre} - ${studentGroup.group.nombre}`
+            : "",
+        );
 
         const [entryData, eventData, noteData, groupSubjects] = await Promise.all([
           scheduleApi.listEntries(groupId),
@@ -166,17 +171,11 @@ export default function EstudianteHorarioPage() {
 
   return (
     <section className="space-y-4 overflow-x-hidden">
-      <div
-        id="tour-est-hr-header"
-        className="rounded-2xl border p-4 sm:p-6 text-rec-text-on-media"
-        style={{
-          borderColor: "var(--rec-soft)",
-          background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))",
-        }}
-      >
-        <h2 className="text-xl md:text-2xl font-bold tracking-tight">Mi horario</h2>
-        <p className="text-sm text-rec-text-on-media/90">Consulta rapidamente clases, eventos y avisos del grupo.</p>
-      </div>
+      <header id="tour-est-hr-header" className="border-b border-rec-border-default pb-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi aprendizaje</p>
+        <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Mi horario</h1>
+        <p className="mt-1 text-sm text-rec-text-muted">Clases, eventos y avisos de tu grupo. En el teléfono se lee por día.</p>
+      </header>
 
       <div id="tour-est-hr-grupo" className="min-h-[2.5rem]">
         {groupLabel ? (
@@ -204,28 +203,13 @@ export default function EstudianteHorarioPage() {
 
       {!loading && !withoutGroup && (
         <>
-          <div id="tour-est-hr-stats" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
-            <div className="rounded-xl border border-rec-border-default bg-rec-bg-elevated p-3 md:p-3.5">
-              <p className="text-xs uppercase tracking-wide text-rec-text-subtle">Clases</p>
-              <p className="text-2xl font-bold text-rec-text-primary">{entries.length}</p>
-            </div>
-            <div className="rounded-xl border border-rec-border-default bg-rec-bg-elevated p-3 md:p-3.5">
-              <p className="text-xs uppercase tracking-wide text-rec-text-subtle">Horas semana</p>
-              <p className="text-2xl font-bold text-rec-text-primary">{weeklyHours}</p>
-            </div>
-            <div className="rounded-xl border border-rec-border-default bg-rec-bg-elevated p-3 md:p-3.5">
-              <p className="text-xs uppercase tracking-wide text-rec-text-subtle">Eventos</p>
-              <p className="text-2xl font-bold text-rec-text-primary">{events.length}</p>
-            </div>
-            <div className="rounded-xl border border-rec-border-default bg-rec-bg-elevated p-3 md:p-3.5">
-              <p className="text-xs uppercase tracking-wide text-rec-text-subtle">Notas</p>
-              <p className="text-2xl font-bold text-rec-text-primary">{notes.length}</p>
-            </div>
-          </div>
+          <p id="tour-est-hr-stats" className="text-sm text-rec-text-secondary">
+            {entries.length} clases · {weeklyHours} h a la semana · {events.length} eventos · {notes.length} notas
+          </p>
 
           <div className="flex flex-col 2xl:flex-row gap-4">
             <div id="tour-est-hr-calendario" className="flex-1 min-w-0 space-y-4">
-              <div id="tour-est-hr-vista" className="flex items-center gap-2 border-b border-rec-border-default pb-2">
+              <div id="tour-est-hr-vista" className="hidden items-center gap-2 border-b border-rec-border-default pb-2 lg:flex">
                 <button
                   onClick={() => setViewMode("grid")}
                   className={`px-3 py-1.5 text-sm font-medium rounded-lg ${
@@ -244,8 +228,35 @@ export default function EstudianteHorarioPage() {
                 </button>
               </div>
 
+              <div className="space-y-4 lg:hidden">
+                {DAYS.map((day) => {
+                  const dayEntries = entries.filter((entry) => entry.dayOfWeek === day).sort((a, b) => a.startMinutes - b.startMinutes);
+                  return (
+                    <section key={day}>
+                      <h2 className="text-sm font-semibold text-rec-text-primary">{DAY_FULL[day]}{today === day ? " · hoy" : ""}</h2>
+                      {dayEntries.length === 0 ? (
+                        <p className="mt-1 text-sm text-rec-text-muted">Sin clases.</p>
+                      ) : (
+                        <ul className="mt-1 divide-y divide-rec-border-default border-y border-rec-border-default">
+                          {dayEntries.map((entry) => {
+                            const isBreak = isBreakEntry(entry);
+                            const subjectName = entry.subjectId ? subjectMap[entry.subjectId] : null;
+                            return (
+                              <li key={entry.id} className="py-2 text-sm">
+                                <p className="font-medium text-rec-text-primary">{subjectName ?? entry.title ?? (isBreak ? "Descanso" : "Clase")}</p>
+                                <p className="text-xs text-rec-text-muted">{toTimeText(entry.startMinutes)}–{toTimeText(entry.endMinutes)}{entry.location ? ` · ${entry.location}` : ""}</p>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+
               {viewMode === "grid" && (
-                <div className="bg-rec-bg-elevated border border-rec-border-default rounded-2xl shadow-sm overflow-hidden">
+                <div className="hidden bg-rec-bg-elevated border border-rec-border-default rounded-2xl shadow-sm overflow-hidden lg:block">
                   <div className="overflow-x-auto">
                     <div className="min-w-[560px] lg:min-w-[700px]">
                       <div className="sticky top-0 z-10 flex border-b border-rec-border-default bg-rec-bg-base">
@@ -334,7 +345,7 @@ export default function EstudianteHorarioPage() {
               )}
 
               {viewMode === "list" && (
-                <div className="bg-rec-bg-elevated border border-rec-border-default rounded-2xl p-3.5 shadow-sm">
+                <div className="hidden bg-rec-bg-elevated border border-rec-border-default rounded-2xl p-3.5 shadow-sm lg:block">
                   <h3 className="text-sm font-semibold text-rec-text-secondary mb-3">Agenda de clases</h3>
                   {sortedEntries.length === 0 ? (
                     <p className="text-sm text-rec-text-subtle">No hay clases registradas para este grupo.</p>

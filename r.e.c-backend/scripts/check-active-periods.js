@@ -3,8 +3,8 @@
  * Verifica qué períodos académicos activos existen en la base de datos.
  */
 
-const { PrismaClient } = require('@prisma/client');
-const prisma = new PrismaClient();
+const { createPrismaClient } = require('./create-prisma-client');
+const prisma = createPrismaClient();
 
 async function main() {
   console.log('=== Verificando períodos académicos activos ===\n');

@@ -6,6 +6,7 @@ import Input from "@/components/ui/Input";
 import { usersApi, type UserDTO } from "@/lib/usersApi";
 import Select from "@/components/ui/Select";
 import { academicApi } from "@/lib/academicApi";
+import { getErrorMessage } from "@/lib/errors";
 
 type AssignStatus = "idle" | "loading" | "ok" | "error";
 
@@ -41,10 +42,29 @@ export default function SecretariaDocentesPage() {
   const [selectedTeachers, setSelectedTeachers] = useState<Record<number, boolean>>({});
   const [bulkAssignment, setBulkAssignment] = useState<{ groupId: string; subjectId: string }>({ groupId: "", subjectId: "" });
   const [bulkStatus, setBulkStatus] = useState<{ loading: boolean; message?: string; tone?: "ok" | "error" }>({ loading: false });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    usersApi.list("PROFESOR").then(setUsers);
-    academicApi.listGroups().then((gs) => setGroups(gs.map((g) => ({ id: g.id, label: `${g.grade?.nombre ?? g.gradeId}-${g.nombre}` }))));
+    let cancelled = false;
+    setLoading(true);
+    Promise.all([usersApi.list("PROFESOR"), academicApi.listGroups()])
+      .then(([teachers, groupList]) => {
+        if (cancelled) return;
+        setUsers(teachers);
+        setGroups(groupList.map((g) => ({ id: g.id, label: `${g.grade?.nombre ?? g.gradeId}-${g.nombre}` })));
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setError(getErrorMessage(err, "No se pudo cargar el directorio de docentes"));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   async function ensureGroupSubjects(groupId: number) {
@@ -120,10 +140,7 @@ export default function SecretariaDocentesPage() {
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return users.filter((u) => {
-      const matchesQuery = !q || `${u.nombres} ${u.apellidos} ${u.email}`.toLowerCase().includes(q);
-      return matchesQuery;
-    });
+    return users.filter((u) => !q || `${u.nombres} ${u.apellidos} ${u.email} ${u.codigo}`.toLowerCase().includes(q));
   }, [users, query]);
 
   const selectedVisibleTeacherIds = useMemo(
@@ -133,6 +150,9 @@ export default function SecretariaDocentesPage() {
 
   const bulkGroupId = Number(bulkAssignment.groupId || 0);
   const bulkSubjectOptions = bulkGroupId ? (groupSubjectsMap[bulkGroupId]?.options ?? []) : [];
+  const census = loading
+    ? "Cargando el directorio…"
+    : `${users.length} ${users.length === 1 ? "docente" : "docentes"} · ${groups.length} ${groups.length === 1 ? "grupo disponible" : "grupos disponibles"}`;
 
   async function runBulkTeacherAssignment() {
     const groupId = Number(bulkAssignment.groupId);
@@ -210,70 +230,200 @@ export default function SecretariaDocentesPage() {
     });
   }
 
-  return (
-    <section className="sec-page space-y-5">
-      <div className="sec-hero">
-        <div>
-          <h2 className="sec-title">Gestión de Docentes</h2>
-          <p className="sec-subtitle">Controla asignaciones por grupo y materia, con carga inteligente y operaciones masivas seguras.</p>
+  async function toggleAssignments(teacher: UserDTO) {
+    const state = teacherAssignmentsMap[teacher.id];
+    if (state?.expanded) {
+      setTeacherAssignmentsMap((m) => ({
+        ...m,
+        [teacher.id]: { ...(m[teacher.id] || { loaded: false, loading: false, expanded: false, items: [] }), expanded: false },
+      }));
+      return;
+    }
+    if (!state?.loaded) {
+      await loadTeacherAssignments(Number(teacher.id), true);
+      return;
+    }
+    setTeacherAssignmentsMap((m) => ({ ...m, [teacher.id]: { ...m[teacher.id], expanded: true } }));
+  }
+
+  async function assignOne(teacher: UserDTO) {
+    const gid = Number(assignments[teacher.id]?.groupId);
+    const sid = Number(assignments[teacher.id]?.subjectId);
+    if (!gid || !sid) return;
+    try {
+      setAssignStatus((s) => ({ ...s, [teacher.id]: "loading" }));
+      const cachedAssignments = teacherAssignmentsMap[teacher.id]?.loaded
+        ? teacherAssignmentsMap[teacher.id].items
+        : await loadTeacherAssignments(Number(teacher.id), false);
+      const duplicate = cachedAssignments.some((item) => item.groupId === gid && item.subjectId === sid);
+      if (duplicate) {
+        setAssignStatus((s) => ({ ...s, [teacher.id]: "error" }));
+        return;
+      }
+      const created = await academicApi.assignTeacher(Number(teacher.id), gid, sid);
+      const groupLabel = groups.find((g) => g.id === gid)?.label ?? String(gid);
+      const subjectName = (groupSubjectsMap[gid]?.options ?? []).find((s) => s.id === sid)?.nombre ?? String(sid);
+      setTeacherAssignmentsMap((m) => {
+        const current = m[teacher.id];
+        const newItem = { id: created.id, groupId: gid, subjectId: sid, groupLabel, subjectName };
+        if (current?.loaded) {
+          return { ...m, [teacher.id]: { ...current, items: [...current.items, newItem], expanded: true } };
+        }
+        return { ...m, [teacher.id]: { loaded: true, loading: false, items: [newItem], expanded: true } };
+      });
+      setAssignments((prev) => ({ ...prev, [teacher.id]: { groupId: "", subjectId: "" } }));
+      setAssignStatus((s) => ({ ...s, [teacher.id]: "ok" }));
+    } catch {
+      setAssignStatus((s) => ({ ...s, [teacher.id]: "error" }));
+    }
+  }
+
+  async function removeAssignment(teacher: UserDTO, item: TeacherAssignmentItem) {
+    if (!window.confirm(`¿Quitar ${item.subjectName} de ${teacher.nombres} ${teacher.apellidos} en ${item.groupLabel}?`)) return;
+    await academicApi.deleteTeacherAssignment(item.id);
+    setTeacherAssignmentsMap((m) => ({
+      ...m,
+      [teacher.id]: { ...m[teacher.id]!, items: m[teacher.id]!.items.filter((x) => x.id !== item.id) },
+    }));
+  }
+
+  function subjectOptions(groupId: number) {
+    return groupSubjectsMap[groupId]?.options ?? [];
+  }
+
+  function assignForm(teacher: UserDTO) {
+    const selectedGroupId = Number(assignments[teacher.id]?.groupId || 0);
+    const options = selectedGroupId ? subjectOptions(selectedGroupId) : [];
+    const loadingSubjects = selectedGroupId ? Boolean(groupSubjectsMap[selectedGroupId]?.loading) : false;
+    return (
+      <div className="space-y-2">
+        <div className="grid gap-2 md:grid-cols-2">
+          <Select
+            label="Grupo"
+            options={[{ label: groups.length ? "Seleccione grupo" : "No hay grupos", value: "" }, ...groups.map((g) => ({ label: g.label, value: String(g.id) }))]}
+            value={assignments[teacher.id]?.groupId || ""}
+            onChange={(e) => {
+              const nextGroupId = e.target.value;
+              setAssignments((prev) => ({ ...prev, [teacher.id]: { groupId: nextGroupId, subjectId: "" } }));
+              if (nextGroupId) void ensureGroupSubjects(Number(nextGroupId));
+            }}
+            disabled={groups.length === 0 || assignStatus[teacher.id] === "loading"}
+          />
+          <Select
+            label="Materia"
+            options={[
+              { label: selectedGroupId ? "Seleccione materia" : "Seleccione un grupo primero", value: "" },
+              ...options.map((s) => ({ label: s.nombre, value: String(s.id) })),
+            ]}
+            value={assignments[teacher.id]?.subjectId || ""}
+            onChange={(e) => setAssignments((prev) => ({ ...prev, [teacher.id]: { ...(prev[teacher.id] || {}), subjectId: e.target.value } }))}
+            disabled={!selectedGroupId || loadingSubjects || assignStatus[teacher.id] === "loading"}
+          />
         </div>
-        <span className="sec-chip">Asignación docente</span>
-      </div>
-
-      <div className="sec-toolbar">
-        <div className="sec-toolbar-group">
-          <Link href="/secretaria/usuarios/create?role=PROFESOR" prefetch={false}>
-            <Button>Crear usuario</Button>
-          </Link>
-          <Link href="/secretaria/registro-masivo" prefetch={false}>
-            <Button variant="secondary">Registro masivo</Button>
-          </Link>
-        </div>
-        <span className="sec-muted">Asignaciones por grupo y materia en una sola vista</span>
-      </div>
-
-      <div className="sec-card p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Input
-          label="Buscar"
-          placeholder="Nombre o correo"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-      </div>
-
-      <div className="sec-card p-3 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium">Asignacion rapida masiva</span>
-          <span className="text-xs text-rec-text-muted">{selectedVisibleTeacherIds.length} seleccionados en esta vista</span>
+          <Button
+            size="sm"
+            disabled={!assignments[teacher.id]?.groupId || !assignments[teacher.id]?.subjectId || assignStatus[teacher.id] === "loading"}
+            onClick={() => void assignOne(teacher)}
+          >
+            Asignar materia
+          </Button>
+          {assignStatus[teacher.id] === "ok" ? <span className="text-xs font-medium text-rec-success-text">Asignado correctamente</span> : null}
+          {assignStatus[teacher.id] === "error" ? <span className="text-xs font-medium text-rec-danger-text">Revisa grupo/materia</span> : null}
         </div>
-        <div className="sec-action-cluster">
-          <div className="min-w-[220px]">
-            <Select
-              label="Grupo"
-              options={[{ label: "Seleccione grupo", value: "" }, ...groups.map((g) => ({ label: g.label, value: String(g.id) }))]}
-              value={bulkAssignment.groupId}
-              onChange={(e) => {
-                const nextGroupId = e.target.value;
-                setBulkAssignment({ groupId: nextGroupId, subjectId: "" });
-                if (nextGroupId) {
-                  void ensureGroupSubjects(Number(nextGroupId));
-                }
-              }}
-              disabled={bulkStatus.loading}
-            />
+      </div>
+    );
+  }
+
+  function assignmentList(teacher: UserDTO) {
+    const state = teacherAssignmentsMap[teacher.id];
+    if (!state?.expanded) return null;
+    return (
+      <div className="mt-3 space-y-2 border-t border-rec-border-default pt-3">
+        <p className="text-xs font-semibold uppercase tracking-wide text-rec-text-muted">Asignaciones</p>
+        {state.loading ? <p className="text-sm text-rec-text-muted">Cargando asignaciones…</p> : null}
+        {!state.loading && state.items.length === 0 ? <p className="text-sm text-rec-text-muted">Sin asignaciones</p> : null}
+        {state.items.map((item) => (
+          <div key={item.id} className="flex items-center justify-between gap-3 text-sm">
+            <span className="min-w-0 text-rec-text-primary">{item.subjectName} · {item.groupLabel}</span>
+            <button type="button" className="shrink-0 text-xs font-semibold text-rec-danger-text" onClick={() => void removeAssignment(teacher, item)}>
+              Quitar
+            </button>
           </div>
-          <div className="min-w-[220px]">
-            <Select
-              label="Materia"
-              options={[
-                { label: bulkAssignment.groupId ? "Seleccione materia" : "Seleccione un grupo primero", value: "" },
-                ...bulkSubjectOptions.map((s) => ({ label: s.nombre, value: String(s.id) })),
-              ]}
-              value={bulkAssignment.subjectId}
-              onChange={(e) => setBulkAssignment((prev) => ({ ...prev, subjectId: e.target.value }))}
-              disabled={!bulkAssignment.groupId || bulkStatus.loading || Boolean(groupSubjectsMap[bulkGroupId]?.loading)}
-            />
-          </div>
+        ))}
+      </div>
+    );
+  }
+
+  function actionMenu(teacher: UserDTO) {
+    const expanded = Boolean(teacherAssignmentsMap[teacher.id]?.expanded);
+    return (
+      <details className="relative">
+        <summary className="flex min-h-11 cursor-pointer list-none items-center justify-center rounded-lg border border-rec-border-default px-3 text-sm font-medium text-rec-text-primary">
+          Acciones
+        </summary>
+        <div className="absolute right-0 z-10 mt-1 min-w-48 rounded-lg border border-rec-border-default bg-rec-bg-elevated p-1 shadow-sm">
+          <button type="button" className="block w-full rounded-md px-3 py-2 text-left text-sm text-rec-text-primary hover:bg-rec-bg-muted" onClick={() => void toggleAssignments(teacher)}>
+            {expanded ? "Ocultar asignaciones" : "Ver asignaciones"}
+          </button>
+          <Link href={`/secretaria/usuarios/edit/${teacher.publicId}`} prefetch={false} className="block rounded-md px-3 py-2 text-sm text-rec-text-primary hover:bg-rec-bg-muted">Editar</Link>
+          <Link href={`/secretaria/usuarios/delete/${teacher.publicId}`} prefetch={false} className="block rounded-md px-3 py-2 text-sm text-rec-danger-text hover:bg-rec-bg-muted">Eliminar</Link>
+        </div>
+      </details>
+    );
+  }
+
+  return (
+    <section className="sec-page space-y-8">
+      <header className="flex flex-col gap-4 border-b border-rec-border-default pb-5 lg:flex-row lg:items-end lg:justify-between">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
+          <h1 className="sec-title mt-1">Docentes</h1>
+          <p className="sec-subtitle max-w-2xl">{census}. Asigna grupo y materia sin salir de esta lista.</p>
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Link href="/secretaria/registro-masivo" prefetch={false} className="inline-flex min-h-11 items-center justify-center rounded-lg border border-rec-border-default px-4 text-sm font-medium text-rec-text-primary">
+            Registro masivo
+          </Link>
+          <Link href="/secretaria/usuarios/create?role=PROFESOR" prefetch={false} className="inline-flex min-h-11 items-center justify-center rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary">
+            Registrar docente
+          </Link>
+        </div>
+      </header>
+
+      {error ? <p className="rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text" role="alert">{error}</p> : null}
+
+      <Input label="Buscar" placeholder="Nombre, correo o código" value={query} onChange={(e) => setQuery(e.target.value)} />
+
+      <section className="space-y-3 border-y border-rec-border-default py-4">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <h2 className="text-sm font-semibold text-rec-text-primary">Asignación masiva</h2>
+          <p className="text-xs text-rec-text-muted">{selectedVisibleTeacherIds.length} seleccionados en esta vista</p>
+        </div>
+        <div className="grid gap-3 lg:grid-cols-2">
+          <Select
+            label="Grupo"
+            options={[{ label: groups.length ? "Seleccione grupo" : "No hay grupos", value: "" }, ...groups.map((g) => ({ label: g.label, value: String(g.id) }))]}
+            value={bulkAssignment.groupId}
+            onChange={(e) => {
+              const nextGroupId = e.target.value;
+              setBulkAssignment({ groupId: nextGroupId, subjectId: "" });
+              if (nextGroupId) void ensureGroupSubjects(Number(nextGroupId));
+            }}
+            disabled={bulkStatus.loading || groups.length === 0}
+          />
+          <Select
+            label="Materia"
+            options={[
+              { label: bulkAssignment.groupId ? "Seleccione materia" : "Seleccione un grupo primero", value: "" },
+              ...bulkSubjectOptions.map((s) => ({ label: s.nombre, value: String(s.id) })),
+            ]}
+            value={bulkAssignment.subjectId}
+            onChange={(e) => setBulkAssignment((prev) => ({ ...prev, subjectId: e.target.value }))}
+            disabled={!bulkAssignment.groupId || bulkStatus.loading || Boolean(groupSubjectsMap[bulkGroupId]?.loading)}
+          />
+        </div>
+        <div className="flex flex-wrap gap-2">
           <Button
             variant="secondary"
             size="sm"
@@ -285,216 +435,108 @@ export default function SecretariaDocentesPage() {
               });
             }}
             disabled={visible.length === 0 || bulkStatus.loading}
-          >Seleccionar visibles</Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setSelectedTeachers({})}
-            disabled={selectedVisibleTeacherIds.length === 0 || bulkStatus.loading}
-          >Limpiar seleccion</Button>
+          >
+            Seleccionar visibles
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => setSelectedTeachers({})} disabled={selectedVisibleTeacherIds.length === 0 || bulkStatus.loading}>
+            Limpiar selección
+          </Button>
           <Button
             size="sm"
             disabled={!bulkAssignment.groupId || !bulkAssignment.subjectId || selectedVisibleTeacherIds.length === 0 || bulkStatus.loading}
-            onClick={runBulkTeacherAssignment}
-          >{bulkStatus.loading ? "Asignando..." : "Asignar materia"}</Button>
+            onClick={() => void runBulkTeacherAssignment()}
+          >
+            {bulkStatus.loading ? "Asignando…" : "Asignar materia"}
+          </Button>
         </div>
-        {bulkStatus.message && (
-          <p className={`text-xs ${bulkStatus.tone === "error" ? "text-rec-danger-text" : "text-rec-success-text"}`}>{bulkStatus.message}</p>
-        )}
-      </div>
+        {bulkStatus.message ? (
+          <p className={`text-sm ${bulkStatus.tone === "error" ? "text-rec-danger-text" : "text-rec-success-text"}`} role="status">{bulkStatus.message}</p>
+        ) : null}
+      </section>
 
-      <div className="overflow-x-auto sec-table">
-        <table className="min-w-full text-sm">
-          <thead className="bg-rec-bg-muted">
-            <tr>
-              <th className="p-2 text-left">Sel.</th>
-              <th className="p-2 text-left">Nombre</th>
-              <th className="p-2 text-left">Correo</th>
-              <th className="p-2 text-left">Código</th>
-              <th className="p-2 text-left">Asignación rápida</th>
-              <th className="p-2 text-left">Gestión</th>
-            </tr>
-          </thead>
-          <tbody>
-            {visible.map((u) => (
-              <React.Fragment key={u.id}>
-              <tr className="border-t border-rec-border-default">
-                <td className="p-2">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(selectedTeachers[u.id])}
-                    onChange={(e) => setSelectedTeachers((prev) => ({ ...prev, [u.id]: e.target.checked }))}
-                  />
-                </td>
-                <td className="p-2">{u.nombres} {u.apellidos}</td>
-                <td className="p-2">{u.email}</td>
-                <td className="p-2">{u.codigo}</td>
-                <td className="p-2">
-                  <div className="min-w-[360px] space-y-2">
-                    <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-                      <div>
-                        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-rec-text-subtle">Grupo</p>
-                        <Select
-                          options={[{ label: "Seleccione grupo", value: "" }, ...groups.map((g) => ({ label: g.label, value: String(g.id) }))]}
-                          value={assignments[u.id]?.groupId || ""}
-                          onChange={(e) => {
-                            const nextGroupId = e.target.value;
-                            setAssignments((prev) => ({ ...prev, [u.id]: { groupId: nextGroupId, subjectId: "" } }));
-                            if (nextGroupId) {
-                              void ensureGroupSubjects(Number(nextGroupId));
-                            }
-                          }}
-                        />
-                      </div>
-                      <div>
-                        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-rec-text-subtle">Materia</p>
-                        {(() => {
-                          const selectedGroupId = Number(assignments[u.id]?.groupId || 0);
-                          const groupSubjects = selectedGroupId ? (groupSubjectsMap[selectedGroupId]?.options ?? []) : [];
-                          const loadingSubjects = selectedGroupId ? Boolean(groupSubjectsMap[selectedGroupId]?.loading) : false;
-                          return (
-                            <Select
-                              options={[
-                                { label: selectedGroupId ? "Seleccione materia" : "Seleccione un grupo primero", value: "" },
-                                ...groupSubjects.map((s) => ({ label: s.nombre, value: String(s.id) })),
-                              ]}
-                              value={assignments[u.id]?.subjectId || ""}
-                              onChange={(e) => setAssignments((prev) => ({ ...prev, [u.id]: { ...(prev[u.id] || {}), subjectId: e.target.value } }))}
-                              disabled={!selectedGroupId || loadingSubjects}
-                            />
-                          );
-                        })()}
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button
-                        size="sm"
-                        disabled={!assignments[u.id]?.groupId || !assignments[u.id]?.subjectId || assignStatus[u.id] === "loading"}
-                        onClick={async () => {
-                          const gid = Number(assignments[u.id]?.groupId);
-                          const sid = Number(assignments[u.id]?.subjectId);
-                          if (!gid || !sid) return;
-                          try {
-                            setAssignStatus((s) => ({ ...s, [u.id]: "loading" }));
+      {loading ? <p className="text-sm text-rec-text-muted">Cargando docentes…</p> : null}
+      {!loading && !error && visible.length === 0 ? (
+        <p className="text-sm text-rec-text-muted">
+          {users.length === 0 ? "Todavía no hay docentes. El registro individual está arriba." : "Ningún docente coincide con la búsqueda."}
+        </p>
+      ) : null}
 
-                            const cachedAssignments = teacherAssignmentsMap[u.id]?.loaded
-                              ? teacherAssignmentsMap[u.id].items
-                              : await loadTeacherAssignments(Number(u.id), false);
-
-                            const duplicate = cachedAssignments.some((item) => item.groupId === gid && item.subjectId === sid);
-                            if (duplicate) {
-                              setAssignStatus((s) => ({ ...s, [u.id]: "error" }));
-                              return;
-                            }
-
-                            const created = await academicApi.assignTeacher(Number(u.id), gid, sid);
-                            const groupLabel = groups.find((g) => g.id === gid)?.label ?? String(gid);
-                            const subjectName = (groupSubjectsMap[gid]?.options ?? []).find((s) => s.id === sid)?.nombre ?? String(sid);
-                            setTeacherAssignmentsMap((m) => {
-                              const current = m[u.id];
-                              const newItem = { id: created.id, groupId: gid, subjectId: sid, groupLabel, subjectName };
-                              if (current?.loaded) {
-                                return { ...m, [u.id]: { ...current, items: [...current.items, newItem] } };
-                              }
-                              return { ...m, [u.id]: { loaded: true, loading: false, items: [newItem], expanded: true } };
-                            });
-                            setAssignments((prev) => ({ ...prev, [u.id]: { groupId: "", subjectId: "" } }));
-                            setAssignStatus((s) => ({ ...s, [u.id]: "ok" }));
-                          } catch {
-                            setAssignStatus((s) => ({ ...s, [u.id]: "error" }));
-                          }
-                        }}
-                      >Asignar materia</Button>
-                      {assignStatus[u.id] === "ok" && <span className="text-xs font-medium text-rec-success-text">Asignado correctamente</span>}
-                      {assignStatus[u.id] === "error" && <span className="text-xs font-medium text-rec-danger-text">Revisa grupo/materia</span>}
-                    </div>
-                  </div>
-                </td>
-                <td className="p-2 sec-actions">
-                    <Link href={`/secretaria/usuarios/edit/${u.publicId}`} prefetch={false} className="inline-block">
-                    <Button variant="secondary" size="sm">Editar</Button>
-                  </Link>
-                    <Link href={`/secretaria/usuarios/delete/${u.publicId}`} prefetch={false} className="inline-block">
-                    <Button variant="danger" size="sm">Eliminar</Button>
-                  </Link>
-                  <Button
-                    className="inline-block"
-                    variant="secondary"
-                    size="sm"
-                    onClick={async () => {
-                      const state = teacherAssignmentsMap[u.id];
-                      if (state?.expanded) {
-                        setTeacherAssignmentsMap((m) => ({
-                          ...m,
-                          [u.id]: { ...(m[u.id] || { loaded: false, loading: false, expanded: false, items: [] }), expanded: false },
-                        }));
-                        return;
-                      }
-
-                      if (!state?.loaded) {
-                        await loadTeacherAssignments(Number(u.id), true);
-                        return;
-                      }
-
-                      setTeacherAssignmentsMap((m) => ({ ...m, [u.id]: { ...m[u.id], expanded: true } }));
-                    }}
-                  >{teacherAssignmentsMap[u.id]?.expanded ? "Ocultar asignaciones" : "Ver asignaciones"}</Button>
-                </td>
-              </tr>
-              {teacherAssignmentsMap[u.id]?.expanded && (
-                <tr className="border-t border-rec-border-default">
-                  <td className="p-2 bg-rec-bg-base" colSpan={6}>
-                    <div className="text-sm">
-                      <div className="font-medium mb-2">Asignaciones de {u.nombres} {u.apellidos}</div>
-                      <div className="overflow-x-auto">
-                        <table className="min-w-full border border-rec-border-default text-xs">
-                          <thead className="bg-rec-bg-muted">
-                            <tr>
-                              <th className="p-2 text-left">Grupo</th>
-                              <th className="p-2 text-left">Materia</th>
-                              <th className="p-2 text-left">Acciones</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {teacherAssignmentsMap[u.id]?.items.map((it) => (
-                              <tr key={it.id} className="border-t border-rec-border-default">
-                                <td className="p-2">{it.groupLabel}</td>
-                                <td className="p-2">{it.subjectName}</td>
-                                <td className="p-2">
-                                  <Button
-                                    variant="danger"
-                                    size="sm"
-                                    onClick={async () => {
-                                      await academicApi.deleteTeacherAssignment(it.id);
-                                      setTeacherAssignmentsMap((m) => ({
-                                        ...m,
-                                        [u.id]: { ...m[u.id]!, items: m[u.id]!.items.filter((x) => x.id !== it.id) }
-                                      }));
-                                    }}
-                                  >Eliminar</Button>
-                                </td>
-                              </tr>
-                            ))}
-                            {(!teacherAssignmentsMap[u.id] || teacherAssignmentsMap[u.id]?.items.length === 0) && (
-                              <tr><td className="p-2 text-center" colSpan={3}>Sin asignaciones</td></tr>
-                            )}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-                  </td>
-                </tr>
-              )}
-              </React.Fragment>
+      {!loading && visible.length > 0 ? (
+        <>
+          <ul className="divide-y divide-rec-border-default border-y border-rec-border-default xl:hidden">
+            {visible.map((teacher) => (
+              <li key={teacher.id} className="space-y-3 py-4">
+                <div className="flex items-start justify-between gap-3">
+                  <label className="flex min-w-0 items-start gap-3">
+                    <input
+                      type="checkbox"
+                      className="mt-1 size-4"
+                      aria-label={`Seleccionar a ${teacher.nombres} ${teacher.apellidos}`}
+                      checked={Boolean(selectedTeachers[teacher.id])}
+                      onChange={(e) => setSelectedTeachers((prev) => ({ ...prev, [teacher.id]: e.target.checked }))}
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-sm font-medium text-rec-text-primary">{teacher.nombres} {teacher.apellidos}</span>
+                      <span className="block truncate text-xs text-rec-text-muted">{teacher.email}</span>
+                    </span>
+                  </label>
+                  {actionMenu(teacher)}
+                </div>
+                <p className="break-all text-xs text-rec-text-secondary">Código {teacher.codigo}</p>
+                {assignForm(teacher)}
+                {assignmentList(teacher)}
+              </li>
             ))}
-            {visible.length === 0 && (
-              <tr>
-                <td className="p-3 text-center" colSpan={6}>Sin resultados</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+          </ul>
+
+          <div className="hidden overflow-x-auto xl:block">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-rec-border-default text-left text-xs text-rec-text-muted">
+                  <th className="py-2 pr-3 font-medium">Sel.</th>
+                  <th className="py-2 pr-3 font-medium">Docente</th>
+                  <th className="py-2 pr-3 font-medium">Código</th>
+                  <th className="py-2 pr-3 font-medium">Asignación</th>
+                  <th className="py-2 font-medium">Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((teacher) => (
+                  <tr key={teacher.id} className="border-b border-rec-border-default align-top">
+                    <td className="py-3 pr-3">
+                      <input
+                        type="checkbox"
+                        className="size-4"
+                        aria-label={`Seleccionar a ${teacher.nombres} ${teacher.apellidos}`}
+                        checked={Boolean(selectedTeachers[teacher.id])}
+                        onChange={(e) => setSelectedTeachers((prev) => ({ ...prev, [teacher.id]: e.target.checked }))}
+                      />
+                    </td>
+                    <td className="py-3 pr-3">
+                      <p className="font-medium text-rec-text-primary">{teacher.nombres} {teacher.apellidos}</p>
+                      <p className="text-xs text-rec-text-muted">{teacher.email}</p>
+                    </td>
+                    <td className="max-w-40 break-all py-3 pr-3 text-xs text-rec-text-secondary">{teacher.codigo}</td>
+                    <td className="min-w-80 py-3 pr-3">
+                      {assignForm(teacher)}
+                      {assignmentList(teacher)}
+                    </td>
+                    <td className="py-3">
+                      <div className="flex flex-col items-start gap-1">
+                        <button type="button" className="text-sm font-semibold text-rec-text-primary" onClick={() => void toggleAssignments(teacher)}>
+                          {teacherAssignmentsMap[teacher.id]?.expanded ? "Ocultar asignaciones" : "Ver asignaciones"}
+                        </button>
+                        <Link href={`/secretaria/usuarios/edit/${teacher.publicId}`} prefetch={false} className="text-sm font-semibold text-rec-primary">Editar</Link>
+                        <Link href={`/secretaria/usuarios/delete/${teacher.publicId}`} prefetch={false} className="text-sm font-semibold text-rec-danger-text">Eliminar</Link>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : null}
     </section>
   );
 }

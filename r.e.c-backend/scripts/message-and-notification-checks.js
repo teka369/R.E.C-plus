@@ -1,7 +1,7 @@
 // Script to validate messaging and notifications flows using Prisma directly
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('./create-prisma-client');
 const bcrypt = require('bcryptjs');
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function ensureUser(role, prefix) {
   const ts = Date.now();

@@ -140,7 +140,7 @@ export default function LoginPage() {
       <Navbar />
       <section className="mx-auto max-w-6xl px-4 py-8 md:py-12">
         <div className="grid gap-6 lg:grid-cols-[1.1fr_0.9fr]">
-          <div className="relative overflow-hidden rounded-3xl border border-[color:var(--rec-soft)] bg-rec-bg-elevated shadow-[0_22px_60px_-30px_color-mix(in_srgb,var(--rec-primary-strong)_45%,transparent)]">
+          <div className="relative order-2 overflow-hidden rounded-3xl border border-rec-border-default bg-rec-bg-elevated lg:order-1">
             <div className="absolute -right-10 -top-12 h-36 w-36 rounded-full bg-[color:var(--rec-primary)]/10" />
             <div className="absolute -bottom-12 -left-10 h-40 w-40 rounded-full bg-[color:var(--rec-leaf)]/15" />
             <div className="relative z-10 p-5 md:p-8">
@@ -160,7 +160,7 @@ export default function LoginPage() {
             </div>
           </div>
 
-          <div className="rounded-3xl border border-[color:var(--rec-soft)] bg-rec-bg-elevated p-5 shadow-[0_22px_55px_-35px_color-mix(in_srgb,var(--rec-primary-strong)_50%,transparent)] md:p-8">
+          <div className="order-1 rounded-3xl border border-rec-border-default bg-rec-bg-elevated p-5 md:p-8 lg:order-2">
             <h2 className="text-2xl font-bold text-[color:var(--rec-title)]">Ingresar</h2>
             <p className="mt-1 text-sm text-rec-text-muted">Usa tu correo institucional para continuar.</p>
 

@@ -39,7 +39,7 @@ function DocenteMaterialesContent() {
   const [typeFilter, setTypeFilter] = useState<"ALL" | StudyMaterial["type"]>("ALL");
   const [visibilityFilter, setVisibilityFilter] = useState<"ALL" | StudyMaterial["visibility"]>("ALL");
   const [subjectFilter, setSubjectFilter] = useState<number | "ALL">("ALL");
-  const [filtersExpanded, setFiltersExpanded] = useState(true);
+  const [filtersExpanded, setFiltersExpanded] = useState(false);
   // Paginación
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(12);
@@ -258,41 +258,6 @@ function DocenteMaterialesContent() {
     }
   };
 
-  const isImageUrl = (url?: string | null) => {
-    if (!url) return false;
-    const value = url.trim();
-    if (!value) return false;
-    if (/^data:image\//i.test(value)) return true;
-    if (/^https?:\/\//i.test(value)) return true;
-    return /(\.png|\.jpe?g|\.gif|\.webp|\.bmp)(\?.*)?(#.*)?$/i.test(value);
-  };
-  const getThumbnailUrl = (m: StudyMaterial) => {
-    if (m.imageUrl && isImageUrl(m.imageUrl)) return m.imageUrl;
-    if (m.resourceUrl && isImageUrl(m.resourceUrl)) return m.resourceUrl;
-    return null;
-  };
-  const badgePalette = [
-    "bg-[color:var(--rec-soft)] text-[color:var(--rec-primary-strong)] border border-[color:var(--rec-soft)]",
-    "bg-[color:var(--rec-soft)] text-[color:var(--rec-primary-strong)] border border-[color:var(--rec-soft)]",
-    "bg-rec-warning-bg text-rec-warning-text border border-rec-warning-border",
-    "bg-rec-bg-muted text-rec-text-secondary border border-rec-border-default",
-    "bg-rec-info-bg text-rec-info-text border border-rec-info-border",
-    "bg-rec-bg-muted text-rec-text-secondary border border-rec-border-default",
-    "bg-rec-bg-muted text-rec-text-secondary border border-rec-border-default",
-    "bg-rec-bg-muted text-rec-text-secondary border border-rec-border-default",
-  ];
-  const badgeClasses = (key: number) => badgePalette[key % badgePalette.length];
-  const cardPalette = [
-    "bg-[color:var(--rec-soft)] border border-[color:var(--rec-soft)]",
-    "bg-[color:var(--rec-soft)] border border-[color:var(--rec-soft)]",
-    "bg-rec-warning-bg border border-rec-warning-border",
-    "bg-rec-bg-muted border border-rec-border-default",
-    "bg-rec-info-bg border border-rec-info-border",
-    "bg-rec-bg-muted border border-rec-border-default",
-    "bg-rec-bg-muted border border-rec-border-default",
-    "bg-rec-bg-muted border border-rec-border-default",
-  ];
-  const cardClasses = (key: number) => cardPalette[key % cardPalette.length];
   const groupLabelForId = (id: number) => {
     const a = assignments.find((x) => x.group.id === id);
     return a ? `${a.group.grade?.nombre ?? a.group.grade?.id}-${a.group.nombre}` : `Grupo #${id}`;
@@ -313,493 +278,166 @@ function DocenteMaterialesContent() {
 
   return (
     <section className="space-y-4">
-      <div
-        id="tour-mat-header"
-        className="rounded-2xl border p-4 sm:p-6 text-rec-text-on-media"
-        style={{
-          borderColor: "var(--rec-soft)",
-          background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))",
-        }}
-      >
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight">Materiales</h1>
-            <p className="text-sm text-rec-text-on-media/90">Listado de materiales creados por el docente según asignaciones.</p>
-            {!loading && !error && (
-              <div className="mt-1 text-xs text-rec-text-on-media/90">
-                Mostrando {countsFiltered.total} de {countsAll.total} materiales (Grupo: {countsFiltered.group}, Grado: {countsFiltered.grade})
-                {" "}· Página {page} de {totalPages}
-              </div>
-            )}
-          </div>
-          <Link
-            id="tour-mat-crear"
-            href="/docente/materiales/crear"
-            prefetch={false}
-            className="w-full sm:w-auto text-center px-3 py-1.5 rounded-md text-sm font-semibold bg-rec-bg-elevated hover:opacity-90"
-            style={{ color: "var(--rec-primary-strong)" }}
+      <header id="tour-mat-header" className="flex flex-col gap-4 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi jornada</p>
+          <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Mis materiales</h1>
+          <p className="mt-1 text-sm text-rec-text-muted">Recursos que publicaste. Se organizan por materia, grupo, tipo y visibilidad.</p>
+          {!loading && !error ? (
+            <p className="mt-1 text-xs text-rec-text-muted">
+              Mostrando {countsFiltered.total} de {countsAll.total} · página {page} de {totalPages}
+            </p>
+          ) : null}
+        </div>
+        <Link
+          id="tour-mat-crear"
+          href="/docente/materiales/crear"
+          prefetch={false}
+          className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary sm:w-auto"
+        >
+          Crear material
+        </Link>
+      </header>
+
+      <div id="tour-mat-filtros" className="space-y-3">
+        <label className="block text-sm text-rec-text-secondary">
+          Buscar
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Título o descripción"
+            className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-default bg-rec-bg-elevated px-3 text-sm text-rec-text-primary"
+          />
+        </label>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setFiltersExpanded((prev) => !prev)}
+            className="min-h-11 text-sm font-semibold text-rec-primary"
+            aria-expanded={filtersExpanded}
           >
-            Crear material
-          </Link>
-        </div>
-      </div>
-
-      <div
-        id="tour-mat-filtros"
-        className="rounded-2xl border bg-rec-bg-elevated p-3 shadow-sm space-y-3"
-        style={{ borderColor: "var(--rec-soft)" }}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2" style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)" }}>
-          <div className="flex items-center gap-2">
-            <p className="text-sm font-medium" style={{ color: "var(--rec-title)" }}>Filtros de materiales</p>
-            <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-rec-bg-elevated text-rec-text-secondary border" style={{ borderColor: "var(--rec-soft)" }}>
-              {activeFiltersCount} activo(s)
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setFiltersExpanded((prev) => !prev)}
-              className="inline-flex items-center gap-1 border rounded-lg px-2.5 py-1.5 text-sm text-rec-text-secondary hover:opacity-90"
-              style={{ borderColor: "var(--rec-soft)", background: "var(--rec-bg-elevated)" }}
-              aria-expanded={filtersExpanded}
-              aria-label={filtersExpanded ? "Ocultar filtros" : "Mostrar filtros"}
-            >
-              <span>{filtersExpanded ? "Ocultar" : "Mostrar"}</span>
-              <svg
-                xmlns="http://www.w3.org/2000/svg"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className={`h-4 w-4 transition-transform ${filtersExpanded ? "rotate-180" : "rotate-0"}`}
-              >
-                <polyline points="6 9 12 15 18 9" />
-              </svg>
+            {filtersExpanded ? "Ocultar filtros" : "Mostrar filtros"}{activeFiltersCount ? ` · ${activeFiltersCount}` : ""}
+          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={handleResetFilters} disabled={!hasActiveFilters} className="min-h-11 text-sm text-rec-text-secondary disabled:opacity-40">
+              Limpiar
             </button>
-            <button
-              type="button"
-              onClick={handleResetFilters}
-              disabled={!hasActiveFilters}
-              className="px-3 py-1.5 text-sm border rounded hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
-              style={{ borderColor: "var(--rec-soft)", background: "var(--rec-bg-elevated)" }}
-            >
-              Limpiar filtros
-            </button>
+            <div className="hidden rounded-lg border border-rec-border-default p-1 lg:inline-flex">
+              <button type="button" onClick={() => setViewMode("list")} className={`min-h-9 rounded px-3 text-xs ${viewMode === "list" ? "bg-rec-primary text-rec-text-on-primary" : "text-rec-text-secondary"}`}>Lista</button>
+              <button type="button" onClick={() => setViewMode("grid")} className={`min-h-9 rounded px-3 text-xs ${viewMode === "grid" ? "bg-rec-primary text-rec-text-on-primary" : "text-rec-text-secondary"}`}>Cuadro</button>
+            </div>
           </div>
         </div>
-
-        {filtersExpanded && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-            <label className="text-xs text-rec-text-muted space-y-1">
-              <span className="block">Grado-Grupo asignado</span>
-              <select
-                className="w-full border rounded p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
-                style={{ borderColor: "var(--rec-soft)", background: "var(--rec-bg-elevated)" }}
-                value={String(selectedGroupId)}
-                onChange={(e) => setSelectedGroupId(e.target.value ? Number(e.target.value) : "")}
-              >
+        {filtersExpanded ? (
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <label className="text-xs text-rec-text-muted">
+              Grupo
+              <select className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-default bg-rec-bg-elevated px-2 text-sm" value={String(selectedGroupId)} onChange={(e) => setSelectedGroupId(e.target.value ? Number(e.target.value) : "")}>
                 <option value="">Todos</option>
-                {groupOptions.map((g) => (
-                  <option key={g.id} value={g.id}>{g.label}</option>
-                ))}
+                {groupOptions.map((g) => <option key={g.id} value={g.id}>{g.label}</option>)}
               </select>
             </label>
-
-            <label className="text-xs text-rec-text-muted space-y-1">
-              <span className="block">Tipo</span>
-              <select
-                className="w-full border rounded p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
-                style={{ borderColor: "var(--rec-soft)", background: "var(--rec-bg-elevated)" }}
-                value={typeFilter}
-                onChange={(e) => setTypeFilter(e.target.value as StudyMaterial["type"] | "ALL")}
-              >
+            <label className="text-xs text-rec-text-muted">
+              Tipo
+              <select className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-default bg-rec-bg-elevated px-2 text-sm" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value as StudyMaterial["type"] | "ALL")}>
                 <option value="ALL">Todos</option>
                 <option value="PDF">PDF</option>
                 <option value="VIDEO">Video</option>
-                <option value="LINK">Link</option>
-                <option value="DOC">Doc</option>
+                <option value="LINK">Enlace</option>
+                <option value="DOC">Documento</option>
                 <option value="OTHER">Otro</option>
               </select>
             </label>
-
-            <label className="text-xs text-rec-text-muted space-y-1">
-              <span className="block">Visibilidad</span>
-              <select
-                className="w-full border rounded p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
-                style={{ borderColor: "var(--rec-soft)", background: "var(--rec-bg-elevated)" }}
-                value={visibilityFilter}
-                onChange={(e) => setVisibilityFilter(e.target.value as StudyMaterial["visibility"] | "ALL")}
-              >
+            <label className="text-xs text-rec-text-muted">
+              Visibilidad
+              <select className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-default bg-rec-bg-elevated px-2 text-sm" value={visibilityFilter} onChange={(e) => setVisibilityFilter(e.target.value as StudyMaterial["visibility"] | "ALL")}>
                 <option value="ALL">Todas</option>
                 <option value="GROUP">Grupo</option>
                 <option value="GRADE">Grado</option>
               </select>
             </label>
-
-            <label className="text-xs text-rec-text-muted space-y-1">
-              <span className="block">Materia</span>
-              <select
-                className="w-full border rounded p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
-                style={{ borderColor: "var(--rec-soft)", background: "var(--rec-bg-elevated)" }}
-                value={subjectFilter}
-                onChange={(e) => setSubjectFilter(e.target.value === "ALL" ? "ALL" : Number(e.target.value))}
-              >
+            <label className="text-xs text-rec-text-muted">
+              Materia
+              <select className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-default bg-rec-bg-elevated px-2 text-sm" value={subjectFilter} onChange={(e) => setSubjectFilter(e.target.value === "ALL" ? "ALL" : Number(e.target.value))}>
                 <option value="ALL">Todas</option>
-                {subjects.map((s) => (
-                  <option key={s.id} value={s.id}>{s.nombre}</option>
-                ))}
+                {subjects.map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}
               </select>
             </label>
-
-            <label className="text-xs text-rec-text-muted space-y-1">
-              <span className="block">Por página</span>
-              <select
-                className="w-full border rounded p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
-                style={{ borderColor: "var(--rec-soft)", background: "var(--rec-bg-elevated)" }}
-                value={pageSize}
-                onChange={(e) => setPageSize(Number(e.target.value))}
-              >
+            <label className="text-xs text-rec-text-muted">
+              Por página
+              <select className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-default bg-rec-bg-elevated px-2 text-sm" value={pageSize} onChange={(e) => setPageSize(Number(e.target.value))}>
                 <option value={6}>6</option>
                 <option value={12}>12</option>
                 <option value={24}>24</option>
               </select>
             </label>
-
-            <label className="text-xs text-rec-text-muted space-y-1 sm:col-span-2 xl:col-span-1">
-              <span className="block">Búsqueda rápida</span>
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Título o descripción"
-                className="w-full border rounded px-2 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
-                style={{ borderColor: "var(--rec-soft)", background: "var(--rec-bg-elevated)" }}
-              />
-            </label>
           </div>
-        )}
-
-        <div className="w-full sm:w-auto sm:ml-auto flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border bg-rec-bg-elevated/90 p-1 shadow-sm" style={{ borderColor: "var(--rec-soft)" }}>
-            <button
-              type="button"
-              onClick={() => setViewMode("list")}
-              className={`mode-button px-3 py-1.5 text-xs rounded ${viewMode === "list" ? "mode-active" : "text-rec-text-secondary hover:bg-rec-bg-muted"}`}
-            >
-              Lista
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("grid")}
-              className={`mode-button px-3 py-1.5 text-xs rounded ${viewMode === "grid" ? "mode-active" : "text-rec-text-secondary hover:bg-rec-bg-muted"}`}
-            >
-              Cuadro
-            </button>
-          </div>
-          {countsAll.total > 0 && (
-            <span className="inline-flex items-center px-1.5 py-0.5 text-[11px] rounded bg-rec-bg-muted text-rec-text-secondary border border-rec-border-default">
-              Resultados: {countsFiltered.total}
-            </span>
-          )}
-          {hasActiveFilters && (
-            <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-rec-warning-bg text-rec-warning-text border border-rec-warning-border">
-              Filtros activos
-            </span>
-          )}
-        </div>
+        ) : null}
       </div>
 
-      {loading && <p className="text-sm text-rec-text-muted">Cargando…</p>}
-      {error && <p className="text-sm text-rec-danger-text">{error}</p>}
+      {loading ? <p className="text-sm text-rec-text-muted">Cargando materiales…</p> : null}
+      {error ? <p className="rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text" role="alert">{error}</p> : null}
 
-      {!loading && !error && (
+      {!loading && !error ? (
         <div id="tour-mat-list" className="space-y-3">
-          {countsAll.total === 0 && (
-            <div className="text-sm text-rec-text-muted">Aún no hay materiales creados por ti.</div>
-          )}
-          {countsAll.total > 0 && filteredItems.length === 0 && (
-            <div className="text-sm text-rec-text-muted">No hay materiales que coincidan con tu búsqueda y filtros.</div>
-          )}
-          {/* Controles de paginación */}
-          {countsFiltered.total > 0 && (
-            <div className="flex items-center justify-between gap-2">
-              <div className="text-xs text-rec-text-secondary">
-                Mostrando {Math.min((page - 1) * pageSize + 1, totalFiltered)}–{Math.min(page * pageSize, totalFiltered)} de {totalFiltered}
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="px-2 py-1 text-sm border border-rec-border-strong rounded disabled:opacity-50"
-                >Anterior</button>
-                <button
-                  disabled={page >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="px-2 py-1 text-sm border border-rec-border-strong rounded disabled:opacity-50"
-                >Siguiente</button>
-              </div>
+          {countsAll.total === 0 ? (
+            <p className="text-sm text-rec-text-muted">Todavía no has publicado materiales. Crear material está arriba.</p>
+          ) : null}
+          {countsAll.total > 0 && filteredItems.length === 0 ? (
+            <p className="text-sm text-rec-text-muted">Ningún material coincide con la búsqueda o los filtros.</p>
+          ) : null}
+          {countsFiltered.total > 0 ? (
+            <div className="flex items-center justify-between gap-2 text-xs text-rec-text-secondary">
+              <span>{Math.min((page - 1) * pageSize + 1, totalFiltered)}–{Math.min(page * pageSize, totalFiltered)} de {totalFiltered}</span>
+              <span className="flex gap-3">
+                <button type="button" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))} className="min-h-11 font-semibold text-rec-primary disabled:opacity-40">Anterior</button>
+                <button type="button" disabled={page >= totalPages} onClick={() => setPage((p) => Math.min(totalPages, p + 1))} className="min-h-11 font-semibold text-rec-primary disabled:opacity-40">Siguiente</button>
+              </span>
             </div>
-          )}
-          <div key={`view-${viewMode}`} className="view-mode-switch">
-          {viewMode === "list" ? (
-            <div className="space-y-4 view-grid">
-              {paginatedItems.map((m) => {
-                const thumb = getThumbnailUrl(m);
-                const resourceHref = m.resourceUrl || (m.filePath ? materialsApi.getStudyFileUrl(m.id) : null);
-                return (
-                  <article key={m.id} className={`material-card rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition ${cardClasses(m.id)}`}>
-                    <div className="flex flex-col sm:flex-row">
-                      <div className="media-shell sm:w-52 shrink-0 relative bg-rec-bg-muted max-h-[200px] sm:max-h-none overflow-hidden">
-                        {thumb ? (
-                          <img src={thumb} alt={`Miniatura de ${m.title}`} className="h-full w-full object-cover" />
-                        ) : (
-                          <div className="h-full min-h-[120px] w-full flex items-center justify-center text-rec-text-subtle text-sm p-4 text-center">
-                            Sin miniatura
-                          </div>
-                        )}
-                        <span className={`absolute top-3 left-3 inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium backdrop-blur ${badgeClasses(m.groupId)}`}>
-                          {groupLabelForId(m.groupId)}
-                        </span>
-                      </div>
+          ) : null}
 
-                      <div className="flex-1 p-5 flex flex-col gap-3">
-                        <div>
-                          <h3 className="text-base font-semibold text-rec-text-primary leading-tight">{m.title}</h3>
-                          {m.description ? <p className="mt-1.5 text-sm text-rec-text-muted line-clamp-3">{m.description}</p> : null}
-                        </div>
-
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-2 border-t border-rec-text-primary/5 pt-3">
-                          <div>
-                            <p className="text-[10px] font-semibold uppercase tracking-wide text-rec-text-subtle">Materia</p>
-                            <p className="mt-0.5 text-xs font-medium text-rec-text-secondary">{subjectName(m.subjectId)}</p>
-                          </div>
-                          <div>
-                            <p className="text-[10px] font-semibold uppercase tracking-wide text-rec-text-subtle">Tipo</p>
-                            <p className="mt-0.5 text-xs font-medium text-rec-text-secondary">{m.type}</p>
-                          </div>
-                          <div>
-                            <p className="text-[10px] font-semibold uppercase tracking-wide text-rec-text-subtle">Visibilidad</p>
-                            <p className="mt-0.5 text-xs font-medium text-rec-text-secondary">{m.visibility === "GROUP" ? "Grupo" : "Grado"}</p>
-                          </div>
-                          <div>
-                            <p className="text-[10px] font-semibold uppercase tracking-wide text-rec-text-subtle">Vistas</p>
-                            <p className="mt-0.5 text-xs font-medium text-rec-text-secondary">{m.views ?? 0}</p>
-                          </div>
-                        </div>
-
-                        <div className="flex flex-wrap gap-2 mt-auto">
-                          <Link href={`/materiales/${m.id}`} prefetch={false} className="px-3 py-1.5 rounded-md text-sm border border-rec-border-strong text-rec-text-secondary hover:bg-rec-bg-muted">Ver</Link>
-                          {isProfessor ? (
-                            <Link href={`/docente/materiales/editar/${m.id}`} prefetch={false} className="px-3 py-1.5 rounded-md text-sm border border-rec-border-strong text-rec-text-secondary hover:bg-rec-bg-muted">Editar</Link>
-                          ) : null}
-                          {resourceHref ? (
-                            <a
-                              href={resourceHref}
-                              target="_blank"
-                              rel="noreferrer"
-                              onClick={() => {
-                                void materialsApi.trackStudyDownload(m.id).catch(() => undefined);
-                              }}
-                              className="px-3 py-1.5 rounded-md text-sm text-rec-text-on-media hover:opacity-90"
-                              style={{ background: "var(--rec-primary)" }}
-                            >
-                              Abrir recurso
-                            </a>
-                          ) : null}
-                          {isProfessor && pendingDeleteId !== m.id ? (
-                            <button onClick={() => setPendingDeleteId(m.id)} className="px-3 py-1.5 rounded-md text-sm bg-rec-danger-solid text-rec-text-on-media hover:bg-rec-danger-solid-hover">Eliminar</button>
-                          ) : null}
-                        </div>
-                        {isProfessor && pendingDeleteId === m.id ? (
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs text-rec-text-muted">¿Confirmar eliminación?</span>
-                            <button onClick={handleDeleteConfirm} className="px-2 py-1 rounded-md text-xs bg-rec-danger-solid text-rec-text-on-media hover:bg-rec-danger-solid-hover">Sí</button>
-                            <button onClick={() => setPendingDeleteId(null)} className="px-2 py-1 rounded-md text-xs border border-rec-border-strong text-rec-text-secondary hover:bg-rec-bg-muted">No</button>
-                          </div>
-                        ) : null}
-                      </div>
+          <ul className={viewMode === "grid" ? "grid gap-3 lg:grid-cols-2 xl:grid-cols-3" : "divide-y divide-rec-border-default border-y border-rec-border-default"}>
+            {paginatedItems.map((m) => {
+              const resourceHref = m.resourceUrl || (m.filePath ? materialsApi.getStudyFileUrl(m.id) : null);
+              const typeLabel = m.type === "VIDEO" ? "Video" : m.type === "LINK" ? "Enlace" : m.type === "DOC" ? "Documento" : m.type === "OTHER" ? "Otro" : "PDF";
+              return (
+                <li key={m.id} className={viewMode === "grid" ? "space-y-2 rounded-lg border border-rec-border-default p-3" : "space-y-2 py-3"}>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-rec-text-primary">{m.title}</p>
+                      <p className="text-xs text-rec-text-muted">
+                        {subjectName(m.subjectId)} · {groupLabelForId(m.groupId)} · {typeLabel} · {m.visibility === "GROUP" ? "Grupo" : "Grado"}
+                        {typeof m.views === "number" ? ` · ${m.views} vistas` : ""}
+                      </p>
+                      {m.description ? <p className="mt-1 line-clamp-2 text-sm text-rec-text-secondary">{m.description}</p> : null}
                     </div>
-                  </article>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4 view-grid">
-              {paginatedItems.map((m) => {
-                const thumb = getThumbnailUrl(m);
-                const resourceHref = m.resourceUrl || (m.filePath ? materialsApi.getStudyFileUrl(m.id) : null);
-                return (
-                  <article key={m.id} className={`material-card rounded-2xl overflow-hidden shadow-sm hover:shadow-md transition ${cardClasses(m.id)}`}>
-                    <div className="media-shell h-52 bg-rec-bg-muted relative">
-                      {thumb ? (
-                        <img src={thumb} alt={`Miniatura de ${m.title}`} className="h-full w-full object-cover" />
-                      ) : (
-                        <div className="h-full w-full flex items-center justify-center text-rec-text-subtle text-sm p-4 text-center">Sin miniatura</div>
-                      )}
-                      <span className={`absolute top-3 left-3 inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium backdrop-blur ${badgeClasses(m.groupId)}`}>
-                        {groupLabelForId(m.groupId)}
-                      </span>
-                    </div>
-
-                    <div className="p-4 flex flex-col gap-3">
-                      <div>
-                        <h3 className="text-sm font-semibold text-rec-text-primary line-clamp-2">{m.title}</h3>
-                        {m.description ? <p className="mt-1.5 text-xs text-rec-text-muted line-clamp-3">{m.description}</p> : null}
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-rec-text-primary/5 pt-3">
-                        <div>
-                          <p className="text-[10px] font-semibold uppercase tracking-wide text-rec-text-subtle">Materia</p>
-                          <p className="mt-0.5 text-xs font-medium text-rec-text-secondary truncate">{subjectName(m.subjectId)}</p>
-                        </div>
-                        <div>
-                          <p className="text-[10px] font-semibold uppercase tracking-wide text-rec-text-subtle">Tipo</p>
-                          <p className="mt-0.5 text-xs font-medium text-rec-text-secondary">{m.type}</p>
-                        </div>
-                        <div>
-                          <p className="text-[10px] font-semibold uppercase tracking-wide text-rec-text-subtle">Visibilidad</p>
-                          <p className="mt-0.5 text-xs font-medium text-rec-text-secondary">{m.visibility === "GROUP" ? "Grupo" : "Grado"}</p>
-                        </div>
-                        <div>
-                          <p className="text-[10px] font-semibold uppercase tracking-wide text-rec-text-subtle">Vistas</p>
-                          <p className="mt-0.5 text-xs font-medium text-rec-text-secondary">{m.views ?? 0}</p>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap gap-2 mt-auto">
-                        <Link href={`/materiales/${m.id}`} prefetch={false} className="px-3 py-1.5 rounded-md text-sm border border-rec-border-strong text-rec-text-secondary hover:bg-rec-bg-muted">Ver</Link>
-                        {isProfessor ? (
-                          <Link href={`/docente/materiales/editar/${m.id}`} prefetch={false} className="px-3 py-1.5 rounded-md text-sm border border-rec-border-strong text-rec-text-secondary hover:bg-rec-bg-muted">Editar</Link>
-                        ) : null}
+                    <details className="relative shrink-0">
+                      <summary className="flex min-h-11 cursor-pointer list-none items-center rounded-lg border border-rec-border-default px-3 text-sm font-medium">Acciones</summary>
+                      <div className="absolute right-0 z-10 mt-1 min-w-40 rounded-lg border border-rec-border-default bg-rec-bg-elevated p-1 shadow-sm">
+                        <Link href={`/materiales/${m.id}`} prefetch={false} className="block rounded-md px-3 py-2 text-sm">Ver</Link>
+                        {isProfessor ? <Link href={`/docente/materiales/editar/${m.id}`} prefetch={false} className="block rounded-md px-3 py-2 text-sm">Editar</Link> : null}
                         {resourceHref ? (
-                          <a
-                            href={resourceHref}
-                            target="_blank"
-                            rel="noreferrer"
-                            onClick={() => {
-                              void materialsApi.trackStudyDownload(m.id).catch(() => undefined);
-                            }}
-                            className="px-3 py-1.5 rounded-md text-sm text-rec-text-on-media hover:opacity-90"
-                            style={{ background: "var(--rec-primary)" }}
-                          >
-                            Abrir recurso
-                          </a>
+                          <a href={resourceHref} target="_blank" rel="noreferrer" className="block rounded-md px-3 py-2 text-sm text-rec-primary" onClick={() => { void materialsApi.trackStudyDownload(m.id).catch(() => undefined); }}>Abrir recurso</a>
                         ) : null}
-                        {isProfessor && pendingDeleteId !== m.id ? (
-                          <button onClick={() => setPendingDeleteId(m.id)} className="px-3 py-1.5 rounded-md text-sm bg-rec-danger-solid text-rec-text-on-media hover:bg-rec-danger-solid-hover">Eliminar</button>
-                        ) : null}
+                        {isProfessor ? <button type="button" className="block w-full rounded-md px-3 py-2 text-left text-sm text-rec-danger-text" onClick={() => setPendingDeleteId(m.id)}>Eliminar</button> : null}
                       </div>
-
-                      {isProfessor && pendingDeleteId === m.id ? (
-                        <div className="flex items-center gap-2 pt-1">
-                          <span className="text-xs text-rec-text-muted">¿Confirmar?</span>
-                          <button onClick={handleDeleteConfirm} className="px-2 py-1 rounded-md text-xs bg-rec-danger-solid text-rec-text-on-media hover:bg-rec-danger-solid-hover">Sí</button>
-                          <button onClick={() => setPendingDeleteId(null)} className="px-2 py-1 rounded-md text-xs border border-rec-border-strong text-rec-text-secondary hover:bg-rec-bg-muted">No</button>
-                        </div>
-                      ) : null}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
-          </div>
+                    </details>
+                  </div>
+                  {isProfessor && pendingDeleteId === m.id ? (
+                    <p className="flex flex-wrap items-center gap-3 text-sm">
+                      <span>¿Eliminar «{m.title}»? No se deshace desde aquí.</span>
+                      <button type="button" className="font-semibold text-rec-danger-text" onClick={handleDeleteConfirm}>Sí, eliminar</button>
+                      <button type="button" className="text-rec-text-secondary" onClick={() => setPendingDeleteId(null)}>Cancelar</button>
+                    </p>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
         </div>
-      )}
-      <style jsx>{`
-        .mode-button {
-          transition: transform 160ms ease, background-color 160ms ease, color 160ms ease;
-        }
+      ) : null}
 
-        .mode-button:hover {
-          transform: translateY(-1px);
-        }
-
-        .mode-active {
-          background: var(--rec-primary);
-          color: white;
-          box-shadow: 0 6px 14px -10px color-mix(in srgb, var(--rec-primary-strong) 72%, transparent);
-        }
-
-        .view-mode-switch {
-          animation: viewModeSwitch 220ms ease-out;
-          transform-origin: center top;
-        }
-
-        .view-grid > * {
-          animation: cardReveal 320ms ease-out both;
-        }
-
-        .view-grid > *:nth-child(2) { animation-delay: 25ms; }
-        .view-grid > *:nth-child(3) { animation-delay: 50ms; }
-        .view-grid > *:nth-child(4) { animation-delay: 75ms; }
-        .view-grid > *:nth-child(5) { animation-delay: 100ms; }
-        .view-grid > *:nth-child(6) { animation-delay: 125ms; }
-
-        .material-card {
-          transition: transform 220ms ease, box-shadow 220ms ease;
-        }
-
-        .material-card:hover {
-          transform: translateY(-3px) scale(1.01);
-          box-shadow: 0 14px 30px -24px color-mix(in srgb, var(--rec-ink) 70%, transparent);
-        }
-
-        .media-shell {
-          overflow: hidden;
-        }
-
-        .media-shell img {
-          transition: transform 380ms ease;
-        }
-
-        .material-card:hover .media-shell img {
-          transform: scale(1.06);
-        }
-
-        @keyframes viewModeSwitch {
-          0% {
-            opacity: 0;
-            transform: scale(0.96, 1.04);
-          }
-          60% {
-            opacity: 1;
-            transform: scale(1.01, 0.99);
-          }
-          100% {
-            opacity: 1;
-            transform: scale(1, 1);
-          }
-        }
-
-        @keyframes cardReveal {
-          0% {
-            opacity: 0;
-            transform: translateY(10px) scale(0.985);
-          }
-          100% {
-            opacity: 1;
-            transform: translateY(0) scale(1);
-          }
-        }
-
-        @media (prefers-reduced-motion: reduce) {
-          .mode-button,
-          .material-card,
-          .media-shell img,
-          .view-grid > * {
-            animation: none;
-            transition: none;
-          }
-
-          .view-mode-switch {
-            animation: none;
-          }
-        }
-      `}</style>
     </section>
   );
 }

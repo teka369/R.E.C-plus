@@ -61,11 +61,12 @@ export default function ResetPasswordPage() {
       <main className="rec-auth-shell min-h-screen">
         <Navbar />
         <section className="mx-auto max-w-md px-4 py-12">
-          <div className="rounded-3xl border border-[color:var(--rec-soft)] bg-rec-bg-elevated p-6 shadow-[0_22px_55px_-35px_color-mix(in_srgb,var(--rec-primary-strong)_50%,transparent)] md:p-8">
+          <div className="rounded-3xl border border-rec-border-default bg-rec-bg-elevated p-6 md:p-8">
             <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-[color:var(--rec-soft)]">
               <span className="text-xl">✅</span>
             </div>
-            <h1 className="text-2xl font-bold text-[color:var(--rec-title)]">Contraseña actualizada</h1>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Acceso</p>
+            <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Contraseña actualizada</h1>
             <p className="mt-3 text-sm text-rec-text-muted">
               Tu contraseña fue restablecida correctamente. Ya puedes iniciar sesión.
             </p>
@@ -93,8 +94,9 @@ export default function ResetPasswordPage() {
     <main className="rec-auth-shell min-h-screen">
       <Navbar />
       <section className="mx-auto max-w-md px-4 py-12">
-        <div className="rounded-3xl border border-[color:var(--rec-soft)] bg-rec-bg-elevated p-6 shadow-[0_22px_55px_-35px_color-mix(in_srgb,var(--rec-primary-strong)_50%,transparent)] md:p-8">
-          <h1 className="text-2xl font-bold text-[color:var(--rec-title)]">Nueva contraseña</h1>
+        <div className="rounded-3xl border border-rec-border-default bg-rec-bg-elevated p-6 md:p-8">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Acceso</p>
+          <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Nueva contraseña</h1>
           <p className="mt-2 text-sm text-rec-text-muted">
             Pega el <strong>token de recuperación</strong> del correo (o el que obtuviste al verificar tu código
             institucional). Luego elige una contraseña nueva de al menos 8 caracteres.

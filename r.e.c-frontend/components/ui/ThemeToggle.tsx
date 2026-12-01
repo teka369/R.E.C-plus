@@ -11,14 +11,22 @@ export default function ThemeToggle() {
 		() => false,
 	);
 
-	const isDark = resolvedTheme === "dark";
+	// resolvedTheme en el cliente puede ser "dark" antes de hidratar (localStorage
+	// o preferencia del sistema). Hasta montar, el HTML debe coincidir con el servidor.
+	const isDark = mounted && resolvedTheme === "dark";
 
 	return (
 		<button
 			type="button"
-			onClick={() => setTheme(isDark ? "light" : "dark")}
+			onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
 			className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-rec-border-default bg-rec-bg-muted text-rec-text-secondary hover:bg-rec-bg-subtle"
-			aria-label={isDark ? "Activar modo claro" : "Activar modo oscuro"}
+			aria-label={
+				mounted
+					? isDark
+						? "Activar modo claro"
+						: "Activar modo oscuro"
+					: "Cambiar tema"
+			}
 			aria-pressed={isDark}
 			disabled={!mounted}
 		>

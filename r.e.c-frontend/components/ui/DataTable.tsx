@@ -39,7 +39,36 @@ export default function DataTable<T extends Record<string, unknown>>({
   onRowClick,
 }: Props<T>) {
   return (
-    <div className="overflow-x-auto sec-table">
+    <div className="sec-table">
+      <div className="grid gap-2 md:hidden">
+        {isLoading ? (
+          Array.from({ length: 3 }).map((_, i) => (
+            <div key={i} className="h-20 animate-pulse rounded-lg bg-rec-bg-subtle" />
+          ))
+        ) : data.length === 0 ? (
+          <p className="rounded-lg border border-rec-border-default bg-rec-bg-elevated p-4 text-center text-sm text-rec-text-muted">
+            {emptyMessage}
+          </p>
+        ) : (
+          data.map((row, idx) => (
+            <article
+              key={idx}
+              className={`rounded-lg border border-rec-border-default bg-rec-bg-elevated p-3${onRowClick ? " cursor-pointer" : ""}`}
+              onClick={onRowClick ? () => onRowClick(row) : undefined}
+            >
+              {columns.map((col) => (
+                <div key={col.key} className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-2 py-1 text-sm">
+                  <span className="text-rec-text-muted">{col.header}</span>
+                  <span className="min-w-0 break-words text-rec-text-primary">
+                    {col.render ? col.render(row) : (row[col.key] as ReactNode) ?? ""}
+                  </span>
+                </div>
+              ))}
+            </article>
+          ))
+        )}
+      </div>
+      <div className="hidden overflow-x-auto md:block">
       <table className="min-w-full text-sm">
         <thead>
           <tr>
@@ -78,6 +107,7 @@ export default function DataTable<T extends Record<string, unknown>>({
           )}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }

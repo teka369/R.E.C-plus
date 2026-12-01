@@ -16,8 +16,8 @@
 
 'use strict';
 
-const { PrismaClient } = require('@prisma/client');
-const prisma = new PrismaClient();
+const { createPrismaClient } = require('./create-prisma-client');
+const prisma = createPrismaClient();
 
 async function main() {
   let totalIssues = 0;

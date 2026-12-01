@@ -78,12 +78,6 @@ const jsonLd = {
   applicationCategory: "EducationalApplication",
   operatingSystem: "Web",
   availableOnDevice: "Desktop, Mobile, Tablet",
-  offers: {
-    "@type": "Offer",
-    price: "0",
-    priceCurrency: "COP",
-    description: "Plataforma gratuita para instituciones educativas",
-  },
   author: {
     "@type": "Organization",
     name: "Recedu",

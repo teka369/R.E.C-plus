@@ -133,19 +133,22 @@ export default function SecretariaRecuperacionesPage() {
 
   return (
     <section className="sec-page space-y-6">
-      <div className="sec-hero">
+      <header className="flex flex-col gap-4 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="sec-title">Recuperaciones</h1>
-          <p className="sec-subtitle">
-            Administra el periodo de recuperaciones, configura fechas y gestiona el horario oficial.
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
+          <h1 className="sec-title mt-1">Recuperaciones</h1>
+          <p className="sec-subtitle max-w-2xl">
+            {loading ? "Cargando el periodo…" : heroStatusLabel || "Administra el periodo y el horario oficial."}
           </p>
         </div>
-        {!loading && config && (
-          <span className={`rounded-full border px-3 py-1 text-sm font-semibold ${statusBg}`}>
-            {heroStatusLabel}
-          </span>
-        )}
-      </div>
+        <Link
+          href="/secretaria/recuperaciones/configuracion"
+          prefetch={false}
+          className="inline-flex min-h-11 items-center justify-center rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary"
+        >
+          Configurar periodo
+        </Link>
+      </header>
 
       {!loading && periodInactive && (
         <div
@@ -259,58 +262,22 @@ export default function SecretariaRecuperacionesPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Link
-          href="/secretaria/recuperaciones/configuracion"
-          prefetch={false}
-          className="group rounded-xl border border-rec-border-default bg-rec-bg-elevated p-5 transition hover:border-rec-success-border hover:shadow-md"
-        >
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-rec-success-bg-muted text-xl group-hover:scale-110 transition-transform">
-              C
-            </div>
-            <div className="flex-1">
-              <h2 className="font-semibold text-rec-text-primary group-hover:text-rec-success-text transition">
-                Configuracion de periodo
-              </h2>
-              <p className="mt-0.5 text-xs text-rec-text-subtle">
-                Countdown en vivo, barra de progreso, botones de activar/desactivar/extender y edicion de fechas.
-              </p>
-              {!loading && config && (
-                <span
-                  className={`mt-2 inline-block rounded-full border px-2 py-0.5 text-xs font-medium ${
-                    config.active
-                      ? "border-rec-success-border bg-rec-success-bg text-rec-success-text"
-                      : "border-rec-border-strong bg-rec-bg-base text-rec-text-subtle"
-                  }`}
-                >
-                  {config.active ? "Activo" : "Inactivo"}
-                </span>
-              )}
-            </div>
-          </div>
-        </Link>
-
-        <Link
-          href="/secretaria/recuperaciones/horario"
-          prefetch={false}
-          className="group rounded-xl border border-rec-border-default bg-rec-bg-elevated p-5 transition hover:border-rec-info-border hover:shadow-md"
-        >
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-rec-info-bg-strong text-xl group-hover:scale-110 transition-transform">
-              H
-            </div>
-            <div>
-              <h2 className="font-semibold text-rec-text-primary group-hover:text-rec-info-text transition">
-                Horario de recuperacion
-              </h2>
-              <p className="mt-0.5 text-xs text-rec-text-subtle">
-                Sube y actualiza el archivo oficial del horario. Docentes y estudiantes pueden descargarlo desde sus vistas.
-              </p>
-            </div>
-          </div>
-        </Link>
-      </div>
+      <nav aria-label="Operaciones de recuperación">
+        <ul className="divide-y divide-rec-border-default border-y border-rec-border-default">
+          <li>
+            <Link href="/secretaria/recuperaciones/configuracion" prefetch={false} className="flex min-h-11 items-center justify-between gap-3 py-2 text-sm">
+              <span className="font-medium text-rec-text-primary">Configurar periodo</span>
+              <span className="text-xs text-rec-text-muted">{!loading && config ? (config.active ? "Activo" : "Inactivo") : "Fechas"}</span>
+            </Link>
+          </li>
+          <li>
+            <Link href="/secretaria/recuperaciones/horario" prefetch={false} className="flex min-h-11 items-center justify-between gap-3 py-2 text-sm">
+              <span className="font-medium text-rec-text-primary">Horario oficial</span>
+              <span className="text-xs text-rec-text-muted">Archivo para docentes y estudiantes</span>
+            </Link>
+          </li>
+        </ul>
+      </nav>
     </section>
   );
 }

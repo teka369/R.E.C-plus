@@ -45,7 +45,7 @@ function EstudianteMaterialesContent() {
   const [typeFilter, setTypeFilter] = useState<"ALL" | StudyMaterial["type"]>("ALL");
   const [visibilityFilter, setVisibilityFilter] = useState<"ALL" | StudyMaterial["visibility"]>("ALL");
   const [subjectFilter, setSubjectFilter] = useState<number | "ALL">("ALL");
-  const [filtersExpanded, setFiltersExpanded] = useState(true);
+  const [filtersExpanded, setFiltersExpanded] = useState(false);
   // Paginación
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(12);
@@ -66,7 +66,11 @@ function EstudianteMaterialesContent() {
         setError(null);
         const idNum = Number(user?.id);
         const [mats, allGrades, allGroups, allSubjects, sg] = await Promise.all([
-          materialsApi.listStudy(),
+          materialsApi.listStudy().catch((cause: unknown) => {
+            const message = getErrorMessage(cause, "");
+            if (/sin grupo/i.test(message)) return [];
+            throw cause;
+          }),
           academicApi.listGrades().catch(() => []),
           academicApi.listGroups().catch(() => []),
           academicApi.listSubjects().catch(() => []),
@@ -324,34 +328,29 @@ function EstudianteMaterialesContent() {
 
   return (
     <section className="space-y-4">
-      <div
-        id="tour-est-mat-header"
-        className="rounded-2xl border p-4 sm:p-6 text-rec-text-on-media"
-        style={{
-          borderColor: "var(--rec-soft)",
-          background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))",
-        }}
-      >
-        <h2 className="text-2xl font-bold tracking-tight">Materiales del curso</h2>
-        {studentGroup && (
-          <div className="mt-1 flex items-center gap-2">
-            <span className="text-sm text-rec-text-on-media/90">Mi grado–grupo:</span>
-            <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium ${badgeClasses(studentGroup.groupId)}`}>
-              {studentGroup.label}
-            </span>
-          </div>
-        )}
-        {!loading && !error && (
-          <div className="mt-2 text-xs text-rec-text-on-media/90">
-            Mostrando {countsFiltered.total} de {countsAll.total} materiales (Grupo: {countsFiltered.group}, Grado: {countsFiltered.grade})
-            {" "}· Página {page} de {totalPages}
-          </div>
-        )}
-      </div>
+      <header id="tour-est-mat-header" className="border-b border-rec-border-default pb-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi aprendizaje</p>
+        <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Materiales</h1>
+        <p className="mt-1 text-sm text-rec-text-muted">
+          {studentGroup ? `Grupo ${studentGroup.label}.` : "Materiales de tu curso."}
+          {!loading && !error ? ` ${countsFiltered.total} de ${countsAll.total} en esta vista.` : ""}
+        </p>
+      </header>
 
       {/* Filtros */}
       {!loading && !error && (
-        <div id="tour-est-mat-filtros" className="rounded-2xl border border-rec-border-default/80 bg-rec-bg-elevated p-3 shadow-sm space-y-3">
+        <>
+        <label className="block text-sm text-rec-text-secondary">
+          Buscar
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Título o descripción"
+            className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-default bg-rec-bg-elevated px-3 text-sm"
+          />
+        </label>
+        <div id="tour-est-mat-filtros" className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rec-border-default bg-rec-bg-base px-3 py-2">
             <div className="flex items-center gap-2">
               <p className="text-sm font-medium text-rec-text-primary">Filtros de materiales</p>
@@ -394,17 +393,6 @@ function EstudianteMaterialesContent() {
 
           {filtersExpanded && (
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-              <label className="text-xs text-rec-text-secondary space-y-1 sm:col-span-2 xl:col-span-1">
-                <span className="block">Búsqueda rápida</span>
-                <input
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Título o descripción"
-                  className="w-full border border-rec-border-strong rounded px-2 py-2 text-sm focus:outline-none focus:border-rec-primary focus:ring-2 focus:ring-rec-success-border"
-                />
-              </label>
-
               <label className="text-xs text-rec-text-secondary space-y-1">
                 <span className="block">Tipo</span>
                 <select
@@ -464,7 +452,7 @@ function EstudianteMaterialesContent() {
           )}
 
           <div className="w-full sm:w-auto sm:ml-auto flex flex-wrap items-center gap-2">
-            <div className="inline-flex rounded-lg border border-rec-border-strong bg-rec-bg-elevated/90 p-1 shadow-sm">
+            <div className="hidden rounded-lg border border-rec-border-strong bg-rec-bg-elevated/90 p-1 shadow-sm lg:inline-flex">
               <button
                 type="button"
                 onClick={() => setViewMode("list")}
@@ -492,6 +480,7 @@ function EstudianteMaterialesContent() {
             )}
           </div>
         </div>
+        </>
       )}
 
       {loading && <p className="text-sm text-rec-text-muted">Cargando…</p>}
@@ -535,7 +524,21 @@ function EstudianteMaterialesContent() {
               </div>
             </div>
           )}
-          <div key={`view-${viewMode}`} className="view-mode-switch">
+          <ul className="divide-y divide-rec-border-default border-y border-rec-border-default lg:hidden">
+            {paginatedMaterials.map((m) => {
+              const resourceHref = m.resourceUrl || (m.filePath ? materialsApi.getStudyFileUrl(m.id) : null);
+              return (
+                <li key={m.id} className="flex items-center justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-rec-text-primary">{m.title}</p>
+                    <p className="text-xs text-rec-text-muted">{subjectName(m.subjectId)} · {m.type === "LINK" ? "Enlace" : m.type === "VIDEO" ? "Video" : m.type === "DOC" ? "Documento" : m.type === "OTHER" ? "Otro" : "PDF"}</p>
+                  </div>
+                  <Link href={resourceHref || `/materiales/${m.id}`} prefetch={false} className="shrink-0 text-sm font-semibold text-rec-primary">Abrir</Link>
+                </li>
+              );
+            })}
+          </ul>
+          <div key={`view-${viewMode}`} className="view-mode-switch hidden lg:block">
           {viewMode === "list" ? (
             <div className="space-y-4 view-grid">
               {paginatedMaterials.map((m) => {

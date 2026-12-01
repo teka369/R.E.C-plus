@@ -47,44 +47,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+
       - uses: actions/setup-node@v4
         with:
           node-version: 26
-
-      - name: Cache node_modules (${{ matrix.app }})
-        uses: actions/cache@v4
-        with:
-          path: ${{ matrix.app }}/node_modules
-          key: ${{ runner.os }}-node-${{ matrix.app }}-${{ hashFiles(format('{0}/package-lock.json', matrix.app)) }}
-          restore-keys: |
-            ${{ runner.os }}-node-${{ matrix.app }}-
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
 
       - name: Install dependencies
-        working-directory: ${{ matrix.app }}
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma client
         if: matrix.app == 'r.e.c-backend'
-        working-directory: r.e.c-backend
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/dummy
           DATABASE_DIRECT_URL: postgresql://postgres:postgres@localhost:5432/dummy
-        run: npx prisma generate
+        run: pnpm --filter r.e.c-backend exec prisma generate
 
       - name: Validate Prisma schema
         if: matrix.app == 'r.e.c-backend'
-        working-directory: r.e.c-backend
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/dummy
           DATABASE_DIRECT_URL: postgresql://postgres:postgres@localhost:5432/dummy
-        run: npx prisma validate
+        run: pnpm --filter r.e.c-backend exec prisma validate
 
       - name: Run linter
-        working-directory: ${{ matrix.app }}
-        run: npm run ${{ matrix.lint-script }}
+        run: pnpm --filter ${{ matrix.app }} run ${{ matrix.lint-script }}
 
       - name: Build
-        working-directory: ${{ matrix.app }}
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/dummy
           DATABASE_DIRECT_URL: postgresql://postgres:postgres@localhost:5432/dummy
@@ -96,7 +89,7 @@ jobs:
           INTERNAL_API_URL: http://127.0.0.1:4000
           NEXT_PUBLIC_SITE_URL: http://127.0.0.1:3000
           NEXT_PUBLIC_EMAIL_DOMAIN: example.edu.co
-        run: npm run build
+        run: pnpm --filter ${{ matrix.app }} run build
 
   # ──────────────────────────────────────────────
   # Stage 2 — Unit Tests (backend)
@@ -111,29 +104,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+
       - uses: actions/setup-node@v4
         with:
           node-version: 26
-
-      - name: Cache node_modules (backend)
-        uses: actions/cache@v4
-        with:
-          path: r.e.c-backend/node_modules
-          key: ${{ runner.os }}-node-r.e.c-backend-${{ hashFiles('r.e.c-backend/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-node-r.e.c-backend-
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
 
       - name: Install dependencies
-        working-directory: r.e.c-backend
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma client
-        working-directory: r.e.c-backend
-        run: npx prisma generate
+        run: pnpm --filter r.e.c-backend exec prisma generate
 
       - name: Run unit tests with coverage
-        working-directory: r.e.c-backend
-        run: npm run test:cov
+        run: pnpm --filter r.e.c-backend run test:cov
 
       - name: Check line coverage >= 50%
         working-directory: r.e.c-backend
@@ -200,37 +188,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+
       - uses: actions/setup-node@v4
         with:
           node-version: 26
-
-      - name: Cache node_modules (backend)
-        uses: actions/cache@v4
-        with:
-          path: r.e.c-backend/node_modules
-          key: ${{ runner.os }}-node-r.e.c-backend-${{ hashFiles('r.e.c-backend/package-lock.json') }}
-          restore-keys: |
-            ${{ runner.os }}-node-r.e.c-backend-
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
 
       - name: Install dependencies
-        working-directory: r.e.c-backend
-        run: npm ci
+        run: pnpm install --frozen-lockfile
 
       - name: Remove local .env files (use CI env vars only)
         working-directory: r.e.c-backend
         run: rm -f .env .env.test
 
       - name: Generate Prisma client
-        working-directory: r.e.c-backend
-        run: npx prisma generate
+        run: pnpm --filter r.e.c-backend exec prisma generate
 
       - name: Run Prisma migrations
-        working-directory: r.e.c-backend
-        run: npx prisma migrate deploy
+        run: pnpm --filter r.e.c-backend exec prisma migrate deploy
 
       - name: Run integration tests
-        working-directory: r.e.c-backend
-        run: npm run test:integration
+        run: pnpm --filter r.e.c-backend run test:integration
 
   # ──────────────────────────────────────────────
   # Stage 4 — E2E desechable (Nest + Playwright)
@@ -277,32 +259,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+
       - uses: actions/setup-node@v4
         with:
           node-version: 26
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
 
-      - name: Cache node_modules
-        uses: actions/cache@v4
-        with:
-          path: |
-            r.e.c-backend/node_modules
-            r.e.c-frontend/node_modules
-          key: ${{ runner.os }}-e2e-${{ hashFiles('r.e.c-backend/package-lock.json', 'r.e.c-frontend/package-lock.json') }}
-
-      - name: Install backend
-        working-directory: r.e.c-backend
-        run: npm ci
-
-      - name: Install frontend
-        working-directory: r.e.c-frontend
-        run: npm ci
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
 
       - name: Remove local env files
         run: rm -f r.e.c-backend/.env r.e.c-backend/.env.test r.e.c-frontend/.env r.e.c-frontend/.env.local
 
       - name: Install Playwright Chromium
-        working-directory: r.e.c-frontend
-        run: npx playwright install --with-deps chromium
+        run: pnpm --filter r.e.c-frontend exec playwright install --with-deps chromium
 
       - name: Run disposable E2E
         run: bash scripts/run-disposable-e2e.sh

@@ -7,7 +7,6 @@ export const PANEL_TOUR_STEPS: TourStepDef[] = [
       title: "Bienvenido a Recedu",
       description:
         "Esta guía te muestra tu espacio como docente: el panel de control, cada bloque del tablero y todas las secciones del menú. Puedes avanzar con «Siguiente», volver con «Anterior» o cerrar cuando quieras. También te hablamos en voz baja si el navegador lo permite.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -258,7 +257,6 @@ export const PANEL_TOUR_STEPS: TourStepDef[] = [
       title: "¡Listo para enseñar con Recedu!",
       description:
         "Ya conoces el panel y el menú. Con la barra visible, al pie de la pantalla verás el progreso y accesos a cada sección; cada módulo tiene su guía la primera vez. Si prefieres no verla, desactívala en la tarjeta al final de esta página.",
-      side: "over",
       align: "center",
     },
     voice:

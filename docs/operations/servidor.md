@@ -4,7 +4,7 @@ Esta guía no despliega nada. La ejecuta quien administra el servidor.
 
 ## Obligatorio
 
-- Node.js 26 y npm. Es la línea LTS activa. Node 24 sigue recibiendo correcciones, pero el proyecto se prueba en 26.
+- Node.js 26 y pnpm 12 (Corepack). Es la línea LTS activa. Node 24 sigue recibiendo correcciones, pero el proyecto se prueba en 26.
 - PostgreSQL 15 o superior, con una base vacía para la aplicación.
 - Un proceso para el backend y otro para el frontend, o el equivalente en el supervisor que ya use el servidor.
 - Disco persistente para `r.e.c-backend/uploads`, con permisos de escritura para el usuario del proceso y copia de seguridad. Guardar un archivo en esa carpeta no lo hace persistente si el disco es efímero.
@@ -22,23 +22,19 @@ Esta guía no despliega nada. La ejecuta quien administra el servidor.
 Backend, después de instalar dependencias y generar el cliente de Prisma:
 
 ```bash
-cd r.e.c-backend
-npm ci
-npx prisma generate
-npm run build
-npx prisma migrate deploy
-npm run start:prod
+pnpm install --frozen-lockfile
+pnpm --filter r.e.c-backend run build
+pnpm --filter r.e.c-backend exec prisma migrate deploy
+pnpm --filter r.e.c-backend run start:prod
 ```
 
-`npm run start:with-migrations` aplica migraciones y luego arranca. Úsalo solo cuando el proceso tenga permiso de migrar y no haya varias instancias migrando a la vez.
+`pnpm --filter r.e.c-backend run start:with-migrations` aplica migraciones y luego arranca. Úsalo solo cuando el proceso tenga permiso de migrar y no haya varias instancias migrando a la vez.
 
 Frontend:
 
 ```bash
-cd r.e.c-frontend
-npm ci
-npm run build
-npm run start
+pnpm --filter r.e.c-frontend run build
+pnpm --filter r.e.c-frontend run start
 ```
 
 El navegador habla con Nest para Socket.IO usando `NEXT_PUBLIC_API_BASE_URL`. El servidor Next habla con Nest usando `INTERNAL_API_URL`. CORS del backend debe incluir el origen público del frontend, sin barra final.

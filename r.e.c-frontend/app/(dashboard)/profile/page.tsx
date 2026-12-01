@@ -182,7 +182,7 @@ export default function ProfilePage() {
                 type="text"
                 value={updateForm.nombres}
                 onChange={(e) => setUpdateForm((p) => ({ ...p, nombres: e.target.value }))}
-                className="mt-1 rounded-lg border border-rec-border-strong px-3 py-2 text-sm w-full"
+                className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-strong px-3 text-sm"
                 required
               />
             </div>
@@ -192,7 +192,7 @@ export default function ProfilePage() {
                 type="text"
                 value={updateForm.apellidos}
                 onChange={(e) => setUpdateForm((p) => ({ ...p, apellidos: e.target.value }))}
-                className="mt-1 rounded-lg border border-rec-border-strong px-3 py-2 text-sm w-full"
+                className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-strong px-3 text-sm"
                 required
               />
             </div>
@@ -202,7 +202,7 @@ export default function ProfilePage() {
                 type="email"
                 value={updateForm.email}
                 onChange={(e) => setUpdateForm((p) => ({ ...p, email: e.target.value }))}
-                className="mt-1 rounded-lg border border-rec-border-strong px-3 py-2 text-sm w-full"
+                className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-strong px-3 text-sm"
                 required
               />
             </div>
@@ -242,7 +242,7 @@ export default function ProfilePage() {
                     setPasswordForm((p) => ({ ...p, currentPassword: e.target.value }))
                   }
                   placeholder="Ingresa tu contraseña actual"
-                  className="mt-1 rounded-lg border border-rec-border-strong px-3 py-2 text-sm w-full"
+                  className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-strong px-3 text-sm"
                   required
                 />
               </div>
@@ -255,7 +255,7 @@ export default function ProfilePage() {
                     setPasswordForm((p) => ({ ...p, newPassword: e.target.value }))
                   }
                   placeholder="Mínimo 8 caracteres"
-                  className="mt-1 rounded-lg border border-rec-border-strong px-3 py-2 text-sm w-full"
+                  className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-strong px-3 text-sm"
                   required
                 />
               </div>
@@ -268,7 +268,7 @@ export default function ProfilePage() {
                     setPasswordForm((p) => ({ ...p, confirmPassword: e.target.value }))
                   }
                   placeholder="Repite la nueva contraseña"
-                  className="mt-1 rounded-lg border border-rec-border-strong px-3 py-2 text-sm w-full"
+                  className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-strong px-3 text-sm"
                   required
                 />
               </div>

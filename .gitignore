@@ -3,6 +3,11 @@ node_modules/
 dist/
 R.E.C-viejo/
 
+# El lockfile oficial es pnpm-lock.yaml.
+package-lock.json
+yarn.lock
+pnpm-debug.log*
+
 # Environment variables — nunca commitear secrets.
 # Los .env reales que ya estuvieron en Git se consideran comprometidos y hay que rotarlos.
 .env
@@ -30,3 +35,6 @@ key.md
 .claude/
 CLAUDE.md
 captura.png
+
+# Generado por `next dev`; se recrea solo.
+r.e.c-frontend/AGENTS.md

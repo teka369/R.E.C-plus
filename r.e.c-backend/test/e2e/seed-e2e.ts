@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { PrismaClient } from '@prisma/client';
+import { createPrismaClient } from '../../scripts/create-prisma-client';
 import * as bcrypt from 'bcryptjs';
 import { assertE2eDatabase } from './assert-e2e-database';
 
@@ -80,7 +80,7 @@ const fixture: E2eFixture = {
 
 async function main() {
   assertE2eDatabase();
-  const prisma = new PrismaClient();
+  const prisma = createPrismaClient();
   const password = await bcrypt.hash(PASSWORD, 12);
 
   try {

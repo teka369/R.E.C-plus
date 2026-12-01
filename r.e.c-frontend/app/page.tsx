@@ -59,8 +59,8 @@ export default function Home() {
                       priority
                     />
                     <div className="min-w-0 self-center">
-                      <p className="text-sm font-semibold leading-snug text-[color:var(--rec-title)]">Institucion conectada</p>
-                      <p className="mt-0.5 text-xs leading-snug text-rec-text-muted">Control academico en tiempo real</p>
+                      <p className="text-sm font-semibold leading-snug text-[color:var(--rec-title)]">Así se organiza el día</p>
+                      <p className="mt-0.5 text-xs leading-snug text-rec-text-muted">No es una institución conectada ni un tablero en vivo.</p>
                     </div>
                   </div>
 
@@ -89,7 +89,7 @@ export default function Home() {
               "Dashboard por rol",
               "Reportes accionables",
               "Diseno mobile-first",
-              "Escalable para multi-sede",
+              "Aislamiento entre colegios",
             ].map((item) => (
               <div key={item} className="rounded-xl border border-[color:var(--rec-soft)] bg-rec-bg-elevated px-3 py-2 text-sm font-medium text-[color:var(--rec-title)]">
                 {item}
@@ -98,52 +98,28 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="mx-auto max-w-6xl px-6 py-14">
-          <div className="mb-7 flex flex-col gap-2 text-center">
-            <h2 className="text-3xl font-black text-[color:var(--rec-title)] md:text-4xl">Accesos rapidos</h2>
-            <p className="text-rec-text-muted">Entradas clave para los flujos academicos diarios.</p>
+        <section className="mx-auto max-w-6xl px-6 py-16">
+          <div className="max-w-2xl">
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">El producto</p>
+            <h2 className="mt-2 text-3xl font-semibold text-rec-text-primary">Tres jornadas, una institución.</h2>
+            <p className="mt-3 text-sm text-rec-text-muted md:text-base">
+              Secretaría arma la estructura. El docente gestiona su día. El estudiante consulta lo suyo. No hay módulos de adorno en esta lista: cada enlace abre una capacidad que ya existe.
+            </p>
           </div>
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-8 divide-y divide-rec-border-default border-y border-rec-border-default">
             {[
-              {
-                href: "/login",
-                title: "Temarios",
-                text: "Planificacion por periodos y asignaturas.",
-                icon: IconBook,
-              },
-              {
-                href: "/login",
-                title: "Materiales",
-                text: "Recursos de estudio centralizados.",
-                icon: IconFolder,
-              },
-              {
-                href: "/login",
-                title: "Horarios",
-                text: "Organizacion semanal de clases.",
-                icon: IconClock,
-              },
-              {
-                href: "/login",
-                title: "Feedback",
-                text: "Retroalimentacion con seguimiento.",
-                icon: IconChat,
-              },
-            ].map((card) => (
-              <Link
-                key={card.title}
-                href={card.href}
-                prefetch={false}
-                className="group rec-glass rounded-2xl p-5 shadow-sm hover:-translate-y-1 hover:shadow-lg"
-              >
-                <div className="mb-3 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-[color:var(--rec-primary)]/10 text-[color:var(--rec-primary)]">
-                  <card.icon className="h-5 w-5" />
-                </div>
-                <h3 className="text-lg font-bold text-[color:var(--rec-title)]">{card.title}</h3>
-                <p className="mt-1 text-sm text-rec-text-muted">{card.text}</p>
-                <p className="mt-4 text-xs font-semibold uppercase tracking-[0.12em] text-[color:var(--rec-accent)]">
-                  Ver modulo
-                </p>
+              { href: "/funcionalidades/gestion-notas", who: "Secretaría y docentes", title: "Notas", text: "Calificaciones por periodo, grupo y materia, con el permiso de cada rol." },
+              { href: "/funcionalidades/recuperaciones-academicas", who: "Toda la comunidad", title: "Recuperaciones", text: "Periodo, solicitudes y seguimiento, sin perder el rastro de quién debe recuperar." },
+              { href: "/funcionalidades/reportes-docentes", who: "Directivos", title: "Reportes", text: "Lectura del trabajo docente y del rendimiento, con los datos que el colegio cargó." },
+              { href: "/login", who: "Estudiantes y docentes", title: "Horarios y materiales", text: "La jornada del día y los recursos del curso, desde el acceso de cada persona." },
+            ].map((item) => (
+              <Link key={item.title} href={item.href} prefetch={false} className="flex flex-col gap-1 py-4 sm:flex-row sm:items-center sm:justify-between">
+                <span>
+                  <span className="block text-xs font-semibold uppercase tracking-[0.12em] text-rec-earth">{item.who}</span>
+                  <span className="mt-1 block text-lg font-semibold text-rec-text-primary">{item.title}</span>
+                  <span className="mt-1 block max-w-xl text-sm text-rec-text-muted">{item.text}</span>
+                </span>
+                <span className="text-sm font-semibold text-rec-primary">Ver</span>
               </Link>
             ))}
           </div>
@@ -271,10 +247,10 @@ export default function Home() {
         <section className="mx-auto max-w-6xl px-6 pb-14">
           <div className="rounded-3xl border border-[color:var(--rec-soft)] bg-[color:var(--rec-surface)] p-6 shadow-sm md:p-8">
             <div className="mb-7 flex flex-col gap-2">
-              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[color:var(--rec-title)]">Proximamente</p>
-              <h2 className="text-3xl font-black text-[color:var(--rec-title)] md:text-4xl">Sistema de juegos, rachas y recompensas</h2>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Todavía no está en la plataforma</p>
+              <h2 className="text-3xl font-semibold text-rec-text-primary">Juegos y recompensas</h2>
               <p className="max-w-3xl text-sm text-rec-text-muted md:text-base">
-                Estamos preparando dinamicas de participacion para impulsar la constancia academica y reconocer el progreso de cada estudiante.
+                Esta idea no se puede usar hoy. No forma parte de la jornada de secretaría, docentes ni estudiantes. La dejamos visible para no presentarla como una función activa.
               </p>
             </div>
 
@@ -367,15 +343,6 @@ function IconCheck(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-function IconBook(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
-      <path d="M12 4a8 8 0 0 0-8 8v5a2 2 0 0 0 2 2h6V4z" />
-      <path d="M12 4a8 8 0 0 1 8 8v5a2 2 0 0 1-2 2h-6V4z" />
-    </svg>
-  );
-}
-
 function IconFolder(props: SVGProps<SVGSVGElement>) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
@@ -389,14 +356,6 @@ function IconClock(props: SVGProps<SVGSVGElement>) {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
       <circle cx="12" cy="12" r="9" />
       <path d="M12 7v5l3 3" />
-    </svg>
-  );
-}
-
-function IconChat(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
-      <path d="M21 15a4 4 0 0 1-4 4H7l-4 4V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
     </svg>
   );
 }

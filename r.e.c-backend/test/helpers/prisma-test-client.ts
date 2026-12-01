@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import { createPgAdapter } from '../../src/prisma/pg-adapter';
 
 const databaseUrl = process.env.DATABASE_URL_TEST ?? process.env.DATABASE_URL;
 
@@ -9,9 +10,5 @@ if (!databaseUrl) {
 }
 
 export const prismaTestClient = new PrismaClient({
-  datasources: {
-    db: {
-      url: databaseUrl,
-    },
-  },
+  adapter: createPgAdapter(databaseUrl),
 });

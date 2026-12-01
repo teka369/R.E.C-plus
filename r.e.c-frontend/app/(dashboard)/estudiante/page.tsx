@@ -87,7 +87,7 @@ export default function EstudiantePanel() {
   const [entries, setEntries] = useState<ScheduleEntry[]>([]);
   const [recoveries, setRecoveries] = useState<RecoveryRequest[]>([]);
   const [academic, setAcademic] = useState<StudentAcademicResponse | null>(null);
-  const [showWeeklyTrend, setShowWeeklyTrend] = useState(true);
+  const [showWeeklyTrend, setShowWeeklyTrend] = useState(false);
   const [weeklyTrendReady, setWeeklyTrendReady] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -137,22 +137,22 @@ export default function EstudiantePanel() {
         setRecoveries(myRecoveries);
         setAcademic(studentAcademic);
 
-        const subjectIds = new Set(studentSubjects.map((subject) => subject.subject.id));
+        const subjectIds = new Set(studentSubjects.map((subject) => subject.subject?.id).filter((id): id is number => typeof id === "number"));
         const scopedMaterials = allMaterials.filter((item) => {
           if (!subjectIds.has(item.subjectId)) return false;
-          if (!groupData?.group.id) return true;
+          if (!groupData?.group?.id) return true;
           return item.groupId === groupData.group.id;
         });
         const scopedSyllabi = allSyllabi.filter((item) => {
           if (!subjectIds.has(item.subjectId)) return false;
-          if (!groupData?.group.id) return true;
+          if (!groupData?.group?.id) return true;
           return item.groupId === groupData.group.id;
         });
 
         setMaterials(scopedMaterials);
         setSyllabi(scopedSyllabi);
 
-        if (groupData?.group.id) {
+        if (groupData?.group?.id) {
           const [groupEvents, groupEntries] = await Promise.all([
             scheduleApi.listEvents(groupData.group.id).catch(() => []),
             scheduleApi.listEntries(groupData.group.id).catch(() => []),
@@ -174,8 +174,8 @@ export default function EstudiantePanel() {
   }, [user?.id]);
 
   const totalMaterias = subjects.length;
-  const grupoNombre = studentGroup?.group.nombre || "Sin asignar";
-  const gradoNombre = studentGroup?.group.grade.nombre || "Sin asignar";
+  const grupoNombre = studentGroup?.group?.nombre || "Sin asignar";
+  const gradoNombre = studentGroup?.group?.grade?.nombre || "Sin asignar";
   const academicSummary = academic?.summary;
   const inasistencias = academicSummary?.totalInasistencias || 0;
   const promedioGeneral = academicSummary?.promedioGeneral ?? null;
@@ -184,21 +184,29 @@ export default function EstudiantePanel() {
   const requestsCompleted = recoveries.filter((item) => item.status === "COMPLETED").length;
   const now = Date.now();
 
+  const todayDow = new Date().getDay() === 0 ? 7 : new Date().getDay();
+  const dayLabel: Record<number, string> = { 1: "Lunes", 2: "Martes", 3: "Miércoles", 4: "Jueves", 5: "Viernes", 6: "Sábado", 7: "Domingo" };
+  const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+  const todayEntries = entries
+    .filter((entry) => entry.dayOfWeek === todayDow)
+    .sort((a, b) => a.startMinutes - b.startMinutes)
+    .slice(0, 4);
   const upcomingEvents = events
     .filter((event) => new Date(event.startAt).getTime() >= now)
     .sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime())
     .slice(0, 4);
 
-  const progressBySubject: SubjectProgress[] = subjects.map((subject) => {
+  const progressBySubject: SubjectProgress[] = subjects.flatMap((subject) => {
+    if (!subject.subject) return [];
     const subjectId = subject.subject.id;
-    const rec = academic?.records.find((item) => item.subjectId === subjectId);
+    const rec = academic?.records?.find((item) => item.subjectId === subjectId);
     const perSubjectMaterials = materials.filter((item) => item.subjectId === subjectId).length;
     const perSubjectSyllabi = syllabi.filter((item) => item.subjectId === subjectId).length;
     const progreso = rec?.progresoMateria ?? null;
     const promedio = rec?.promedioMateria ?? rec?.notaFinal ?? null;
     const atRisk = promedio !== null ? promedio < 7 : false;
 
-    return {
+    return [{
       id: subject.id,
       name: subject.subject.nombre,
       code: subject.subject.codigo,
@@ -207,7 +215,7 @@ export default function EstudiantePanel() {
       progreso,
       promedio,
       atRisk,
-    };
+    }];
   });
 
   const avanceGlobal =
@@ -259,292 +267,110 @@ export default function EstudiantePanel() {
 
   return (
     <div className="space-y-6">
-      <section
-        id="tour-est-hero"
-        className="relative overflow-hidden rounded-3xl border border-rec-border-default bg-gradient-to-r from-rec-info-bg via-rec-warning-bg to-rec-success-bg p-4 sm:p-6 shadow-sm"
-      >
-        <div className="pointer-events-none absolute -right-16 -top-10 h-36 w-36 rounded-full bg-rec-bg-elevated/50 blur-2xl" />
-        <div className="pointer-events-none absolute -left-12 -bottom-16 h-44 w-44 rounded-full bg-rec-chart-cyan/25 blur-2xl" />
-        <div className="relative flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-rec-info-text">Panel Estudiante</p>
-            <h1 className="mt-2 text-3xl font-black text-rec-text-primary">Hola, {user?.name || "Estudiante"}</h1>
-            <p className="mt-2 text-sm text-rec-text-secondary">Mantén control de tus materias, agenda y progreso académico.</p>
-          </div>
-          <div className="rounded-2xl border border-rec-glass-border bg-rec-bg-elevated/70 px-4 py-3 backdrop-blur-md">
-            <p className="text-xs font-semibold uppercase tracking-widest text-rec-text-subtle">Promedio general</p>
-            <p className="text-2xl font-black text-rec-text-primary">
-              {promedioGeneral !== null ? promedioGeneral.toFixed(1) : "--"}
-            </p>
-            <p className="text-xs text-rec-text-muted">escala de 10</p>
-          </div>
+      <section id="tour-est-hero" className="flex flex-col gap-3 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi aprendizaje</p>
+          <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary sm:text-3xl">Hola, {user?.name || "Estudiante"}</h1>
+          <p className="mt-2 text-sm text-rec-text-secondary">
+            {gradoNombre} · {grupoNombre}
+          </p>
+        </div>
+        <div id="tour-est-metricas" className="text-sm text-rec-text-secondary">
+          <p>
+            Promedio{" "}
+            <span className="font-semibold text-rec-text-primary">
+              {promedioGeneral !== null ? promedioGeneral.toFixed(1) : "sin registro"}
+            </span>
+          </p>
+          <p className="mt-1">
+            {totalMaterias} materias · {requestsPending} recuperaciones pendientes · {inasistencias} inasistencias
+          </p>
         </div>
       </section>
 
-      <div id="tour-est-metricas" className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <MetricCard
-          icon={<FiBook className="h-5 w-5" />}
-          label="Materias"
-          value={totalMaterias}
-          hint={`${temariosActivos} temarios activos`}
-          tone="cyan"
-        />
-        <MetricCard
-          icon={<FiCalendar className="h-5 w-5" />}
-          label="Eventos"
-          value={upcomingEvents.length}
-          hint={`${entries.length} bloques semanales`}
-          tone="amber"
-        />
-        <MetricCard
-          icon={<FiActivity className="h-5 w-5" />}
-          label="Recuperaciones"
-          value={recoveries.length}
-          hint={`${requestsPending} pendientes`}
-          tone="rose"
-        />
-        <MetricCard
-          icon={<FiCompass className="h-5 w-5" />}
-          label="Cobertura"
-          value={coberturaPlan}
-          hint="plan académico disponible"
-          tone="emerald"
-          suffix="%"
-        />
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <div
-          id="tour-est-actividad-semanal"
-          className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 shadow-sm xl:col-span-3"
-        >
-          <button
-            type="button"
-            onClick={() => setShowWeeklyTrend((prev) => !prev)}
-            className="flex w-full items-center justify-between rounded-xl border border-rec-border-default bg-rec-bg-base px-4 py-3 text-left transition hover:bg-rec-bg-muted"
-          >
-            <div>
-              <h2 className="text-lg font-bold text-rec-text-primary">Actividad real últimas 6 semanas</h2>
-              <p className="text-sm text-rec-text-subtle">Cambios académicos, recuperaciones y eventos de tu grupo.</p>
-            </div>
-            <FiChevronDown
-              className={`h-5 w-5 text-rec-text-subtle transition-transform duration-300 ${showWeeklyTrend ? "rotate-180" : "rotate-0"}`}
-            />
-          </button>
-
-          <div
-            className={`overflow-hidden transition-all duration-500 ease-in-out ${
-              showWeeklyTrend ? "mt-4 max-h-[1800px] opacity-100" : "max-h-0 opacity-0"
-            }`}
-          >
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {weeklyTrend.map((point) => {
-                const weeklyMax = Math.max(1, point.actualizaciones, point.recuperaciones, point.eventos);
-                return (
-                  <div key={point.label} className="rounded-xl border border-rec-border-default bg-rec-bg-base p-4">
-                    <div className="mb-2 flex items-center justify-between">
-                      <p className="text-xs font-bold uppercase tracking-wide text-rec-text-subtle">Semana {point.label}</p>
-                      <p className="text-xs text-rec-text-subtle">
-                        Total {point.actualizaciones + point.recuperaciones + point.eventos}
-                      </p>
-                    </div>
-                    <div className="space-y-2">
-                      <TrendRow label="Actualizaciones" value={point.actualizaciones} color="cyan" maxValue={weeklyMax} />
-                      <TrendRow label="Recuperaciones" value={point.recuperaciones} color="amber" maxValue={weeklyMax} />
-                      <TrendRow label="Eventos" value={point.eventos} color="emerald" maxValue={weeklyMax} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+      <section id="tour-est-actividad-semanal" className="space-y-3">
+        <div className="flex items-end justify-between gap-3">
+          <h2 className="text-sm font-semibold text-rec-text-primary">Hoy en el horario</h2>
+          <Link href="/estudiante/horario" prefetch={false} className="text-sm font-semibold text-rec-primary">Ver horario</Link>
         </div>
+        {todayEntries.length === 0 ? (
+          <p className="text-sm text-rec-text-muted">No hay bloques cargados para {dayLabel[todayDow] || "hoy"}.</p>
+        ) : (
+          <ul className="divide-y divide-rec-border-default border-y border-rec-border-default">
+            {todayEntries.map((entry) => (
+              <li key={entry.id} className="flex min-h-11 items-center justify-between gap-3 py-2 text-sm">
+                <span className="font-medium text-rec-text-primary">{entry.title || "Clase"}</span>
+                <span className="shrink-0 text-rec-text-muted">{clock(entry.startMinutes)}–{clock(entry.endMinutes)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
-        <div
-          id="tour-est-progreso-materias"
-          className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 shadow-sm xl:col-span-2"
-        >
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-bold text-rec-text-primary">Progreso por materia</h2>
-              <p className="text-sm text-rec-text-subtle">Avance, recursos disponibles y materias en riesgo.</p>
-            </div>
-            <span className="rounded-full bg-rec-info-bg-strong px-3 py-1 text-xs font-semibold text-rec-info-text">
-              {grupoNombre} · {gradoNombre}
-            </span>
-          </div>
-
-          {loading && <p className="py-10 text-center text-sm text-rec-text-subtle">Cargando panel académico...</p>}
-          {error && (
-            <div className="rounded-xl border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text">{error}</div>
-          )}
-
-          {!loading && !error && progressBySubject.length === 0 && (
-            <div className="rounded-xl border border-dashed border-rec-border-strong bg-rec-bg-base p-4 sm:p-6 text-center">
-              <p className="font-medium text-rec-text-secondary">Aún no tienes materias asignadas</p>
-              <p className="mt-1 text-sm text-rec-text-subtle">Secretaría asignará tu grupo y materias.</p>
-            </div>
-          )}
-
-          {!loading && !error && progressBySubject.length > 0 && (
-            <div className="space-y-4">
-              {progressBySubject.map((subject) => (
-                <div key={subject.id} className="rounded-xl border border-rec-border-default bg-rec-bg-base/70 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-sm font-bold text-rec-text-primary">{subject.name}</p>
-                      <p className="text-xs text-rec-text-subtle">
-                        {subject.code ? `Código ${subject.code}` : "Código no registrado"}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="rounded-full bg-rec-info-bg-strong px-2 py-1 font-semibold text-rec-info-text">
-                        {subject.materials} recursos
-                      </span>
-                      <span className="rounded-full bg-rec-warning-bg px-2 py-1 font-semibold text-rec-warning-text">
-                        {subject.syllabi} temarios
-                      </span>
-                      {subject.promedio !== null && (
-                        <span
-                          className={`rounded-full px-2 py-1 font-semibold ${
-                            subject.atRisk
-                              ? "bg-rec-danger-bg-strong text-rec-danger-text"
-                              : "bg-rec-success-bg-muted text-rec-success-text"
-                          }`}
-                        >
-                          Prom {subject.promedio.toFixed(1)}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="mt-3">
-                    {subject.progreso === null ? (
-                      <p className="text-xs font-medium text-rec-text-subtle">Sin progreso registrado en gestión académica.</p>
-                    ) : (
-                      <ProgressBar value={subject.progreso} color={subject.atRisk ? "rose" : "emerald"} />
-                    )}
-                  </div>
-                  <div className="mt-3 flex gap-3 text-xs font-semibold">
-                    <Link
-                      href={`/estudiante/materiales?materia=${subject.id}`}
-                      prefetch={false}
-                      className="text-rec-info-text hover:opacity-90"
-                    >
-                      Ver materiales
-                    </Link>
-                    <Link
-                      href={`/estudiante/temarios?materia=${subject.id}`}
-                      prefetch={false}
-                      className="text-rec-warning-text hover:text-rec-warning-text"
-                    >
-                      Ver temarios
-                    </Link>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+      <section id="tour-est-progreso-materias" className="space-y-3">
+        <div className="flex items-end justify-between gap-3">
+          <h2 className="text-sm font-semibold text-rec-text-primary">Materiales y temarios</h2>
+          <span className="text-xs text-rec-text-muted">{grupoNombre}</span>
         </div>
-
-        <div id="tour-est-radar" className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 shadow-sm">
-          <h2 className="text-lg font-bold text-rec-text-primary">Radar académico</h2>
-          <p className="text-sm text-rec-text-subtle">Indicadores clave para priorizar tu semana.</p>
-          <div className="mt-5 grid grid-cols-2 gap-3">
-            <RingMeter value={avanceGlobal} label="Avance" tone="cyan" />
-            <RingMeter value={coberturaPlan} label="Plan" tone="emerald" />
-            <RingMeter value={porcentajePendientes} label="Pendiente" tone="amber" />
-            <RingMeter value={porcentajeMateriasConRegistro} label="Con registro" tone="rose" />
-          </div>
-
-          <div className="mt-5 space-y-2 rounded-xl border border-rec-border-default bg-rec-bg-base p-4 text-sm">
-            <InfoLine icon={<FiAward className="h-4 w-4" />} label="Promedio" value={promedioGeneral !== null ? promedioGeneral.toFixed(1) : "--"} />
-            <InfoLine icon={<FiAlertTriangle className="h-4 w-4" />} label="Materias en riesgo" value={String(materiasRiesgo)} />
-            <InfoLine icon={<FiClock className="h-4 w-4" />} label="Inasistencias" value={String(inasistencias)} />
-            <InfoLine icon={<FiTarget className="h-4 w-4" />} label="Recuperaciones aprobadas" value={String(requestsApproved + requestsCompleted)} />
-          </div>
-          <p className="mt-3 text-[11px] text-rec-text-subtle">
-            El avance por materia usa solo progreso registrado en gestión académica; sin registro no se estima.
-          </p>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <div
-          id="tour-est-agenda"
-          className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 shadow-sm xl:col-span-2"
-        >
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-bold text-rec-text-primary">Agenda y fechas próximas</h2>
-              <p className="text-sm text-rec-text-subtle">Mantén visibles tus sesiones y eventos importantes.</p>
-            </div>
-            <Link
-              href="/estudiante/horario"
-              prefetch={false}
-              className="rounded-full border border-rec-info-border px-3 py-1 text-xs font-semibold text-rec-info-text transition hover:bg-rec-info-bg"
-            >
-              Ver horario
-            </Link>
-          </div>
-
-          {upcomingEvents.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-rec-border-strong bg-rec-bg-base p-4 sm:p-6 text-center text-sm text-rec-text-subtle">
-              No hay eventos próximos para tu grupo.
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {upcomingEvents.map((event) => (
-                <div key={event.id} className="rounded-xl border border-rec-border-default bg-rec-bg-base p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="font-semibold text-rec-text-primary">{event.title}</p>
-                    <span className="rounded-full bg-rec-bg-elevated px-2 py-1 text-xs font-medium text-rec-text-muted">
-                      Grupo {event.groupId}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-rec-text-subtle">
-                    {new Date(event.startAt).toLocaleString()} - {new Date(event.endAt).toLocaleTimeString()}
+        {loading && <p className="text-sm text-rec-text-muted">Cargando tus materias…</p>}
+        {error && <p className="rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text" role="alert">{error}</p>}
+        {!loading && !error && progressBySubject.length === 0 && (
+          <p className="text-sm text-rec-text-muted">Cuando tengas materias asignadas, podrás abrir materiales y temarios desde aquí.</p>
+        )}
+        {!loading && !error && progressBySubject.length > 0 && (
+          <ul className="divide-y divide-rec-border-default border-y border-rec-border-default">
+            {progressBySubject.map((subject) => (
+              <li key={subject.id} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-sm font-medium text-rec-text-primary">{subject.name}</p>
+                  <p className="text-xs text-rec-text-muted">
+                    {subject.materials} materiales · {subject.syllabi} temarios
+                    {subject.promedio !== null ? ` · promedio ${subject.promedio.toFixed(1)}` : ""}
                   </p>
-                  {event.location && <p className="mt-1 text-xs text-rec-text-subtle">Lugar: {event.location}</p>}
                 </div>
-              ))}
-            </div>
-          )}
+                <div className="flex gap-3 text-sm font-semibold">
+                  <Link href={`/estudiante/materiales?materia=${subject.id}`} prefetch={false} className="text-rec-primary">Materiales</Link>
+                  <Link href={`/estudiante/temarios?materia=${subject.id}`} prefetch={false} className="text-rec-text-secondary">Temarios</Link>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section id="tour-est-radar" className="space-y-3">
+        <div className="flex items-end justify-between gap-3">
+          <h2 className="text-sm font-semibold text-rec-text-primary">Recuperaciones</h2>
+          <Link href="/estudiante/recuperaciones" prefetch={false} className="text-sm font-semibold text-rec-primary">Ver seguimiento</Link>
         </div>
+        <p className="text-sm text-rec-text-secondary">
+          {requestsPending} pendientes · {requestsApproved} aprobadas · {requestsCompleted} completadas
+        </p>
+      </section>
 
-        <div id="tour-est-acciones" className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 shadow-sm">
-          <h2 className="text-lg font-bold text-rec-text-primary">Acciones recomendadas</h2>
-          <p className="text-sm text-rec-text-subtle">Siguiente paso para avanzar más rápido.</p>
+      <section id="tour-est-agenda" className="space-y-3">
+        <h2 className="text-sm font-semibold text-rec-text-primary">Próximos eventos</h2>
+        {upcomingEvents.length === 0 ? (
+          <p className="text-sm text-rec-text-muted">No hay eventos próximos para tu grupo.</p>
+        ) : (
+          <ul className="divide-y divide-rec-border-default border-y border-rec-border-default">
+            {upcomingEvents.map((event) => (
+              <li key={event.id} className="py-3 text-sm">
+                <p className="font-medium text-rec-text-primary">{event.title}</p>
+                <p className="text-xs text-rec-text-muted">{new Date(event.startAt).toLocaleString("es-CO")}{event.location ? ` · ${event.location}` : ""}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
-          <div className="mt-4 space-y-3">
-            <QuickAction
-              href="/estudiante/materiales"
-              icon={<FiBook className="h-4 w-4" />}
-              title="Repasar materiales"
-              description="Revisa recursos nuevos y marca pendientes de estudio."
-            />
-            <QuickAction
-              href="/estudiante/temarios"
-              icon={<FiFileText className="h-4 w-4" />}
-              title="Actualizar temarios"
-              description="Alinea tus temas de la semana con cada materia."
-            />
-            <QuickAction
-              href="/estudiante/gestion-academica"
-              icon={<FiAward className="h-4 w-4" />}
-              title="Revisar gestión académica"
-              description="Consulta notas, avances y observaciones recientes."
-            />
-            <QuickAction
-              href="/estudiante/recuperaciones"
-              icon={<FiActivity className="h-4 w-4" />}
-              title="Seguimiento de recuperaciones"
-              description={`Tienes ${requestsPending} solicitudes pendientes por revisar.`}
-            />
-          </div>
-        </div>
-      </div>
+      <nav id="tour-est-acciones" className="grid gap-2 sm:grid-cols-2" aria-label="Accesos de estudiante">
+        <Link href="/estudiante/gestion-academica" prefetch={false} className="min-h-11 rounded-lg bg-rec-primary px-3 py-2 text-sm font-semibold text-rec-text-on-primary">Ver mis notas</Link>
+        <Link href="/estudiante/materiales" prefetch={false} className="min-h-11 rounded-lg border border-rec-border-default px-3 py-2 text-sm font-medium text-rec-text-primary">Todos los materiales</Link>
+      </nav>
 
-      <EstudianteGuideBarPreferenceCard />
+
+            <EstudianteGuideBarPreferenceCard />
     </div>
   );
 }

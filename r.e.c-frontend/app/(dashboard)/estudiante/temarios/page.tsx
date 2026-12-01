@@ -9,30 +9,11 @@ import { getErrorMessage } from "@/lib/errors";
 import { FiTarget, FiBookOpen, FiClipboard, FiCheckSquare, FiLink, FiFileText } from "react-icons/fi";
 import type { IconType } from "react-icons";
 
-function formatDate(iso?: string) {
-  if (!iso) return "";
-  try {
-    return new Date(iso).toLocaleDateString("es-CO", {
-      year: "numeric",
-      month: "short",
-      day: "numeric",
-    });
-  } catch {
-    return iso;
-  }
-}
-
 const STATUS_OPTIONS = [
   { value: "BORRADOR", label: "Borrador" },
   { value: "ACTIVO", label: "Activo" },
   { value: "ARCHIVADO", label: "Archivado" },
 ] as const;
-
-const STATUS_STYLE: Record<string, string> = {
-  BORRADOR: "bg-rec-warning-bg text-rec-warning-text border-rec-warning-border",
-  ACTIVO: "bg-rec-success-bg-muted text-rec-success-text border-rec-success-border",
-  ARCHIVADO: "bg-rec-bg-subtle text-rec-text-secondary border-rec-border-strong",
-};
 
 type SyllabusSections = {
   objetivos: string;
@@ -146,7 +127,7 @@ export default function EstudianteTemariosPage() {
   const [filterHasContent, setFilterHasContent] = useState<"all" | "with" | "without">("all");
   const [filterHasDuration, setFilterHasDuration] = useState<"all" | "with" | "without">("all");
   const [sortBy, setSortBy] = useState<"newest" | "oldest" | "title_asc" | "title_desc" | "updated">("newest");
-  const [filtersExpanded, setFiltersExpanded] = useState(true);
+  const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -165,13 +146,19 @@ export default function EstudianteTemariosPage() {
       setError(null);
       try {
         const [studentGroup, studentSubjects, allSyllabi] = await Promise.all([
-          academicApi.getStudentGroup(studentId),
-          academicApi.listStudentSubjects(studentId),
-          materialsApi.listSyllabi(),
+          academicApi.getStudentGroup(studentId).catch(() => null),
+          academicApi.listStudentSubjects(studentId).catch(() => []),
+          materialsApi.listSyllabi().catch((cause: unknown) => {
+            const message = getErrorMessage(cause, "");
+            if (/sin grupo/i.test(message)) return [];
+            throw cause;
+          }),
         ]);
 
-        const currentGroupId = studentGroup?.group.id ?? 0;
-        setGroupLabel(studentGroup ? `${studentGroup.group.grade.nombre} - ${studentGroup.group.nombre}` : "Sin grupo");
+        const currentGroupId = studentGroup?.group?.id ?? 0;
+        setGroupLabel(studentGroup?.group?.nombre
+          ? `${studentGroup.group.grade?.nombre ?? "Grado"} - ${studentGroup.group.nombre}`
+          : "Sin grupo");
         setSubjects(studentSubjects);
 
         const filtered = allSyllabi
@@ -180,7 +167,7 @@ export default function EstudianteTemariosPage() {
 
         setSyllabi(filtered);
 
-        const hasQuerySubject = querySubjectId > 0 && studentSubjects.some((item) => item.subject.id === querySubjectId);
+        const hasQuerySubject = querySubjectId > 0 && studentSubjects.some((item) => item.subject?.id === querySubjectId);
         setSelectedSubjectId(hasQuerySubject ? querySubjectId : 0);
       } catch (cause: unknown) {
         setError(getErrorMessage(cause, "No se pudo cargar temarios"));
@@ -270,17 +257,11 @@ export default function EstudianteTemariosPage() {
 
   return (
     <section className="space-y-4">
-      <div
-        id="tour-est-tem-header"
-        className="rounded-2xl border p-4 sm:p-6 text-rec-text-on-media"
-        style={{
-          borderColor: "var(--rec-soft)",
-          background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))",
-        }}
-      >
-        <h2 className="text-2xl font-bold tracking-tight">Temarios</h2>
-        <p className="text-sm text-rec-text-on-media/90">Consulta contenidos por materia con una vista mas clara y filtrable.</p>
-      </div>
+      <header id="tour-est-tem-header" className="border-b border-rec-border-default pb-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi aprendizaje</p>
+        <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Mis temarios</h1>
+        <p className="mt-1 text-sm text-rec-text-muted">Contenidos por materia. Puedes filtrar y abrir cada temario.</p>
+      </header>
 
       {loading && (
         <div className="space-y-3 animate-pulse">
@@ -294,7 +275,16 @@ export default function EstudianteTemariosPage() {
 
       {!loading && !error && (
         <>
-          <div id="tour-est-tem-filtros" className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-4 space-y-3">
+          <label className="block text-sm text-rec-text-secondary">
+            Buscar
+            <input
+              className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-default bg-rec-bg-elevated px-3 text-sm"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Título, materia, periodo o contenido"
+            />
+          </label>
+          <div id="tour-est-tem-filtros" className="space-y-3">
             <p className="text-xs text-rec-text-subtle">Grupo actual: <span className="font-medium text-rec-text-secondary">{groupLabel || "Sin grupo"}</span></p>
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rec-border-default bg-rec-bg-base px-3 py-2">
               <p className="text-sm font-medium text-rec-text-primary">Filtros de búsqueda</p>
@@ -433,15 +423,7 @@ export default function EstudianteTemariosPage() {
                 </select>
               </label>
 
-              <label className="text-xs text-rec-text-muted space-y-1 sm:col-span-2 xl:col-span-2">
-                <span className="block">Búsqueda rápida</span>
-                <input
-                  className="w-full border border-rec-border-strong rounded-lg p-2 text-sm"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Ej: título, materia, periodo, duración o contenido"
-                />
-              </label>
+
             </div>
             )}
 
@@ -453,9 +435,12 @@ export default function EstudianteTemariosPage() {
 
           <div id="tour-est-tem-list" className="space-y-3">
             {visibleSyllabi.length === 0 ? (
-              <p className="text-sm text-rec-text-subtle">No hay temarios para mostrar con los filtros actuales.</p>
+              <p className="text-sm text-rec-text-muted">
+                {syllabi.length === 0 ? "Todavía no hay temarios para tu grupo." : "Ningún temario coincide con la búsqueda o los filtros."}
+              </p>
             ) : (
-              visibleSyllabi.map((item) => {
+              <ul className="divide-y divide-rec-border-default border-y border-rec-border-default">
+              {visibleSyllabi.map((item) => {
                 const expanded = Boolean(expandedIds[item.id]);
                 const content = item.content ?? "";
                 const isLong = content.length > 280;
@@ -463,25 +448,18 @@ export default function EstudianteTemariosPage() {
                 const hasStructuredContent = hasStructuredSyllabusContent(item.content);
                 const parsedSections = hasStructuredContent ? parseSyllabusContent(item.content) : { ...EMPTY_SECTIONS };
                 return (
-                  <article key={item.id} className="rounded-xl border border-rec-border-default bg-rec-bg-elevated p-4 shadow-sm">
+                  <li key={item.id} className="space-y-2 py-3">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <h3 className="text-base font-semibold text-rec-text-primary truncate">{item.title}</h3>
-                        <p className="text-xs text-rec-text-subtle mt-0.5">
-                          {subjectNameById.get(item.subjectId) ?? `Materia #${item.subjectId}`}
-                          {item.updatedAt && ` | Actualizado ${formatDate(item.updatedAt)}`}
+                        <h3 className="text-sm font-medium text-rec-text-primary">{item.title}</h3>
+                        <p className="text-xs text-rec-text-muted">
+                          {subjectNameById.get(item.subjectId) ?? `Materia #${item.subjectId}`} · {STATUS_OPTIONS.find((s) => s.value === (item.status ?? "BORRADOR"))?.label ?? "Borrador"}
+                          {item.period ? ` · ${item.period}` : ""}
+                          {item.duration ? ` · ${item.duration}` : ""}
                         </p>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          {item.period && <span className="text-[11px] px-1.5 py-0.5 rounded border border-rec-info-border text-rec-info-text">Periodo: {item.period}</span>}
-                          <span className={`text-[11px] px-1.5 py-0.5 rounded border ${STATUS_STYLE[item.status ?? "BORRADOR"]}`}>
-                            {STATUS_OPTIONS.find((s) => s.value === (item.status ?? "BORRADOR"))?.label ?? "Borrador"}
-                          </span>
-                        </div>
-                        {item.duration && <p className="text-xs text-rec-info-text mt-1">Duración: {item.duration}</p>}
-                        <p className="text-[11px] text-rec-text-subtle mt-1">Creado: {formatDate(item.createdAt)}</p>
                       </div>
-                      <Link href={`/estudiante/temarios/${item.id}`} className="px-2 py-1 rounded text-xs border border-rec-info-border text-rec-info-text hover:bg-rec-info-bg shrink-0">
-                        Ver temario
+                      <Link href={`/estudiante/temarios/${item.id}`} className="inline-flex min-h-11 items-center text-sm font-semibold text-rec-primary">
+                        Leer
                       </Link>
                     </div>
                     {hasStructuredContent ? (
@@ -517,9 +495,10 @@ export default function EstudianteTemariosPage() {
                         {expanded ? "▲ Minimizar" : "▼ Extender"}
                       </button>
                     )}
-                  </article>
+                  </li>
                 );
-              })
+              })}
+              </ul>
             )}
           </div>
         </>

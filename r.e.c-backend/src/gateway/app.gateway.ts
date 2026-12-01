@@ -51,6 +51,7 @@ type AppSocket = Socket & {
   new ValidationPipe({
     whitelist: true,
     forbidNonWhitelisted: true,
+    forbidUnknownValues: false,
     transform: true,
   }),
 )

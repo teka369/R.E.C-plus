@@ -1,0 +1,27 @@
+packages:
+  - "r.e.c-backend"
+  - "r.e.c-frontend"
+
+# Paquetes que todavía no declaran Nest 12 o ESLint 10, pero funcionan con ellos.
+peerDependencyRules:
+  allowedVersions:
+    "@nest-lab/throttler-storage-redis>@nestjs/common": "12"
+    "@nest-lab/throttler-storage-redis>@nestjs/core": "12"
+    "eslint-plugin-import>eslint": "10"
+    "eslint-plugin-jsx-a11y>eslint": "10"
+    "eslint-plugin-react>eslint": "10"
+
+# pnpm bloquea los scripts de instalacion por defecto. Estos paquetes si los
+# necesitan para descargar binarios o generar artefactos en local.
+allowBuilds:
+  "@firebase/util": true
+  "@parcel/watcher": true
+  "@prisma/client": true
+  "@prisma/engines": true
+  "@scarf/scarf": false
+  "@sentry/cli": true
+  "esbuild": true
+  "prisma": true
+  "protobufjs": true
+  "puppeteer": false
+  "sharp": true

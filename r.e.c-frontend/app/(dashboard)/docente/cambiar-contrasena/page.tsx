@@ -52,11 +52,12 @@ export default function DocenteCambiarContrasenaPage() {
   };
 
   return (
-    <section className="p-4 max-w-xl space-y-4">
-      <div id="tour-pw-header">
-        <h1 className="text-xl font-semibold">Cambiar contraseña</h1>
-        <p className="text-sm text-rec-text-muted">Actualiza tu contraseña de acceso al sistema.</p>
-      </div>
+    <section className="max-w-xl space-y-6">
+      <header id="tour-pw-header" className="border-b border-rec-border-default pb-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi jornada</p>
+        <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Cambiar contraseña</h1>
+        <p className="mt-1 text-sm text-rec-text-muted">La nueva contraseña no puede ser tu código de usuario.</p>
+      </header>
 
       {message ? <div className="rounded border border-rec-success-border bg-rec-success-bg p-3 text-sm text-rec-success-text">{message}</div> : null}
       {error ? <div className="rounded border border-rec-danger-border bg-rec-danger-bg p-3 text-sm text-rec-danger-text">{error}</div> : null}
@@ -84,7 +85,7 @@ export default function DocenteCambiarContrasenaPage() {
         <button
           type="submit"
           disabled={saving}
-          className="rounded bg-rec-primary px-4 py-2 text-sm font-medium text-rec-text-on-media hover:bg-rec-primary-strong disabled:opacity-60"
+          className="inline-flex min-h-11 items-center justify-center rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary disabled:opacity-60"
         >
           {saving ? "Guardando..." : "Guardar nueva contraseña"}
         </button>
@@ -111,7 +112,7 @@ function Field({
         type={type}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="w-full rounded border border-rec-border-strong px-3 py-2 text-sm"
+        className="min-h-11 w-full rounded-lg border border-rec-border-default bg-rec-bg-elevated px-3 text-sm"
       />
     </label>
   );

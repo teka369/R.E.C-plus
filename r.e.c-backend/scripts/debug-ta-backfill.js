@@ -1,5 +1,5 @@
-const { PrismaClient } = require('@prisma/client');
-const p = new PrismaClient();
+const { createPrismaClient } = require('./create-prisma-client');
+const p = createPrismaClient();
 
 async function main() {
   // Ver las 4 TA sin offering

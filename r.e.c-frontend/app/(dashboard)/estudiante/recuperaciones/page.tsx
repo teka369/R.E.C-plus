@@ -343,42 +343,25 @@ export default function EstudianteRecuperacionesPage() {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div
-        id="tour-est-rec-header"
-        className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border p-4 sm:p-6 text-rec-text-on-media"
-        style={{
-          borderColor: "var(--rec-soft)",
-          background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))",
-        }}
-      >
+      <header id="tour-est-rec-header" className="flex flex-col gap-3 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Recuperaciones</h1>
-          <p className="mt-1 text-sm text-rec-text-on-media/90">Solicita recuperaciones, revisa tus actividades y comunícate con tu docente.</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi aprendizaje</p>
+          <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Recuperaciones</h1>
+          <p className="mt-1 text-sm text-rec-text-muted">
+            Solicita, revisa actividades y habla con tu docente.
+            {!periodLoading ? ` Periodo ${periodActive ? "activo" : "inactivo"}.` : ""}
+            {periodCountdown ? ` Cierra en ${periodCountdown}.` : ""}
+          </p>
         </div>
-        <div className="flex items-center gap-3">
-          {!periodLoading && (
-            <div className="flex flex-col items-end gap-1">
-              <span
-                className={`rounded-full border px-3 py-1 text-xs font-semibold ${periodActive ? "text-rec-text-on-media" : "border-rec-warning-border bg-rec-warning-bg text-rec-warning-text"}`}
-                style={periodActive ? { borderColor: "var(--rec-border-default)", background: "var(--rec-glass-bg)" } : undefined}
-              >
-                Periodo {periodActive ? "activo" : "inactivo"}
-              </span>
-              {periodCountdown && (
-                <span className="text-xs font-mono text-rec-text-on-media/85">Cierra en: {periodCountdown}</span>
-              )}
-            </div>
-          )}
-          <button
-            type="button"
-            disabled={disabled}
-            onClick={() => setShowForm((p) => !p)}
-            className="rounded-lg bg-gradient-to-r from-[var(--rec-primary)] to-[var(--rec-primary-strong)] px-4 py-2 text-sm font-semibold text-rec-text-on-media shadow-sm hover:from-[var(--rec-primary-strong)] hover:to-[var(--rec-primary-strong)] disabled:opacity-50 transition"
-          >
-            {showForm ? "Cancelar" : "+ Nueva solicitud"}
-          </button>
-        </div>
-      </div>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => setShowForm((p) => !p)}
+          className="inline-flex min-h-11 items-center justify-center rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary disabled:opacity-50"
+        >
+          {showForm ? "Cancelar" : "Nueva solicitud"}
+        </button>
+      </header>
 
       <div id="tour-est-rec-avisos" className="space-y-3">
         {error && (

@@ -27,7 +27,7 @@ export default function HttpErrorPage({
 }: Props) {
   return (
     <main className="rec-auth-shell flex min-h-screen items-center justify-center px-4">
-      <div className="w-full max-w-md rounded-2xl border border-[color:var(--rec-soft)] bg-rec-bg-elevated p-8 text-center shadow-lg">
+      <div className="w-full max-w-md rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-8 text-center">
         <div
           className={[
             "mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full",
@@ -36,14 +36,15 @@ export default function HttpErrorPage({
         >
           {icon}
         </div>
-        <p className="text-6xl font-black text-[color:var(--rec-primary)]">{code}</p>
-        <h1 className="mt-4 text-xl font-bold text-rec-text-primary">{title}</h1>
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">REC</p>
+        <p className="mt-2 text-5xl font-semibold text-rec-primary">{code}</p>
+        <h1 className="mt-4 text-xl font-semibold text-rec-text-primary">{title}</h1>
         <p className="mt-2 text-sm text-rec-text-muted">{description}</p>
 
         <div className="mt-6 flex flex-wrap justify-center gap-3">
           <Link
             href={primaryCta.href}
-            className="rounded-xl bg-[color:var(--rec-primary)] px-6 py-3 text-sm font-semibold text-rec-text-on-media transition hover:bg-[color:var(--rec-primary-strong)]"
+            className="inline-flex min-h-11 items-center rounded-lg bg-rec-primary px-5 text-sm font-semibold text-rec-text-on-primary"
           >
             {primaryCta.label}
           </Link>

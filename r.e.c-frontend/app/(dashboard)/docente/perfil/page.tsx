@@ -60,37 +60,22 @@ export default function DocentePerfilPage() {
     ? `${profile.nombres} ${profile.apellidos}`
     : (user?.name || "").trim() || user?.email?.split("@")[0] || "Profesor";
 
-  const initials = nombreCompleto
-    .split(" ")
-    .slice(0, 2)
-    .map((w: string) => w[0]?.toUpperCase() ?? "")
-    .join("");
-
   return (
     <div className="mx-auto max-w-5xl px-1 sm:px-0">
-      <div id="tour-perfil-header" className="mb-8 flex flex-col gap-5 sm:flex-row sm:items-center">
-        <div
-          className="flex h-20 w-20 flex-shrink-0 items-center justify-center rounded-2xl text-2xl font-extrabold text-rec-text-on-media shadow-sm"
-          style={{ background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))" }}
-        >
-          {loading ? "…" : initials}
+      <header id="tour-perfil-header" className="mb-8 flex flex-col gap-4 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi jornada</p>
+          <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">
+            {loading ? "Cargando perfil…" : nombreCompleto || "Perfil"}
+          </h1>
+          <p className="mt-1 text-sm text-rec-text-muted">
+            Docente{!loading ? ` · ${profile?.email || user?.email || "sin correo"}` : ""}
+          </p>
         </div>
         <div>
-          <h1 className="text-2xl font-extrabold" style={{ color: "var(--rec-title)" }}>
-            {loading ? "Cargando perfil…" : nombreCompleto}
-          </h1>
-          <p className="mt-0.5 text-sm font-medium" style={{ color: "var(--rec-primary)" }}>
-            Docente
-          </p>
-          {!loading && (
-            <p className="mt-1 text-sm text-rec-text-subtle">{profile?.email || user?.email || ""}</p>
-          )}
-        </div>
-        <div className="sm:ml-auto">
           <Link
             href="/docente/cambiar-contrasena"
-            className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-rec-text-on-media transition hover:opacity-90"
-            style={{ background: "var(--rec-primary)" }}
+            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path
@@ -103,7 +88,7 @@ export default function DocentePerfilPage() {
             Cambiar contraseña
           </Link>
         </div>
-      </div>
+      </header>
 
       {error && (
         <div
@@ -327,24 +312,22 @@ export default function DocentePerfilPage() {
         </div>
       </div>
 
-      <div id="tour-perfil-atajos" className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
-        {[
-          { label: "Temarios", href: "/docente/temarios", icon: "📝" },
-          { label: "Materiales", href: "/docente/materiales", icon: "📚" },
-          { label: "Recuperaciones", href: "/docente/recuperaciones", icon: "🔄" },
-          { label: "Feedback", href: "/docente/feedback", icon: "💬" },
-        ].map((link) => (
-          <Link
-            key={link.label}
-            href={link.href}
-            className="flex flex-col items-center gap-2 rounded-2xl bg-rec-bg-elevated px-3 py-5 text-center text-sm font-semibold shadow-sm transition hover:shadow-md"
-            style={{ border: "1px solid var(--rec-soft)", color: "var(--rec-title)" }}
-          >
-            <span className="text-2xl">{link.icon}</span>
-            {link.label}
-          </Link>
-        ))}
-      </div>
+      <nav id="tour-perfil-atajos" className="mt-6" aria-label="Atajos del docente">
+        <ul className="divide-y divide-rec-border-default border-y border-rec-border-default">
+          {[
+            { label: "Temarios", href: "/docente/temarios" },
+            { label: "Materiales", href: "/docente/materiales" },
+            { label: "Recuperaciones", href: "/docente/recuperaciones" },
+            { label: "Observaciones", href: "/docente/feedback" },
+          ].map((link) => (
+            <li key={link.href}>
+              <Link href={link.href} className="flex min-h-11 items-center text-sm font-medium text-rec-text-primary">
+                {link.label}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
     </div>
   );
 }

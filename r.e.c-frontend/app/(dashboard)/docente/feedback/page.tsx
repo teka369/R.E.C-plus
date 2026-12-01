@@ -273,33 +273,22 @@ export default function DocenteFeedbackPage() {
     <>
       {/* Header */}
       <div className="max-w-5xl mx-auto px-3 sm:px-4 lg:px-6 pt-4 sm:pt-6">
-        <div
-          id="tour-fb-header"
-          className="rounded-2xl border p-4 sm:p-6 text-rec-text-on-media"
-          style={{
-            borderColor: "var(--rec-soft)",
-            background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))",
-          }}
-        >
-          <div className="flex items-start justify-between gap-4 flex-wrap">
-            <div>
-              <h1 className="text-2xl font-bold">Feedback &amp; Observaciones</h1>
-              <p className="text-rec-text-on-media/90 mt-1 text-sm">
-                Registra retroalimentación y observaciones para tus estudiantes.
-              </p>
-            </div>
-            {selectedGroupId && (
-              <button
-                onClick={openCreate}
-                className="flex items-center gap-2 px-4 py-2 bg-rec-bg-elevated rounded-lg text-sm font-medium shadow hover:opacity-90 transition-colors"
-                style={{ color: "var(--rec-primary-strong)" }}
-              >
-                <FiPlus className="w-4 h-4" />
-                Nuevo feedback
-              </button>
-            )}
+        <header id="tour-fb-header" className="flex flex-col gap-3 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi jornada</p>
+            <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Observaciones</h1>
+            <p className="mt-1 text-sm text-rec-text-muted">Registra retroalimentación para los estudiantes del grupo seleccionado.</p>
           </div>
-        </div>
+          {selectedGroupId ? (
+            <button
+              onClick={openCreate}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary"
+            >
+              <FiPlus className="w-4 h-4" />
+              Nueva observación
+            </button>
+          ) : null}
+        </header>
       </div>
 
       <div className="max-w-5xl mx-auto px-3 sm:px-4 lg:px-6 py-4 sm:py-6 space-y-6">
