@@ -47,7 +47,6 @@ export default function SecretariaDocentesPage() {
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
     Promise.all([usersApi.list("PROFESOR"), academicApi.listGroups()])
       .then(([teachers, groupList]) => {
         if (cancelled) return;
@@ -343,14 +342,16 @@ export default function SecretariaDocentesPage() {
         <p className="text-xs font-semibold uppercase tracking-wide text-rec-text-muted">Asignaciones</p>
         {state.loading ? <p className="text-sm text-rec-text-muted">Cargando asignaciones…</p> : null}
         {!state.loading && state.items.length === 0 ? <p className="text-sm text-rec-text-muted">Sin asignaciones</p> : null}
-        {state.items.map((item) => (
-          <div key={item.id} className="flex items-center justify-between gap-3 text-sm">
-            <span className="min-w-0 text-rec-text-primary">{item.subjectName} · {item.groupLabel}</span>
-            <button type="button" className="shrink-0 text-xs font-semibold text-rec-danger-text" onClick={() => void removeAssignment(teacher, item)}>
-              Quitar
-            </button>
-          </div>
-        ))}
+        <ul aria-label="Asignaciones" className="space-y-2">
+          {state.items.map((item) => (
+            <li key={item.id} className="flex items-center justify-between gap-3 text-sm">
+              <span className="min-w-0 text-rec-text-primary">{item.subjectName} · {item.groupLabel}</span>
+              <button type="button" aria-label={`Quitar ${item.subjectName} de ${item.groupLabel}`} className="shrink-0 text-xs font-semibold text-rec-danger-text" onClick={() => void removeAssignment(teacher, item)}>
+                Quitar
+              </button>
+            </li>
+          ))}
+        </ul>
       </div>
     );
   }
@@ -363,7 +364,7 @@ export default function SecretariaDocentesPage() {
           Acciones
         </summary>
         <div className="absolute right-0 z-10 mt-1 min-w-48 rounded-lg border border-rec-border-default bg-rec-bg-elevated p-1 shadow-sm">
-          <button type="button" className="block w-full rounded-md px-3 py-2 text-left text-sm text-rec-text-primary hover:bg-rec-bg-muted" onClick={() => void toggleAssignments(teacher)}>
+          <button type="button" aria-expanded={expanded} className="block w-full rounded-md px-3 py-2 text-left text-sm text-rec-text-primary hover:bg-rec-bg-muted" onClick={() => void toggleAssignments(teacher)}>
             {expanded ? "Ocultar asignaciones" : "Ver asignaciones"}
           </button>
           <Link href={`/secretaria/usuarios/edit/${teacher.publicId}`} prefetch={false} className="block rounded-md px-3 py-2 text-sm text-rec-text-primary hover:bg-rec-bg-muted">Editar</Link>
@@ -523,7 +524,7 @@ export default function SecretariaDocentesPage() {
                     </td>
                     <td className="py-3">
                       <div className="flex flex-col items-start gap-1">
-                        <button type="button" className="text-sm font-semibold text-rec-text-primary" onClick={() => void toggleAssignments(teacher)}>
+                        <button type="button" aria-expanded={Boolean(teacherAssignmentsMap[teacher.id]?.expanded)} className="text-sm font-semibold text-rec-text-primary" onClick={() => void toggleAssignments(teacher)}>
                           {teacherAssignmentsMap[teacher.id]?.expanded ? "Ocultar asignaciones" : "Ver asignaciones"}
                         </button>
                         <Link href={`/secretaria/usuarios/edit/${teacher.publicId}`} prefetch={false} className="text-sm font-semibold text-rec-primary">Editar</Link>

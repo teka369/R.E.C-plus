@@ -2,8 +2,8 @@ import { test, expect } from '@playwright/test';
 import { dismissWelcomeIfPresent } from './fixtures/dismiss-welcome';
 import { loadE2eFixture } from './fixtures/load-fixture';
 
-test.describe('Feedback (PROFESOR → ESTUDIANTE)', () => {
-  test('crea un feedback y sigue en el listado tras recargar', async ({
+test.describe('Observaciones (PROFESOR → ESTUDIANTE)', () => {
+  test('crea una observación y sigue en el listado tras recargar', async ({
     page,
   }) => {
     const fixture = loadE2eFixture();
@@ -12,25 +12,25 @@ test.describe('Feedback (PROFESOR → ESTUDIANTE)', () => {
 
     await page.goto('/docente/feedback');
     await dismissWelcomeIfPresent(page);
-    await expect(page.getByRole('button', { name: 'Nuevo feedback' })).toBeVisible({
+    await expect(page.getByRole('button', { name: 'Nueva observación' })).toBeVisible({
       timeout: 20_000,
     });
-    await page.getByRole('button', { name: 'Nuevo feedback' }).click();
-    await expect(page.getByRole('heading', { name: 'Nuevo feedback' })).toBeVisible();
+    await page.getByRole('button', { name: 'Nueva observación' }).click();
+    await expect(page.getByRole('heading', { name: 'Nueva observación' })).toBeVisible();
 
     const form = page.locator('#feedback-form');
     const studentOption = `${fixture.users.nota.nombres} ${fixture.users.nota.apellidos}`;
     await expect(
-      form.locator('select').first().locator('option', { hasText: studentOption }),
+      form.getByLabel('Estudiante').locator('option', { hasText: studentOption }),
     ).toHaveCount(1);
-    await form.locator('select').first().selectOption({ label: studentOption });
-    await form.getByPlaceholder('Ej. Buen desempeño en matemáticas').fill(title);
+    await form.getByLabel('Estudiante').selectOption({ label: studentOption });
+    await form.getByLabel('Título').fill(title);
     await form
-      .getByPlaceholder('Describe la observación o retroalimentación…')
+      .getByLabel('Contenido')
       .fill(content);
-    await page.getByRole('button', { name: 'Crear feedback' }).click();
+    await page.getByRole('button', { name: 'Crear observación' }).click();
 
-    await expect(page.getByText('Feedback creado correctamente')).toBeVisible();
+    await expect(page.getByText('Observación creada correctamente')).toBeVisible();
     await expect(page.getByRole('heading', { name: title })).toBeVisible();
 
     await page.reload();

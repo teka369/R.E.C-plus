@@ -226,25 +226,25 @@ export const TEMARIOS_TOUR_STEPS: TourStepDef[] = [
 export const FEEDBACK_TOUR_STEPS: TourStepDef[] = [
   {
     popover: {
-      title: "Guía: Feedback",
+      title: "Guía: Observaciones",
       description:
         "Registra retroalimentación para estudiantes: tipos positiva, negativa, informativa o seguimiento, y estado pendiente o atendida.",
       align: "center",
     },
     voice:
-      "Guía de Feedback: aquí documentas observaciones y seguimiento para tus estudiantes.",
+      "Guía de Observaciones: aquí documentas observaciones y seguimiento para tus estudiantes.",
   },
   {
     selector: "#tour-fb-header",
     popover: {
       title: "Encabezado",
       description:
-        "Resumen de la sección y acceso rápido a «Nuevo feedback» cuando ya elegiste un grupo.",
+        "Resumen de la sección y acceso rápido a «Nueva observación» cuando ya elegiste un grupo.",
       side: "bottom",
       align: "start",
     },
     voice:
-      "El encabezado resume la sección y te lleva a crear feedback cuando hay grupo seleccionado.",
+      "El encabezado resume la sección y te lleva a crear una observación cuando hay grupo seleccionado.",
   },
   {
     selector: "#tour-fb-grupo",
@@ -256,7 +256,7 @@ export const FEEDBACK_TOUR_STEPS: TourStepDef[] = [
       align: "start",
     },
     voice:
-      "Selecciona el grupo y mira el resumen de feedbacks totales, pendientes y atendidos.",
+      "Selecciona el grupo y mira el resumen de observaciones totales, pendientes y atendidas.",
   },
   {
     selector: "#tour-fb-filtros",
@@ -268,39 +268,39 @@ export const FEEDBACK_TOUR_STEPS: TourStepDef[] = [
       align: "start",
     },
     voice:
-      "Usa los filtros para encontrar rápido un feedback por tipo, estudiante o estado.",
+      "Usa los filtros para encontrar rápido una observación por tipo, estudiante o estado.",
   },
   {
     selector: "#tour-fb-lista",
     popover: {
-      title: "Lista de feedback",
+      title: "Lista de observaciones",
       description:
         "Cada tarjeta es un registro: ver detalle, editar o eliminar. Mantén el estado al día para saber qué falta por atender.",
       side: "top",
       align: "start",
     },
     voice:
-      "En la lista abres cada feedback, ves el detalle o lo editas. Actualiza el estado cuando lo hayas atendido.",
+      "En la lista abres cada observación, ves el detalle o lo editas. Actualiza el estado cuando la hayas atendido.",
   },
   {
     popover: {
       title: "Formulario en modal",
       description:
-        "Tras elegir grupo, **Nuevo feedback** abre un modal: estudiante, tipo (positiva, negativa, informativa, seguimiento), título, fortalezas, áreas de mejora y estado. Lo mismo aplica al **editar** un registro existente.",
+        "Tras elegir grupo, **Nueva observación** abre un modal: estudiante, tipo (positiva, negativa, informativa, seguimiento), título, fortalezas, áreas de mejora y estado. Lo mismo aplica al **editar** un registro existente.",
       align: "center",
     },
     voice:
-      "Cuando ya tienes un grupo, Nuevo feedback abre un formulario en ventana emergente con estudiante, tipo y texto. Editar reutiliza el mismo tipo de formulario.",
+      "Cuando ya tienes un grupo, Nueva observación abre un formulario en ventana emergente con estudiante, tipo y texto. Editar reutiliza el mismo tipo de formulario.",
   },
   {
     popover: {
-      title: "Feedback registrado",
+      title: "Observación registrada",
       description:
-        "Mantener feedback claro ayuda a coordinación y familias. Repite la guía desde la barra cuando quieras.",
+        "Registrar observaciones claras facilita el seguimiento académico. Repite la guía desde la barra cuando quieras.",
       align: "center",
     },
     voice:
-      "Fin de la guía de Feedback. Puedes repetirla desde la barra de guía docente.",
+      "Fin de la guía de Observaciones. Puedes repetirla desde la barra de guía docente.",
   },
 ];
 
@@ -857,7 +857,7 @@ export const PERFIL_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Atajos",
       description:
-        "Salto rápido a temarios, materiales, recuperaciones y feedback.",
+        "Salto rápido a temarios, materiales, recuperaciones y observaciones.",
       side: "top",
       align: "start",
     },
@@ -1098,13 +1098,13 @@ export const TEMARIO_MODAL_ELIMINAR_TOUR_STEPS: TourStepDef[] = [
 export const FEEDBACK_MODAL_FORM_TOUR_STEPS: TourStepDef[] = [
   {
     popover: {
-      title: "Guía: formulario de feedback",
+      title: "Guía: formulario de observaciones",
       description:
         "Al **crear**, eliges estudiante y materia arriba. Al **editar**, esos campos suelen estar fijos. Luego tipo, estado, título y texto obligatorio.",
       align: "center",
     },
     voice:
-      "Guía del formulario de feedback en el modal.",
+      "Guía del formulario de observaciones en el modal.",
   },
   {
     selector: "#tour-fb-modal-header",
@@ -1122,11 +1122,11 @@ export const FEEDBACK_MODAL_FORM_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Estudiante y materia (solo al crear)",
       description:
-        "Si el modal es **Nuevo feedback**, arriba del formulario verás estudiante obligatorio y materia opcional. En **Editar** ese bloque no aparece porque el caso ya está ligado.",
+        "Si el modal es **Nueva observación**, arriba del formulario verás estudiante obligatorio y materia opcional. En **Editar** ese bloque no aparece porque el caso ya está ligado.",
       align: "center",
     },
     voice:
-      "Al crear feedback eliges estudiante y materia en la parte superior del formulario. Al editar, ese bloque no se muestra.",
+      "Al crear una observación eliges estudiante y materia en la parte superior del formulario. Al editar, ese bloque no se muestra.",
   },
   {
     selector: "#tour-fb-modal-clasificacion",
@@ -1138,7 +1138,7 @@ export const FEEDBACK_MODAL_FORM_TOUR_STEPS: TourStepDef[] = [
       align: "start",
     },
     voice:
-      "Clasifica el feedback y marca si ya lo atendiste.",
+      "Clasifica la observación y marca si ya lo atendiste.",
   },
   {
     selector: "#tour-fb-modal-texto",
@@ -1157,7 +1157,7 @@ export const FEEDBACK_MODAL_FORM_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Fortalezas y mejoras",
       description:
-        "Opcionales: una idea por línea; se muestran ordenadas en el detalle del feedback.",
+        "Opcionales: una idea por línea; se muestran ordenadas en el detalle de la observación.",
       side: "top",
       align: "start",
     },
@@ -1169,7 +1169,7 @@ export const FEEDBACK_MODAL_FORM_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Enviar",
       description:
-        "**Crear feedback** o **Actualizar** según el caso. Cancelar descarta cambios no guardados.",
+        "**Crear observación** o **Actualizar** según el caso. Cancelar descarta cambios no guardados.",
       side: "top",
       align: "end",
     },
@@ -1181,13 +1181,13 @@ export const FEEDBACK_MODAL_FORM_TOUR_STEPS: TourStepDef[] = [
 export const FEEDBACK_MODAL_DELETE_TOUR_STEPS: TourStepDef[] = [
   {
     popover: {
-      title: "Guía: eliminar feedback",
+      title: "Guía: eliminar observación",
       description:
         "Se borra el registro de observación. Asegúrate de que ya no lo necesitas para seguimiento o auditoría.",
       align: "center",
     },
     voice:
-      "Confirmación para eliminar un feedback.",
+      "Confirmación para eliminar una observación.",
   },
   {
     selector: "#tour-fb-modal-del-body",
@@ -1199,7 +1199,7 @@ export const FEEDBACK_MODAL_DELETE_TOUR_STEPS: TourStepDef[] = [
       align: "start",
     },
     voice:
-      "Verifica qué feedback vas a borrar.",
+      "Verifica qué observación vas a borrar.",
   },
   {
     selector: "#tour-fb-modal-del-actions",
@@ -1218,13 +1218,13 @@ export const FEEDBACK_MODAL_DELETE_TOUR_STEPS: TourStepDef[] = [
 export const FEEDBACK_MODAL_DETALLE_TOUR_STEPS: TourStepDef[] = [
   {
     popover: {
-      title: "Guía: detalle de feedback",
+      title: "Guía: detalle de observación",
       description:
         "Vista de solo lectura con tipo, estado, texto y listas de fortalezas y mejoras si existen.",
       align: "center",
     },
     voice:
-      "Guía del modal de detalle de feedback.",
+      "Guía del modal de detalle de observación.",
   },
   {
     selector: "#tour-fb-modal-det-header",
@@ -1248,7 +1248,7 @@ export const FEEDBACK_MODAL_DETALLE_TOUR_STEPS: TourStepDef[] = [
       align: "start",
     },
     voice:
-      "Aquí está el detalle legible del feedback.",
+      "Aquí está el detalle legible de la observación.",
   },
   {
     selector: "#tour-fb-modal-det-actions",
