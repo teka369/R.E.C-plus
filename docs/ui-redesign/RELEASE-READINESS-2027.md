@@ -104,3 +104,45 @@ El veredicto actual es **NO-GO para producción** hasta completar
 integración, E2E, lint, regresiones de flujos con datos, seguridad,
 accesibilidad y revisión de despliegue. Los resultados de este ciclo
 no representan una validación de toda la aplicación.
+
+## Ciclo 2 — 2026-12-29, 10:48–10:53 COT
+
+- Base del ciclo: `900a897a9f69f776282ae60f24189000553064a5`.
+- Cambio funcional publicado: `d26cec3b8816217c46893e618a6ce91e74530d7b`, PR #4.
+- El CI #100 ([run](https://github.com/teka369/R.E.C-plus/actions/runs/52542179720))
+  falló en los dos guards de secretos, y por eso no inició lint ni tests.
+  Reproducción local de ambos: exit 1, rutas `src/prisma/pg-adapter.ts`
+  (placeholder de test con contraseña literal) y `scripts/setup.ps1`
+  (regex y URL dinámica). No eran credenciales reales; no se cambió ninguna
+  regla, exclusión ni umbral de seguridad.
+- Prisma: fallback sin contraseña, loopback y nombre desechable; sólo para
+  `NODE_ENV=test`, en desarrollo/producción sin URL continúa fallando cerrado.
+  Setup usa `UriBuilder` y codifica/decodifica contraseña correctamente.
+  Reproducción con contraseña sintética que contiene separadores URI: el
+  setup anterior falla al parsear; el nuevo pasa y recupera la contraseña
+  al regenerar el env Docker. La prueba usa un directorio temporal,
+  comprueba setup limpio, idempotencia, URLs, JWT alineado y round-trip.
+  Se añade a CI junto con las pruebas existentes de reglas.
+
+| Verificación | Resultado |
+|---|---|
+| Instalación Node 26.15.1 / pnpm 12.25.1 congelada | exit 0 |
+| Ambos guards sobre árbol exacto del cambio | exit 0 (antes 1) |
+| Ambos guards ante URL sintética con contraseña, repo temporal | exit 1 esperado |
+| `node scripts/tracked-secret-rules.test.mjs` | exit 0 |
+| `pwsh -NoProfile -File scripts/setup.test.ps1` (7.4.11) | exit 0 (antes 1 con setup original) |
+| `pnpm --filter r.e.c-backend exec prisma generate` | exit 0 |
+| `pnpm --filter r.e.c-backend run test:unit --runInBand` | 599/599, 39 suites, exit 0 |
+| `pnpm --filter r.e.c-backend run lint` | exit 0 |
+| `pnpm --filter r.e.c-backend run test:cov --runInBand` | 599/599, exit 0; líneas 69.70%, ramas 58.45%, funciones 69.76%, statements 68.73% |
+| CI remoto #101 | **ambos guards verdes**, incluso nueva prueba setup; lint todavía en cola |
+
+CI exacto del cambio: [run #101](https://github.com/teka369/R.E.C-plus/actions/runs/52557026246).
+No se corrieron integración, E2E ni pruebas de browser este ciclo; siguen
+pendientes. El entorno se reprovisionó vacío, por lo que hubo que clonar
+y reinstalar. PowerShell se usó desde su distribución oficial temporal,
+no desde repositorio ni en producción. `main` se verificó sin cambios.
+Siguiente paso: revisar CI #101 y el de este log; resolver lint frontend
+por grupos pequeños con regresiones, habilitar Postgres/Redis locales
+reproducibles y ejecutar integración/E2E sin relajar guardas. **NO-GO**
+hasta completar la validación de producción.
