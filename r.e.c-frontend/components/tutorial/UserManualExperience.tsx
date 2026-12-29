@@ -245,11 +245,13 @@ export default function UserManualExperience() {
             </div>
 
             <div className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5">
-              <div className="absolute right-3 top-3 rounded-full bg-rec-primary px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rec-text-on-media">
-                Aquí estás
-              </div>
-              <div className="mb-3 inline-flex rounded-xl bg-rec-primary p-2.5 text-rec-text-on-media">
-                <FiLayers className="h-6 w-6" aria-hidden />
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex rounded-xl bg-rec-primary p-2.5 text-rec-text-on-media">
+                  <FiLayers className="h-6 w-6" aria-hidden />
+                </div>
+                <span className="rounded-full bg-rec-primary px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rec-text-on-media">
+                  Aquí estás
+                </span>
               </div>
               <h3 className="font-bold text-rec-text-primary">Lectura</h3>
               <p className="mt-2 text-sm leading-relaxed text-rec-text-secondary">
