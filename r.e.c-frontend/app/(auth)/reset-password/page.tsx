@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useCallback } from "react";
 import Link from "next/link";
 import Navbar from "@/components/layouts/Navbar";
 import api from "@/lib/axios";
@@ -8,7 +8,6 @@ import { getErrorMessage } from "@/lib/errors";
 const STORAGE_KEY = "rec_password_reset_token";
 
 export default function ResetPasswordPage() {
-  const [token, setToken] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -16,19 +15,27 @@ export default function ResetPasswordPage() {
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const fromStorage = sessionStorage.getItem(STORAGE_KEY);
-    if (fromStorage) {
-      setToken(fromStorage);
-      sessionStorage.removeItem(STORAGE_KEY);
+  // Hydrate the editable input once on mount without rendering browser storage
+  // into server HTML or keeping the recovery token in two independent states.
+  const restoreToken = useCallback((input: HTMLInputElement | null) => {
+    if (!input) return;
+    try {
+      const stored = sessionStorage.getItem(STORAGE_KEY);
+      if (stored) {
+        if (!input.value) input.value = stored;
+        sessionStorage.removeItem(STORAGE_KEY);
+      }
+    } catch {
+      // Storage may be unavailable; manual token entry must still work.
     }
   }, []);
 
-  const onSubmit = async (e: React.FormEvent) => {
+  const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
+    const token = String(new FormData(e.currentTarget).get("token") ?? "").trim();
 
-    if (!token.trim()) {
+    if (!token) {
       setError("Ingresa el token de recuperación que recibiste por correo o tras verificar tu código.");
       return;
     }
@@ -44,7 +51,7 @@ export default function ResetPasswordPage() {
     setLoading(true);
     try {
       await api.post("/auth/reset-password", {
-        token: token.trim(),
+        token,
         password,
         confirmPassword: confirm,
       });
@@ -113,8 +120,8 @@ export default function ResetPasswordPage() {
               placeholder="Pega el token completo aquí"
               autoComplete="off"
               spellCheck={false}
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
+              name="token"
+              ref={restoreToken}
               required
             />
 
@@ -156,7 +163,7 @@ export default function ResetPasswordPage() {
             />
 
             {error && (
-              <p className="rounded-xl border border-rec-danger-border bg-rec-danger-bg px-3 py-2 text-sm text-rec-danger-text">
+              <p role="alert" className="rounded-xl border border-rec-danger-border bg-rec-danger-bg px-3 py-2 text-sm text-rec-danger-text">
                 {error}
               </p>
             )}
