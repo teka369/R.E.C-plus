@@ -4,7 +4,9 @@ import type { Request } from 'express';
  * Misma lógica que `JwtStrategy` (Bearer + cookie `rec_token`) para poder
  * identificar al usuario en guards que corren antes de Passport (p. ej. throttler).
  */
-export function extractAccessTokenFromRequest(req?: Request): string | null {
+export function extractAccessTokenFromRequest(
+  req?: Pick<Request, 'headers'>,
+): string | null {
   try {
     const cookieHeader = req?.headers?.cookie;
     if (cookieHeader) {

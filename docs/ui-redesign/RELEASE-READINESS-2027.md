@@ -350,3 +350,102 @@ retomar botón anidado en gestión académica de estudiante y lint. **NO-GO**
 para producción: faltan revisión de integridad/arquitectura, rendimiento
 bajo carga realista, UX y restantes verificaciones; no se despliega ni
 mergea.
+
+## Ciclo 6 — 29 dic 2026, 16:53 COT — P0 coherencia y autorización
+
+Base exacta `ee72c2816ad12c9d8d1653dd0f63476df913d3c1`. CI #106
+([run](https://github.com/teka369/R.E.C-plus/actions/runs/52606305343)):
+6/7 jobs exitosos; 135/135 integración, 2/2 Redis real, Nest E2E 4/4,
+Playwright 43/43, unitarias y guards verdes; build frontend verde,
+lint frontend sigue rojo. Esta iteración no lo oculta.
+
+### Redis/caché legacy: reproducción ejecutada (no hipótesis)
+
+Con Node 26, Nest cache-manager 12.0.5, cache-manager 7.2.8 y Redis
+7.4.7 desechable en loopback 6379, se ejecutó la misma fábrica real
+`createCacheManager().useFactory({store: await redisStore({url}), ttl:300000})`
+dos veces. La URL sintética apuntaba a 16379; el cliente legado
+conectó a 6379 (opción `url` ignorada). Al escribir una llave UUID
+en caché A: A devuelve valor, caché B devuelve miss, Redis EXISTS=0;
+`stores[0].store.constructor.name` = Map, `typeof stores[0].keys` =
+undefined. Al ejecutar los dos `onApplicationShutdown`, cliente legacy
+sigue ready; se desconectó explícitamente en el probe. Esto confirma
+que la supuesta caché compartida en realidad es memoria, que
+`delByPattern` no invalida, y que se abre una conexión inútil con host/port
+potencialmente erróneos. No se usó ningún servicio externo.
+Fuente: [documentación oficial NestJS de caché](https://docs.nestjs.com/techniques/caching)
+y código exacto instalado en `cache.providers.js` (usa `options.stores`,
+no `options.store`). No basta cambiar el nombre a stores: Keyv no
+acepta automáticamente la interfaz legacy y no resuelve invalidación,
+consistencia ni cierre.
+
+### Dos estados críticos salen de caché; cookie y Bearer alineados
+
+Reproducción HTTP contra Nest y PostgreSQL 15.20 reales, dos
+instituciones/usuarios sintéticos, ambas URLs guardadas en loopback,
+47 migraciones aplicadas desde cero. Se añadieron 3 regresiones y se
+ejecutaron ANTES del cambio: 3 fallaron, 13 restantes pasaron:
+- Token aceptado de A, institución desactivada desde otro cliente,
+  siguiente /users/me devolvió 200 en vez de 401. Es el fallo
+  independiente del guard: en producción JwtStrategy además revisa
+  institución contra DB; en NODE_ENV=test esa validación está omitida
+  (deuda de cobertura), no afirmar que todo endpoint prod permitió acceso.
+- Cookie válida de A con header de institución B devolvió 200, en lugar
+  de 403: el guard global sólo extraía Bearer mientras Passport extrae
+  cookie primero; con ambos podía verificar un actor distinto.
+- Período activo leído, nombre modificado por otro cliente, la siguiente
+  consulta devolvió el nombre antiguo (TTL nominal 300s); debe devolver
+  nuevo nombre, y 404 al cerrar. Otra institución no obtiene el período.
+
+Se retira únicamente la caché de estado activo institucional y período
+activo; PostgreSQL es fuente de verdad para estos flujos. Ya no se
+dependen de invalidaciones tras escritura o de Redis disponible; no
+se elimina el cache de catálogos aún. Se conserva la revocación de
+sesiones existente, la consulta de estado por PK y el scope académico.
+Guard consume la misma función de extracción que JwtStrategy,
+incluida precedencia cookie > Bearer. No se cambia política de roles,
+ni se debilita autenticación ni se migran datos. Pendiente comprobar
+revalidación de JWT en entorno equivalente a producción, y reducir la
+consulta de institución duplicada por el guard y JwtStrategy de manera
+segura (sin reintroducir TTL). La activación concurrente de períodos
+también requiere auditoría aparte: AcademicService cierra/abre con dos
+operaciones no atómicas y el scope de SUPER_ADMIN puede ser global;
+InstitutionsService tiene otra implementación y createPeriod crea
+ACTIVE directamente; revisar la invariante y reglas de períodos por
+tipo antes de proponer constraint o migración.
+
+**Coste explícito:** antes un hit de memoria evitaba consultas; ahora
+una lectura PostgreSQL por comprobación de estado y período. Medición
+sintética con 1000 instituciones y 5000 períodos (un activo por
+institución), índices existentes de la migración, ANALYZE y consultas
+lectura EXPLAIN (ANALYZE, BUFFERS). 1000 consultas por caso, 50
+calentamiento, concurrencia 8, PrismaPg local, sin HTTP:
+- Institución: Index Scan Institution_pkey, filtro deletedAt, 3
+  buffers hit, ejecución SQL 0.016ms en una muestra. Prisma p50/p95/p99
+  3.33/7.77/8.47ms, 2141 consultas/s.
+- Período: Index Scan AcademicPeriod_institutionId_estado_idx, sort de
+  una fila, 3 buffers hit, ejecución SQL 0.028ms. Prisma p50/p95/p99
+  5.10/11.11/16.43ms, 1355 consultas/s.
+No es latencia de API ni de producción; no se añade índice a ciegas.
+Referencia [PostgreSQL 15 EXPLAIN](https://www.postgresql.org/docs/15/sql-explain.html).
+
+Siguiente P0 Redis: reemplazar/remover con evidencia caché restante de
+catálogos. `grades` incluye groups, `groups` incluye grade y
+GroupSubject; cambios en uno no invalidan otros, ni todas las rutas de
+asignación invalidan. También hay caché global de SUPER_ADMIN,
+paginación sin orderBy y TTL 600s. No introducir KEYS ni caché de
+autorizaciones; comparar coste de consultas reales, coherencia con dos
+instancias y fallos, elegir si hace falta cache compartida, remover
+dependencia legacy y sus handles si resulta innecesaria. Revisar
+throttler y Socket.IO luego; intercalar lint/UX y flujos.
+
+Verificación local final con la misma PostgreSQL desechable y guard:
+`pnpm run test:integration` 138/138, 10 suites, exit 0 (las tres
+regresiones HTTP pasan); `pnpm run test:unit --runInBand` 606/606,
+39 suites, exit 0; `pnpm run lint` backend exit 0 con max-warnings=0;
+`pnpm run build` backend Prisma generate + Nest exit 0. Instalación
+frozen lockfile exit 0; no cambios de dependencias o migración. No
+se repitió Playwright completo local en esta iteración backend; el
+siguiente CI de PR verificará E2E/Redis. Pendiente lint frontend
+(39 errores en el último baseline), y restantes tareas P0/P1/P2.
+**NO-GO** por ahora; rama aislada, sin merge ni despliegue.

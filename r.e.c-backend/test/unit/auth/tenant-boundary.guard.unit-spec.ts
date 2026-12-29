@@ -19,23 +19,15 @@ describe('TenantBoundaryGuard', () => {
     },
   };
 
-  const mockCache = {
-    get: jest.fn().mockResolvedValue(null),
-    set: jest.fn().mockResolvedValue(undefined),
-    del: jest.fn().mockResolvedValue(undefined),
-  };
-
   const guard = new TenantBoundaryGuard(
     { verify: () => ({}) } as unknown as JwtService,
     mockLogger,
     mockPrisma as any,
-    mockCache as any,
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
     mockPrisma.institution.findUnique.mockResolvedValue({ activa: true });
-    mockCache.get.mockResolvedValue(null);
   });
 
   function buildContext(
@@ -120,11 +112,19 @@ describe('TenantBoundaryGuard', () => {
     ).rejects.toThrow(UnauthorizedException);
   });
 
-  it('debe usar caché para el estado de la institución', async () => {
-    mockCache.get.mockResolvedValue(true);
-    await guard.canActivate(
-      buildContext({ userId: 5, role: UserRole.PROFESOR, institutionId: 10 }),
+  it('consulta de nuevo el estado de la institución para cada solicitud', async () => {
+    const context = buildContext({
+      userId: 5,
+      role: UserRole.PROFESOR,
+      institutionId: 10,
+    });
+    mockPrisma.institution.findUnique
+      .mockResolvedValueOnce({ activa: true })
+      .mockResolvedValueOnce({ activa: false });
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    await expect(guard.canActivate(context)).rejects.toThrow(
+      UnauthorizedException,
     );
-    expect(mockPrisma.institution.findUnique).not.toHaveBeenCalled();
+    expect(mockPrisma.institution.findUnique).toHaveBeenCalledTimes(2);
   });
 });

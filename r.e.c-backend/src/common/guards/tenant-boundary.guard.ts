@@ -9,7 +9,8 @@ import { JwtService } from '@nestjs/jwt';
 import { UserRole } from '../../users/dto/user-role.enum';
 import { AppLoggerService } from '../../logger/logger.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { RedisCacheService } from '../cache/cache.service';
+import type { Request } from 'express';
+import { extractAccessTokenFromRequest } from '../../auth/jwt-from-request.util';
 
 type Actor = {
   userId: number;
@@ -22,13 +23,10 @@ type RequestWithActor = {
   params?: Record<string, unknown>;
   query?: Record<string, unknown>;
   body?: Record<string, unknown>;
-  headers?: Record<string, unknown>;
+  headers?: Request['headers'];
   url?: string;
   method?: string;
 };
-
-/** TTL de la caché de estado activo de institución (segundos). */
-const INSTITUTION_ACTIVE_CACHE_TTL = 30;
 
 @Injectable()
 export class TenantBoundaryGuard implements CanActivate {
@@ -36,7 +34,6 @@ export class TenantBoundaryGuard implements CanActivate {
     private readonly jwtService: JwtService,
     private readonly logger: AppLoggerService,
     private readonly prisma: PrismaService,
-    private readonly cache: RedisCacheService,
   ) {}
   private parseInstitutionId(value: unknown): number | null {
     if (value === undefined || value === null || value === '') {
@@ -75,10 +72,11 @@ export class TenantBoundaryGuard implements CanActivate {
     // por lo que request.user aún no está poblado. Extraemos el actor
     // directamente del JWT para que el guard funcione como APP_GUARD.
     try {
-      const auth = request.headers?.authorization;
-      if (typeof auth !== 'string') return undefined;
-      const [scheme, token] = auth.split(' ');
-      if (scheme?.toLowerCase() !== 'bearer' || !token) return undefined;
+      // Usar el mismo origen y precedencia que Passport (cookie o Bearer).
+      const token = extractAccessTokenFromRequest({
+        headers: request.headers ?? {},
+      });
+      if (!token) return undefined;
       const payload = this.jwtService.verify<{
         sub: number;
         role: UserRole;
@@ -94,22 +92,14 @@ export class TenantBoundaryGuard implements CanActivate {
     }
   }
 
-  /**
-   * Verifica si la institución sigue activa, con caché breve
-   * para no golpear la DB en cada request.
-   */
+  // Una decisión de acceso no debe depender de un estado cacheado.
+  // La consulta por clave primaria sólo recupera la columna necesaria.
   private async isInstitutionActive(institutionId: number): Promise<boolean> {
-    const cacheKey = `inst_active:${institutionId}`;
-    const cached = await this.cache.get<boolean>(cacheKey);
-    if (cached !== null) return cached;
-
     const inst = await this.prisma.institution.findUnique({
       where: { id: institutionId },
       select: { activa: true },
     });
-    const active = inst?.activa ?? false;
-    await this.cache.set(cacheKey, active, INSTITUTION_ACTIVE_CACHE_TTL);
-    return active;
+    return inst?.activa ?? false;
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {

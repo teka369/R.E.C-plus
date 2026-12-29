@@ -1257,14 +1257,8 @@ export class AcademicService extends TenantScopedService {
   }
 
   async getActivePeriod(actor: Actor) {
-    const instId =
-      actor.role === UserRole.SUPER_ADMIN
-        ? 'global'
-        : this.getActorInstitutionId(actor);
-    const cacheKey = `activePeriod:${instId}`;
-    const cached = await this.cache.get(cacheKey);
-    if (cached) return cached;
-
+    // El período activo gobierna el flujo académico; debe reflejar el
+    // estado confirmado en PostgreSQL, incluso tras escrituras de otra instancia.
     const p = await this.prisma.academicPeriod.findFirst({
       where: {
         estado: AcademicPeriodStatus.ACTIVE,
@@ -1273,7 +1267,6 @@ export class AcademicService extends TenantScopedService {
       orderBy: { createdAt: 'desc' },
     });
     if (!p) throw new NotFoundException('No hay período académico activo');
-    await this.cache.set(cacheKey, p, 300);
     return p;
   }
 
@@ -1325,7 +1318,6 @@ export class AcademicService extends TenantScopedService {
       where: { id },
       data: { estado: AcademicPeriodStatus.ACTIVE },
     });
-    await this.cache.delByPattern('activePeriod:*');
     return result;
   }
 
@@ -1335,7 +1327,6 @@ export class AcademicService extends TenantScopedService {
       where: { id },
       data: { estado: AcademicPeriodStatus.CLOSED, fechaCierre: new Date() },
     });
-    await this.cache.delByPattern('activePeriod:*');
     return result;
   }
 

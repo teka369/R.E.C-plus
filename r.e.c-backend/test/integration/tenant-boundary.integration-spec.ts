@@ -136,6 +136,82 @@ describe('TenantBoundaryGuard integration', () => {
     });
   });
 
+  describe('Estado institucional y académico actualizado entre solicitudes', () => {
+    it('rechaza un token previamente aceptado al desactivar su institución, sin afectar otra', async () => {
+      const getMe = (tenant: TenantFixture) =>
+        request(app.getHttpServer())
+          .get('/users/me')
+          .set('Authorization', `Bearer ${tenant.accessToken}`);
+
+      expect((await getMe(tenantA)).status).toBe(200);
+      // Escritura desde otro cliente/instancia: no depende de invalidación local.
+      await prisma.institution.update({
+        where: { id: tenantA.institution.id },
+        data: { activa: false },
+      });
+      expect((await getMe(tenantA)).status).toBe(401);
+      expect((await getMe(tenantB)).status).toBe(200);
+    });
+
+    it('aplica el límite de institución al JWT de cookie y respeta su precedencia', async () => {
+      const own = await request(app.getHttpServer())
+        .get('/users/me')
+        .set('Cookie', `rec_token=${tenantA.accessToken}`)
+        .set('x-institution-id', String(tenantA.institution.id));
+      expect(own.status).toBe(200);
+      expect(own.body.id).toBe(tenantA.user.id);
+
+      const cross = await request(app.getHttpServer())
+        .get('/users/me')
+        .set('Cookie', `rec_token=${tenantA.accessToken}`)
+        .set('x-institution-id', String(tenantB.institution.id));
+      expect(cross.status).toBe(403);
+
+      const conflict = await request(app.getHttpServer())
+        .get('/users/me')
+        .set('Cookie', `rec_token=${tenantA.accessToken}`)
+        .set('Authorization', `Bearer ${tenantB.accessToken}`)
+        .set('x-institution-id', String(tenantB.institution.id));
+      expect(conflict.status).toBe(403);
+    });
+
+    it('no devuelve un período obsoleto tras modificarlo o cerrarlo', async () => {
+      const period = await prisma.academicPeriod.create({
+        data: {
+          institutionId: tenantA.institution.id,
+          nombre: 'Primer período',
+          codigo: 'P1',
+          estado: 'ACTIVE',
+          fechaInicio: new Date('2027-01-15'),
+          fechaFin: new Date('2027-04-15'),
+        },
+      });
+      const getActive = (tenant: TenantFixture) =>
+        request(app.getHttpServer())
+          .get('/academic/periods/active')
+          .set('Authorization', `Bearer ${tenant.accessToken}`);
+
+      const first = await getActive(tenantA);
+      expect(first.status).toBe(200);
+      expect(first.body.nombre).toBe('Primer período');
+      expect((await getActive(tenantB)).status).toBe(404);
+
+      await prisma.academicPeriod.update({
+        where: { id: period.id },
+        data: { nombre: 'Período actualizado' },
+      });
+      const updated = await getActive(tenantA);
+      expect(updated.status).toBe(200);
+      expect(updated.body.nombre).toBe('Período actualizado');
+
+      await prisma.academicPeriod.update({
+        where: { id: period.id },
+        data: { estado: 'CLOSED' },
+      });
+      expect((await getActive(tenantA)).status).toBe(404);
+    });
+  });
+
   // ─── Acceso cross-tenant bloqueado ───────────────────────────────────────
 
   describe('Acceso cross-tenant bloqueado (otra institución → 403)', () => {

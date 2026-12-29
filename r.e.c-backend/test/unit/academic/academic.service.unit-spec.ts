@@ -915,7 +915,7 @@ describe('AcademicService (unit)', () => {
       const result = (await service.getActivePeriod(secretariaActor)) as any;
 
       expect(result.estado).toBe('ACTIVE');
-      expect(cache.set).toHaveBeenCalled();
+      expect(cache.set).not.toHaveBeenCalled();
     });
 
     it('lanza NotFoundException si no hay período activo', async () => {
@@ -927,14 +927,21 @@ describe('AcademicService (unit)', () => {
       );
     });
 
-    it('retorna desde caché si existe', async () => {
-      const cached = { id: 1, estado: 'ACTIVE' };
-      cache.get.mockResolvedValue(cached);
+    it('ignora valores obsoletos de caché y vuelve a consultar PostgreSQL', async () => {
+      cache.get.mockResolvedValue({ id: 1, estado: 'ACTIVE' });
+      prisma.academicPeriod.findFirst
+        .mockResolvedValueOnce({ id: 2, estado: 'ACTIVE' })
+        .mockResolvedValueOnce(null);
 
-      const result = await service.getActivePeriod(secretariaActor);
-
-      expect(result).toEqual(cached);
-      expect(prisma.academicPeriod.findFirst).not.toHaveBeenCalled();
+      await expect(service.getActivePeriod(secretariaActor)).resolves.toEqual({
+        id: 2,
+        estado: 'ACTIVE',
+      });
+      await expect(service.getActivePeriod(secretariaActor)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(prisma.academicPeriod.findFirst).toHaveBeenCalledTimes(2);
+      expect(cache.get).not.toHaveBeenCalled();
     });
   });
 
@@ -954,7 +961,7 @@ describe('AcademicService (unit)', () => {
 
       expect(result.estado).toBe('ACTIVE');
       expect(prisma.academicPeriod.updateMany).toHaveBeenCalled();
-      expect(cache.delByPattern).toHaveBeenCalledWith('activePeriod:*');
+      expect(cache.delByPattern).not.toHaveBeenCalled();
     });
   });
 
@@ -972,7 +979,7 @@ describe('AcademicService (unit)', () => {
       const result = await service.closeAcademicPeriod(secretariaActor, 2);
 
       expect(result.estado).toBe('CLOSED');
-      expect(cache.delByPattern).toHaveBeenCalledWith('activePeriod:*');
+      expect(cache.delByPattern).not.toHaveBeenCalled();
     });
   });
 
