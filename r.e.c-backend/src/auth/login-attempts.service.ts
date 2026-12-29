@@ -1,10 +1,46 @@
-import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import Redis from 'ioredis';
 import { LOGIN_ATTEMPTS_REDIS } from './login-attempts.constants';
 import { LoginAttemptsMemoryStore } from './login-attempts-memory.store';
 
 const KEY_PREFIX = 'login_attempts:';
 const WINDOW_SEC = 900;
+
+// One atomic command: a disconnect or concurrent request cannot leave a
+// counter without expiry. Repair old persistent counters without extending
+// the normal fixed window.
+const INCREMENT_SCRIPT = `
+local count = redis.call('INCR', KEYS[1])
+local ttl = redis.call('TTL', KEYS[1])
+if ttl < 0 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+return {count, ttl}
+`;
+
+const READ_SCRIPT = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then return {0, 0} end
+local count = tonumber(raw)
+if not count or count < 0 or math.floor(count) ~= count then
+  return redis.error_reply('invalid login counter')
+end
+local ttl = redis.call('TTL', KEYS[1])
+if ttl < 0 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+return {count, ttl}
+`;
+
+type AttemptState = { count: number; ttl: number };
 
 @Injectable()
 export class LoginAttemptsService implements OnModuleDestroy {
@@ -20,80 +56,70 @@ export class LoginAttemptsService implements OnModuleDestroy {
     return `${KEY_PREFIX}${tracker}`;
   }
 
-  /** Si Redis falla, devuelve `fallback` y registra el error (degradación sin tumbar el login). */
-  private async safeRedis<T>(fn: () => Promise<T>, fallback: T): Promise<T> {
+  // Once a shared counter is configured, silently using zero or a local
+  // counter during an outage would bypass the distributed login limit.
+  // Only new login attempts return 503; existing sessions do not use this.
+  private async safeRedis<T>(fn: () => Promise<T>): Promise<T> {
     try {
       return await fn();
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : String(err);
+    } catch {
       this.logger.error(
-        `Redis login attempts unavailable: ${msg}`,
-        err instanceof Error ? err.stack : undefined,
+        'Redis no disponible para proteger el inicio de sesión',
       );
-      return fallback;
+      throw new ServiceUnavailableException(
+        'El inicio de sesión está temporalmente ocupado. Inténtalo de nuevo en unos momentos.',
+      );
     }
   }
 
-  async increment(tracker: string): Promise<{ count: number; ttl: number }> {
-    if (!this.redis) {
-      return this.memory.increment(tracker);
-    }
-    const r = this.redis;
-    return this.safeRedis(
-      async () => {
-        const k = this.key(tracker);
-        const count = await r.incr(k);
-        if (count === 1) {
-          await r.expire(k, WINDOW_SEC);
-        }
-        let ttl = await r.ttl(k);
-        if (ttl < 0) {
-          ttl = WINDOW_SEC;
-        }
-        return { count, ttl };
-      },
-      { count: 0, ttl: WINDOW_SEC },
-    );
+  private async evaluate(
+    redis: Redis,
+    script: string,
+    tracker: string,
+  ): Promise<AttemptState> {
+    return this.safeRedis(async () => {
+      const result: unknown = await redis.eval(
+        script,
+        1,
+        this.key(tracker),
+        WINDOW_SEC,
+      );
+      if (
+        !Array.isArray(result) ||
+        result.length !== 2 ||
+        typeof result[0] !== 'number' ||
+        typeof result[1] !== 'number' ||
+        !Number.isSafeInteger(result[0]) ||
+        !Number.isSafeInteger(result[1]) ||
+        result[0] < 0 ||
+        result[1] < 0
+      ) {
+        throw new Error('Invalid Redis login counter response');
+      }
+      return { count: result[0], ttl: result[1] };
+    });
+  }
+
+  async increment(tracker: string): Promise<AttemptState> {
+    if (!this.redis) return this.memory.increment(tracker);
+    return this.evaluate(this.redis, INCREMENT_SCRIPT, tracker);
   }
 
   async reset(tracker: string): Promise<void> {
-    if (!this.redis) {
-      await this.memory.reset(tracker);
-      return;
-    }
-    const r = this.redis;
+    const redis = this.redis;
+    if (!redis) return this.memory.reset(tracker);
     await this.safeRedis(async () => {
-      await r.del(this.key(tracker));
-    }, undefined);
+      await redis.del(this.key(tracker));
+    });
   }
 
-  async getCount(tracker: string): Promise<{ count: number; ttl: number }> {
-    if (!this.redis) {
-      return this.memory.getCount(tracker);
-    }
-    const r = this.redis;
-    return this.safeRedis(
-      async () => {
-        const k = this.key(tracker);
-        const raw = await r.get(k);
-        const count = raw ? parseInt(raw, 10) : 0;
-        let ttl = await r.ttl(k);
-        if (ttl < 0) {
-          ttl = 0;
-        }
-        return { count: Number.isFinite(count) ? count : 0, ttl };
-      },
-      { count: 0, ttl: 0 },
-    );
+  async getCount(tracker: string): Promise<AttemptState> {
+    if (!this.redis) return this.memory.getCount(tracker);
+    return this.evaluate(this.redis, READ_SCRIPT, tracker);
   }
 
-  async onModuleDestroy(): Promise<void> {
-    if (this.redis) {
-      try {
-        await this.redis.quit();
-      } catch {
-        /* noop */
-      }
-    }
+  onModuleDestroy(): void {
+    // Do not wait indefinitely for QUIT when Redis is unreachable.
+    this.redis?.disconnect();
   }
 }

@@ -225,6 +225,11 @@ jobs:
       - name: Run integration tests
         run: pnpm --filter r.e.c-backend run test:integration
 
+      - name: Verify login counters on disposable Redis
+        env:
+          REDIS_TEST: "1"
+        run: pnpm --filter r.e.c-backend exec node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config test/jest-redis.json --runInBand --detectOpenHandles
+
   # ──────────────────────────────────────────────
   # Stage 4 — E2E desechable (Nest + Playwright)
   # ──────────────────────────────────────────────

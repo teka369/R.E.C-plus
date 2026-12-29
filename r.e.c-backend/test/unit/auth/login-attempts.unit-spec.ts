@@ -43,47 +43,92 @@ describe('LoginAttemptsService', () => {
     });
   });
 
-  it('incrementa y borra en Redis cuando el cliente existe', async () => {
-    const counts = new Map<string, number>();
+  it('ejecuta una sola operación atómica por lectura o incremento y borra en Redis', async () => {
     const redis = {
-      incr: jest.fn((key: string) => {
-        const next = (counts.get(key) ?? 0) + 1;
-        counts.set(key, next);
-        return next;
-      }),
-      expire: jest.fn(() => 1),
-      ttl: jest.fn(() => 900),
-      get: jest.fn((key: string) => {
-        const value = counts.get(key);
-        return value == null ? null : String(value);
-      }),
-      del: jest.fn((key: string) => {
-        counts.delete(key);
-        return 1;
-      }),
+      eval: jest
+        .fn()
+        .mockResolvedValueOnce([1, 900])
+        .mockResolvedValueOnce([2, 899])
+        .mockResolvedValueOnce([2, 899])
+        .mockResolvedValueOnce([0, 0]),
+      del: jest.fn().mockResolvedValue(1),
+      disconnect: jest.fn(),
     };
     const memory = new LoginAttemptsMemoryStore();
     const service = new LoginAttemptsService(redis as never, memory);
-
-    await service.increment('login:10.0.0.8');
-    await service.increment('login:10.0.0.8');
-    expect(redis.expire).toHaveBeenCalledWith(
-      'login_attempts:login:10.0.0.8',
+    const tracker = 'login:10.0.0.8';
+    const key = 'login_attempts:login:10.0.0.8';
+    await expect(service.increment(tracker)).resolves.toEqual({
+      count: 1,
+      ttl: 900,
+    });
+    await expect(service.increment(tracker)).resolves.toEqual({
+      count: 2,
+      ttl: 899,
+    });
+    await expect(service.getCount(tracker)).resolves.toEqual({
+      count: 2,
+      ttl: 899,
+    });
+    expect(redis.eval).toHaveBeenCalledTimes(3);
+    expect(redis.eval).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining("redis.call('INCR'"),
+      1,
+      key,
       900,
     );
-    await expect(service.getCount('login:10.0.0.8')).resolves.toMatchObject({
-      count: 2,
-    });
-    await expect(memory.getCount('login:10.0.0.8')).resolves.toMatchObject({
+    expect(redis.eval).toHaveBeenNthCalledWith(
+      3,
+      expect.stringContaining("redis.call('GET'"),
+      1,
+      key,
+      900,
+    );
+    await expect(memory.getCount(tracker)).resolves.toMatchObject({ count: 0 });
+    await service.reset(tracker);
+    expect(redis.del).toHaveBeenCalledWith(key);
+    await expect(service.getCount(tracker)).resolves.toEqual({
       count: 0,
+      ttl: 0,
     });
+    service.onModuleDestroy();
+    expect(redis.disconnect).toHaveBeenCalledTimes(1);
+  });
 
-    await service.reset('login:10.0.0.8');
-    expect(redis.del).toHaveBeenCalledWith('login_attempts:login:10.0.0.8');
-    await expect(service.getCount('login:10.0.0.8')).resolves.toMatchObject({
+  it('falla cerrado con 503 si Redis configurado falla, sin cambiar a memoria', async () => {
+    const redis = {
+      eval: jest.fn().mockRejectedValue(new Error('server down')),
+      del: jest.fn().mockRejectedValue(new Error('server down')),
+    };
+    const memory = new LoginAttemptsMemoryStore();
+    const service = new LoginAttemptsService(redis as never, memory);
+    for (const operation of [
+      () => service.getCount('tracker'),
+      () => service.increment('tracker'),
+      () => service.reset('tracker'),
+    ]) {
+      await expect(operation()).rejects.toMatchObject({ status: 503 });
+    }
+    await expect(memory.getCount('tracker')).resolves.toEqual({
       count: 0,
+      ttl: 0,
     });
   });
+
+  it.each([[null], [[-1, 10]], [[2, -1]], [['2', 10]], [[2]], [[2, null]]])(
+    'rechaza una respuesta Redis inválida: %j',
+    async (result) => {
+      const redis = { eval: jest.fn().mockResolvedValue(result) };
+      const service = new LoginAttemptsService(
+        redis as never,
+        new LoginAttemptsMemoryStore(),
+      );
+      await expect(service.getCount('tracker')).rejects.toMatchObject({
+        status: 503,
+      });
+    },
+  );
 });
 
 describe('clearLoginAttemptStateForTests', () => {

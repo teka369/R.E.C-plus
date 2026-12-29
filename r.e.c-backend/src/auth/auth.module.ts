@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Logger, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 import { AuthController } from './auth.controller';
@@ -44,7 +44,18 @@ import { LoginAttemptsService } from './login-attempts.service';
       provide: LOGIN_ATTEMPTS_REDIS,
       useFactory: (): Redis | null => {
         if (!shouldUseLoginAttemptsRedis()) return null;
-        return new Redis(process.env.REDIS_URL as string);
+        const client = new Redis(process.env.REDIS_URL as string, {
+          connectTimeout: 2500,
+          commandTimeout: 2500,
+          maxRetriesPerRequest: 1,
+          enableOfflineQueue: false,
+          autoResendUnfulfilledCommands: false,
+        });
+        const logger = new Logger('LoginAttemptsRedis');
+        client.on('error', () =>
+          logger.warn('Conexión Redis de login no disponible'),
+        );
+        return client;
       },
     },
     LoginAttemptsMemoryStore,
