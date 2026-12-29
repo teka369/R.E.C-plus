@@ -201,3 +201,71 @@ E2E rojo por dependencia faltante, integración aún ejecutándose al cerrar.
 Siguiente: comprobar CI nuevo, corregir cualquier fallo real de integración
 /E2E y seguir lint frontend. La validación de seguridad y funcionamiento
 se mantiene como requisito, **NO-GO** para producción.
+
+## Ciclo 4 — 2026-12-29, 13:53–13:59 COT
+
+Base: `9be39ff79e1b604bdbcb499668ad2959abeb0d6d`. Cambio funcional:
+`e9ec7418d7700c871b76f44187e6035b5bc1f0b8`.
+
+[CI #104](https://github.com/teka369/R.E.C-plus/actions/runs/52574390560)
+confirma ambos guards, build backend, unitarias, **integración 135/135 (10
+suites)**, Nest E2E 4/4, fixture generado y backend listo. Playwright
+**41/43**: los dos errores concretos eran localizadores del rediseño
+(Nueva observación vs Nuevo feedback; asignación ahora en lista combinada,
+no celdas). No se descartaron pruebas; se corrigieron incoherencias de UI
+y se verificaron las mismas mutaciones y persistencia real.
+
+- Docente/observaciones: se unificó el texto de botones, modal, mensajes,
+  estados vacíos y tutorial (texto y voz). Se asociaron etiquetas a campos
+  para lectores de pantalla y selectores semánticos; mensajes de éxito
+  anunciados con `role=status`. Sin cambios a API ni reglas académicas.
+- Secretaría/docentes: lista accesible nombrada, quitar con nombre de
+  materia y grupo, `aria-expanded`, etiquetas Select asociadas mediante
+  `useId`. Se eliminó el setLoading síncrono redundante en el efecto de
+  carga inicial (estado inicial ya true). El caso E2E comprueba que la
+  relación única persiste tras recarga, también en tarjeta móvil con
+  viewport 390x844 y sin scroll horizontal de toda la página.
+- Hallazgo nuevo del log remoto: en gestión académica del estudiante
+  `StudentSubjectCard` anida el botón de `InfoTooltip` dentro del botón
+  expansor; React emite error de HTML/hidratación. Priorizar siguiente
+  ciclo: separar controles semánticos con test de teclado, tooltip y
+  expansión independiente; luego seguir lint y estados de carga/carrera.
+
+### Entorno local reproducible (sólo datos sintéticos)
+
+Se consiguió PostgreSQL **15.20 real** sin Docker ni permisos de sistema.
+En directorio temporal fuera del proyecto se instaló con npm
+`@embedded-postgres/linux-x64@15.20.0-beta.19` (`--ignore-scripts`), se revisó
+el script incluido `scripts/hydrate-symlinks.js` y se ejecutó sólo para
+recrear enlaces nativos. El binario reporta 15.20. `initdb` en un directorio
+nuevo por ejecución con usuario/password sintético, `--auth=scram-sha-256`,
+`--no-locale -E UTF8`. `LD_LIBRARY_PATH` apunta sólo a `native/lib` para
+los binarios PG. Iniciar `native/bin/postgres` en segundo plano **dentro
+de la misma sesión** con `-h 127.0.0.1 -p 55432 -c unix_socket_directories='' -c dynamic_shared_memory_type=mmap`;
+crear `recedu_e2e` con `pg` conectado al servidor local, usar guard E2E
+con ambas URLs loopback al mismo nombre/puerto y `E2E_DATABASE=1`. Antes
+fallaba unix socket y un proceso daemon entre llamadas desaparecía;
+se solucionó con TCP loopback únicamente y directorio nuevo, no se tocó
+la guarda. Ejecutar `pnpm exec ts-node --project test/e2e/tsconfig.seed.json test/e2e/run-e2e-guard.ts`,
+`pnpm exec prisma generate`, `pnpm exec prisma migrate deploy`, `pnpm run seed:e2e`,
+`pnpm run build`, `NODE_ENV=test node dist/main.js`, `curl -sf .../health/ready`
+y Playwright en esa misma sesión; trap termina ambos procesos. Este ciclo
+local usó fallback en memoria de Redis (sin REDIS_URL), no reproduce
+Redis; CI sí ejecuta Redis 7 real. Chromium 158 de `@sparticuz/chromium`
+con config temporal que conserva proyectos/fixtures/assertions oficiales,
+un worker y vídeo off por falta de ffmpeg. No se altera config oficial,
+ni se suben los envs, binarios o artefactos.
+
+| Verificación | Resultado |
+|---|---|
+| Instalación congelada | exit 0 |
+| Lint archivos tocados (incluyendo docentes) | exit 0 |
+| `tsc --noEmit` frontend | exit 0 |
+| Lint frontend completo | 39 errores, 55 avisos (antes 40/55) |
+| Guard E2E local, migraciones, fixture, build Nest | exit 0 |
+| `/health/ready` local primera ejecución | HTTP 200, ready=true, DB 26 ms |
+| Playwright focalizado con fixture y backend reales, sin mocks | 5/5 (3 logins y 2 flujos), 43s |
+| Repetición focalizada con árbol final y DB nueva | 5/5, 41.8s; readiness 200, DB 32 ms |
+
+Suite completa remota del nuevo HEAD pendiente, no declarar 43/43 hasta
+que finalice. **NO-GO** por lint y revisión de flujos/producción pendiente.
