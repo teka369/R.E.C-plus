@@ -108,6 +108,115 @@ describe('Academic integration', () => {
     await app?.close();
   });
 
+  describe('Catálogos actualizados y paginación por institución', () => {
+    const auth = (token: string) => `Bearer ${token}`;
+
+    it('refleja grupos nuevos en un listado de grados previamente consultado', async () => {
+      const grade = await prisma.grade.create({
+        data: { institutionId: tenantA.institution.id, nombre: 'Primero' },
+      });
+      const list = () =>
+        request(app.getHttpServer())
+          .get('/academic/grades')
+          .set('Authorization', auth(tenantA.secretariaToken));
+      const before = await list();
+      expect(before.status).toBe(200);
+      expect(before.body.data[0].groups).toEqual([]);
+
+      const created = await request(app.getHttpServer())
+        .post('/academic/groups')
+        .set('Authorization', auth(tenantA.secretariaToken))
+        .send({ nombre: '1A', gradeId: grade.id });
+      expect(created.status).toBe(201);
+      const after = await list();
+      expect(after.status).toBe(200);
+      expect(after.body.data[0].groups).toEqual([
+        expect.objectContaining({ id: created.body.id, nombre: '1A' }),
+      ]);
+      const other = await request(app.getHttpServer())
+        .get('/academic/grades')
+        .set('Authorization', auth(tenantB.secretariaToken));
+      expect(other.body.data).toEqual([]);
+    });
+
+    it('actualiza grados relacionados en el listado de grupos sin depender de caché local', async () => {
+      const grade = await prisma.grade.create({
+        data: { institutionId: tenantA.institution.id, nombre: 'Segundo' },
+      });
+      await prisma.group.create({
+        data: {
+          institutionId: tenantA.institution.id,
+          gradeId: grade.id,
+          nombre: '2A',
+        },
+      });
+      const list = () =>
+        request(app.getHttpServer())
+          .get('/academic/groups')
+          .set('Authorization', auth(tenantA.profesorToken));
+      const before = await list();
+      expect(before.status).toBe(200);
+      expect(before.body.data[0].grade.nombre).toBe('Segundo');
+
+      const rename = await request(app.getHttpServer())
+        .put(`/academic/grades/${grade.id}`)
+        .set('Authorization', auth(tenantA.secretariaToken))
+        .send({ nombre: 'Segundo actualizado' });
+      expect(rename.status).toBe(200);
+      const after = await list();
+      expect(after.status).toBe(200);
+      expect(after.body.data[0].grade.nombre).toBe('Segundo actualizado');
+    });
+
+    it('mantiene orden, conteo y aislamiento después de crear y retirar materias', async () => {
+      const first = await prisma.subject.create({
+        data: { institutionId: tenantA.institution.id, nombre: 'Matemáticas' },
+      });
+      await prisma.subject.create({
+        data: { institutionId: tenantB.institution.id, nombre: 'Privada B' },
+      });
+      const list = (page: number) =>
+        request(app.getHttpServer())
+          .get('/academic/subjects')
+          .query({ page, limit: 1 })
+          .set('Authorization', auth(tenantA.secretariaToken));
+      const before = await list(1);
+      expect(before.status).toBe(200);
+      expect(before.body.meta.total).toBe(1);
+
+      const created = await request(app.getHttpServer())
+        .post('/academic/subjects')
+        .set('Authorization', auth(tenantA.secretariaToken))
+        .send({ nombre: 'Ciencias' });
+      expect(created.status).toBe(201);
+      const page1 = await list(1);
+      const page2 = await list(2);
+      expect(page1.body.meta).toEqual({
+        total: 2,
+        page: 1,
+        limit: 1,
+        totalPages: 2,
+      });
+      expect(page1.body.data.map((row: { id: number }) => row.id)).toEqual([
+        first.id,
+      ]);
+      expect(page2.body.data.map((row: { id: number }) => row.id)).toEqual([
+        created.body.id,
+      ]);
+
+      const deleted = await request(app.getHttpServer())
+        .delete(`/academic/subjects/${first.id}`)
+        .set('Authorization', auth(tenantA.secretariaToken));
+      expect(deleted.status).toBe(200);
+      const final = await list(1);
+      expect(final.body.meta.total).toBe(1);
+      expect(final.body.data.map((row: { id: number }) => row.id)).toEqual([
+        created.body.id,
+      ]);
+      expect((await list(2)).body.data).toEqual([]);
+    });
+  });
+
   // ─── Grades ──────────────────────────────────────────────────────────────
 
   describe('Grades (grados)', () => {

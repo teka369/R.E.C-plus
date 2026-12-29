@@ -90,12 +90,8 @@ describe('AcademicService (unit)', () => {
     $transaction: jest.fn(),
   };
 
-  const cache = {
-    get: jest.fn().mockResolvedValue(null),
-    set: jest.fn().mockResolvedValue(undefined),
-    del: jest.fn().mockResolvedValue(undefined),
-    delByPattern: jest.fn().mockResolvedValue(undefined),
-  };
+  const gateway = { emitToTenant: jest.fn(), emitToUser: jest.fn() };
+  const firebase = { sendToTokens: jest.fn() };
 
   let service: AcademicService;
 
@@ -126,7 +122,11 @@ describe('AcademicService (unit)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     prisma.studentGroup.updateMany.mockResolvedValue({ count: 0 });
-    service = new AcademicService(prisma as never, cache as never);
+    service = new AcademicService(
+      prisma as never,
+      gateway as never,
+      firebase as never,
+    );
   });
 
   // ─── Grados ────────────────────────────────────────────────────────────
@@ -149,7 +149,6 @@ describe('AcademicService (unit)', () => {
           data: { institutionId: 100, nombre: 'Primero' },
         }),
       );
-      expect(cache.delByPattern).toHaveBeenCalledWith('grades:*');
     });
 
     it('lanza ForbiddenException para SUPER_ADMIN (sin institutionId)', async () => {
@@ -160,31 +159,62 @@ describe('AcademicService (unit)', () => {
   });
 
   describe('listGrades', () => {
-    it('retorna datos desde caché si existen', async () => {
-      const cached = { data: [{ id: 1 }], meta: { total: 1 } };
-      cache.get.mockResolvedValue(cached);
+    it('consulta de nuevo la página con alcance y orden estables', async () => {
+      prisma.grade.findMany
+        .mockResolvedValueOnce([{ id: 1, nombre: 'Primero', groups: [] }])
+        .mockResolvedValueOnce([
+          { id: 1, nombre: 'Primero', groups: [{ id: 3 }] },
+        ]);
+      prisma.grade.count.mockResolvedValue(4);
 
-      const result = await service.listGrades(secretariaActor);
-
-      expect(result).toEqual(cached);
-      expect(prisma.grade.findMany).not.toHaveBeenCalled();
+      const first = await service.listGrades(secretariaActor, {
+        page: 2,
+        limit: 2,
+      });
+      const second = await service.listGrades(secretariaActor, {
+        page: 2,
+        limit: 2,
+      });
+      expect(first.data[0]).toEqual({ id: 1, nombre: 'Primero', groups: [] });
+      expect(second.data[0]).toEqual({
+        id: 1,
+        nombre: 'Primero',
+        groups: [{ id: 3 }],
+      });
+      expect(second.meta).toEqual({
+        total: 4,
+        page: 2,
+        limit: 2,
+        totalPages: 2,
+      });
+      expect(prisma.grade.findMany).toHaveBeenCalledTimes(2);
+      expect(prisma.grade.findMany).toHaveBeenLastCalledWith({
+        where: { institutionId: 100 },
+        include: { groups: true },
+        orderBy: { id: 'asc' },
+        skip: 2,
+        take: 2,
+      });
+      expect(prisma.grade.count).toHaveBeenLastCalledWith({
+        where: { institutionId: 100 },
+      });
     });
 
-    it('consulta DB y guarda en caché si no hay caché', async () => {
-      cache.get.mockResolvedValue(null);
-      prisma.grade.findMany.mockResolvedValue([
-        { id: 1, nombre: 'Primero', groups: [] },
-      ]);
+    it('devuelve meta y lista vacía para una página fuera del rango', async () => {
+      prisma.grade.findMany.mockResolvedValue([]);
       prisma.grade.count.mockResolvedValue(1);
 
-      const result = (await service.listGrades(secretariaActor)) as any;
-
-      expect(result.data).toHaveLength(1);
-      expect(cache.set).toHaveBeenCalled();
+      const result = await service.listGrades(secretariaActor, {
+        page: 2,
+        limit: 1,
+      });
+      expect(result).toEqual({
+        data: [],
+        meta: { total: 1, page: 2, limit: 1, totalPages: 1 },
+      });
     });
 
     it('SUPER_ADMIN no filtra por institución', async () => {
-      cache.get.mockResolvedValue(null);
       prisma.grade.findMany.mockResolvedValue([]);
       prisma.grade.count.mockResolvedValue(0);
 
@@ -235,7 +265,6 @@ describe('AcademicService (unit)', () => {
       });
 
       expect(result.nombre).toBe('Primero A');
-      expect(cache.delByPattern).toHaveBeenCalledWith('grades:*');
     });
   });
 
@@ -251,7 +280,6 @@ describe('AcademicService (unit)', () => {
       const result = await service.deleteGrade(secretariaActor, 1);
 
       expect(result.id).toBe(1);
-      expect(cache.delByPattern).toHaveBeenCalledWith('grades:*');
     });
   });
 
@@ -276,7 +304,6 @@ describe('AcademicService (unit)', () => {
       });
 
       expect(result.nombre).toBe('1A');
-      expect(cache.delByPattern).toHaveBeenCalledWith('groups:*');
     });
 
     it('lanza BadRequestException si el grado no existe', async () => {
@@ -290,7 +317,6 @@ describe('AcademicService (unit)', () => {
 
   describe('listGroups', () => {
     it('retorna lista paginada de grupos', async () => {
-      cache.get.mockResolvedValue(null);
       prisma.group.findMany.mockResolvedValue([{ id: 10, nombre: '1A' }]);
       prisma.group.count.mockResolvedValue(1);
 
@@ -298,6 +324,13 @@ describe('AcademicService (unit)', () => {
 
       expect(result.data).toHaveLength(1);
       expect(result.meta.total).toBe(1);
+      expect(prisma.group.findMany).toHaveBeenCalledWith({
+        where: { institutionId: 100 },
+        include: { grade: true, subjects: true },
+        orderBy: { id: 'asc' },
+        skip: 0,
+        take: 20,
+      });
     });
   });
 
@@ -376,19 +409,23 @@ describe('AcademicService (unit)', () => {
       });
 
       expect(result.nombre).toBe('Matemáticas');
-      expect(cache.delByPattern).toHaveBeenCalledWith('subjects:*');
     });
   });
 
   describe('listSubjects', () => {
     it('retorna materias paginadas', async () => {
-      cache.get.mockResolvedValue(null);
       prisma.subject.findMany.mockResolvedValue([{ id: 1, nombre: 'Mat' }]);
       prisma.subject.count.mockResolvedValue(1);
 
       const result = (await service.listSubjects(secretariaActor)) as any;
 
       expect(result.data).toHaveLength(1);
+      expect(prisma.subject.findMany).toHaveBeenCalledWith({
+        where: { institutionId: 100 },
+        orderBy: { id: 'asc' },
+        skip: 0,
+        take: 20,
+      });
     });
   });
 
@@ -781,7 +818,6 @@ describe('AcademicService (unit)', () => {
       const result = await service.assignGroupDirector(secretariaActor, 10, 5);
 
       expect(result.directorId).toBe(5);
-      expect(cache.delByPattern).toHaveBeenCalledWith('groups:*');
     });
 
     it('rechaza si el usuario no es PROFESOR', async () => {
@@ -905,7 +941,6 @@ describe('AcademicService (unit)', () => {
 
   describe('getActivePeriod', () => {
     it('retorna el período activo', async () => {
-      cache.get.mockResolvedValue(null);
       prisma.academicPeriod.findFirst.mockResolvedValue({
         id: 1,
         nombre: '2026-1',
@@ -915,11 +950,9 @@ describe('AcademicService (unit)', () => {
       const result = (await service.getActivePeriod(secretariaActor)) as any;
 
       expect(result.estado).toBe('ACTIVE');
-      expect(cache.set).not.toHaveBeenCalled();
     });
 
     it('lanza NotFoundException si no hay período activo', async () => {
-      cache.get.mockResolvedValue(null);
       prisma.academicPeriod.findFirst.mockResolvedValue(null);
 
       await expect(service.getActivePeriod(secretariaActor)).rejects.toThrow(
@@ -927,8 +960,7 @@ describe('AcademicService (unit)', () => {
       );
     });
 
-    it('ignora valores obsoletos de caché y vuelve a consultar PostgreSQL', async () => {
-      cache.get.mockResolvedValue({ id: 1, estado: 'ACTIVE' });
+    it('vuelve a consultar PostgreSQL entre solicitudes', async () => {
       prisma.academicPeriod.findFirst
         .mockResolvedValueOnce({ id: 2, estado: 'ACTIVE' })
         .mockResolvedValueOnce(null);
@@ -941,7 +973,6 @@ describe('AcademicService (unit)', () => {
         NotFoundException,
       );
       expect(prisma.academicPeriod.findFirst).toHaveBeenCalledTimes(2);
-      expect(cache.get).not.toHaveBeenCalled();
     });
   });
 
@@ -961,7 +992,6 @@ describe('AcademicService (unit)', () => {
 
       expect(result.estado).toBe('ACTIVE');
       expect(prisma.academicPeriod.updateMany).toHaveBeenCalled();
-      expect(cache.delByPattern).not.toHaveBeenCalled();
     });
   });
 
@@ -979,7 +1009,6 @@ describe('AcademicService (unit)', () => {
       const result = await service.closeAcademicPeriod(secretariaActor, 2);
 
       expect(result.estado).toBe('CLOSED');
-      expect(cache.delByPattern).not.toHaveBeenCalled();
     });
   });
 
@@ -1367,7 +1396,6 @@ describe('AcademicService (unit)', () => {
       });
 
       expect(result.nombre).toBe('Matemáticas');
-      expect(cache.delByPattern).toHaveBeenCalledWith('subjects:*');
     });
   });
 });

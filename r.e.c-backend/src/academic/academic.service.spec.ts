@@ -7,7 +7,8 @@ import {
 import { AcademicService } from './academic.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UserRole } from '../users/dto/user-role.enum';
-import { RedisCacheService } from '../common/cache/cache.service';
+import { AppGatewayService } from '../gateway/app-gateway.service';
+import { FirebaseAdminService } from '../services/firebase-admin.service';
 
 const secretariaActor = {
   userId: 1,
@@ -141,18 +142,18 @@ describe('AcademicService', () => {
       $executeRaw: jest.fn(),
     };
 
-    const mockCache = {
-      get: jest.fn().mockResolvedValue(null),
-      set: jest.fn().mockResolvedValue(undefined),
-      del: jest.fn().mockResolvedValue(undefined),
-      delByPattern: jest.fn().mockResolvedValue(undefined),
-    };
-
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AcademicService,
         { provide: PrismaService, useValue: prisma },
-        { provide: RedisCacheService, useValue: mockCache },
+        {
+          provide: AppGatewayService,
+          useValue: { emitToTenant: jest.fn(), emitToUser: jest.fn() },
+        },
+        {
+          provide: FirebaseAdminService,
+          useValue: { sendToTokens: jest.fn() },
+        },
       ],
     }).compile();
 
@@ -534,18 +535,18 @@ describe('AcademicService', () => {
       $executeRaw: jest.fn(),
     };
 
-    const mockCache = {
-      get: jest.fn().mockResolvedValue(null),
-      set: jest.fn().mockResolvedValue(undefined),
-      del: jest.fn().mockResolvedValue(undefined),
-      delByPattern: jest.fn().mockResolvedValue(undefined),
-    };
-
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AcademicService,
         { provide: PrismaService, useValue: prisma },
-        { provide: RedisCacheService, useValue: mockCache },
+        {
+          provide: AppGatewayService,
+          useValue: { emitToTenant: jest.fn(), emitToUser: jest.fn() },
+        },
+        {
+          provide: FirebaseAdminService,
+          useValue: { sendToTokens: jest.fn() },
+        },
       ],
     }).compile();
 

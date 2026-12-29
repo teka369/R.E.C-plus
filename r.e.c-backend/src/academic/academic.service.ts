@@ -113,7 +113,6 @@ import {
   paginateParams,
   buildPaginatedResult,
 } from '../common/dto/pagination.dto';
-import { RedisCacheService } from '../common/cache/cache.service';
 import { TeacherLoadSummaryDto } from './dto/teacher-load-summary.dto';
 import { AppGatewayService } from '../gateway/app-gateway.service';
 import { FirebaseAdminService } from '../services/firebase-admin.service';
@@ -122,7 +121,6 @@ import { FirebaseAdminService } from '../services/firebase-admin.service';
 export class AcademicService extends TenantScopedService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly cache: RedisCacheService,
     private readonly appGatewayService: AppGatewayService,
     private readonly firebaseAdmin: FirebaseAdminService,
   ) {
@@ -281,7 +279,6 @@ export class AcademicService extends TenantScopedService {
         nombre: dto.nombre,
       },
     });
-    await this.cache.delByPattern('grades:*');
     const r = result as { studentId?: number | null };
     if (r.studentId != null) {
       await this.notify(
@@ -294,29 +291,22 @@ export class AcademicService extends TenantScopedService {
     return result;
   }
 
+  // Los catálogos se leen de PostgreSQL: las escrituras pueden cambiar
+  // relaciones de varios listados, también desde otra instancia.
   async listGrades(actor: Actor, pagination: PaginationQuery = {}) {
-    const instId =
-      actor.role === UserRole.SUPER_ADMIN
-        ? 'global'
-        : this.getActorInstitutionId(actor);
     const { skip, take, page, limit } = paginateParams(pagination);
-    const cacheKey = `grades:${instId}:${page}:${limit}`;
-    const cached = await this.cache.get(cacheKey);
-    if (cached) return cached;
-
     const where = this.scopeToInstitution(actor);
     const [data, total] = await Promise.all([
       this.prisma.grade.findMany({
         where,
         include: { groups: true },
+        orderBy: { id: 'asc' },
         skip,
         take,
       }),
       this.prisma.grade.count({ where }),
     ]);
-    const result = buildPaginatedResult(data, total, page, limit);
-    await this.cache.set(cacheKey, result, 600);
-    return result;
+    return buildPaginatedResult(data, total, page, limit);
   }
 
   async getGrade(actor: Actor, id: number) {
@@ -334,7 +324,6 @@ export class AcademicService extends TenantScopedService {
       where: { id },
       data: { nombre: dto.nombre },
     });
-    await this.cache.delByPattern('grades:*');
     const u = updated as { studentId?: number | null };
     if (u.studentId != null) {
       await this.notify(
@@ -359,7 +348,6 @@ export class AcademicService extends TenantScopedService {
       );
     }
     const result = await this.prisma.grade.delete({ where: { id } });
-    await this.cache.delByPattern('grades:*');
     return result;
   }
 
@@ -378,7 +366,6 @@ export class AcademicService extends TenantScopedService {
         gradeId: dto.gradeId,
       },
     });
-    await this.cache.delByPattern('groups:*');
     try {
       this.appGatewayService.emitToTenant(
         grade.institutionId,
@@ -395,28 +382,19 @@ export class AcademicService extends TenantScopedService {
   }
 
   async listGroups(actor: Actor, pagination: PaginationQuery = {}) {
-    const instId =
-      actor.role === UserRole.SUPER_ADMIN
-        ? 'global'
-        : this.getActorInstitutionId(actor);
     const { skip, take, page, limit } = paginateParams(pagination);
-    const cacheKey = `groups:${instId}:${page}:${limit}`;
-    const cached = await this.cache.get(cacheKey);
-    if (cached) return cached;
-
     const where = this.scopeToInstitution(actor);
     const [data, total] = await Promise.all([
       this.prisma.group.findMany({
         where,
         include: { grade: true, subjects: true },
+        orderBy: { id: 'asc' },
         skip,
         take,
       }),
       this.prisma.group.count({ where }),
     ]);
-    const result = buildPaginatedResult(data, total, page, limit);
-    await this.cache.set(cacheKey, result, 600);
-    return result;
+    return buildPaginatedResult(data, total, page, limit);
   }
 
   async getGroup(actor: Actor, id: number) {
@@ -450,7 +428,6 @@ export class AcademicService extends TenantScopedService {
         ...(dto.gradeId ? { gradeId: dto.gradeId } : {}),
       },
     });
-    await this.cache.delByPattern('groups:*');
     await this.notifyGroup(
       id,
       '🏫 Grupo actualizado',
@@ -469,7 +446,6 @@ export class AcademicService extends TenantScopedService {
       'GENERAL',
     );
     const result = await this.prisma.group.delete({ where: { id } });
-    await this.cache.delByPattern('groups:*');
     return result;
   }
 
@@ -501,7 +477,6 @@ export class AcademicService extends TenantScopedService {
         codigo: dto.codigo,
       },
     });
-    await this.cache.delByPattern('subjects:*');
 
     if (dto.groupId != null) {
       await this.notifyGroup(
@@ -515,23 +490,18 @@ export class AcademicService extends TenantScopedService {
   }
 
   async listSubjects(actor: Actor, pagination: PaginationQuery = {}) {
-    const instId =
-      actor.role === UserRole.SUPER_ADMIN
-        ? 'global'
-        : this.getActorInstitutionId(actor);
     const { skip, take, page, limit } = paginateParams(pagination);
-    const cacheKey = `subjects:${instId}:${page}:${limit}`;
-    const cached = await this.cache.get(cacheKey);
-    if (cached) return cached;
-
     const where = this.scopeToInstitution(actor);
     const [data, total] = await Promise.all([
-      this.prisma.subject.findMany({ where, skip, take }),
+      this.prisma.subject.findMany({
+        where,
+        orderBy: { id: 'asc' },
+        skip,
+        take,
+      }),
       this.prisma.subject.count({ where }),
     ]);
-    const result = buildPaginatedResult(data, total, page, limit);
-    await this.cache.set(cacheKey, result, 600);
-    return result;
+    return buildPaginatedResult(data, total, page, limit);
   }
 
   async getSubject(actor: Actor, id: number) {
@@ -555,7 +525,6 @@ export class AcademicService extends TenantScopedService {
         ...(dto.codigo !== undefined ? { codigo: dto.codigo } : {}),
       },
     });
-    await this.cache.delByPattern('subjects:*');
     const links = await this.prisma.groupSubject.findMany({
       where: { subjectId: id },
       select: { groupId: true },
@@ -577,7 +546,6 @@ export class AcademicService extends TenantScopedService {
   async deleteSubject(actor: Actor, id: number) {
     await this.getSubject(actor, id);
     const result = await this.prisma.subject.delete({ where: { id } });
-    await this.cache.delByPattern('subjects:*');
     return result;
   }
 
@@ -1100,7 +1068,6 @@ export class AcademicService extends TenantScopedService {
       where: { id: groupId },
       data: { directorId },
     });
-    await this.cache.delByPattern('groups:*');
     return updated;
   }
 

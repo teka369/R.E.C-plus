@@ -449,3 +449,102 @@ se repitió Playwright completo local en esta iteración backend; el
 siguiente CI de PR verificará E2E/Redis. Pendiente lint frontend
 (39 errores en el último baseline), y restantes tareas P0/P1/P2.
 **NO-GO** por ahora; rama aislada, sin merge ni despliegue.
+
+## Ciclo 7 — 29 dic 2026, 18:23 COT — P0 catálogos / Redis
+
+Base `feafc70ebcce5ec9a1e9a1720d9ab5ef6e92b6a7`. CI #107
+([run](https://github.com/teka369/R.E.C-plus/actions/runs/52622919564))
+confirmó 606/606 unitarias, 138/138 integración, 2/2 Redis real,
+4/4 Nest E2E y 43/43 Playwright, ambos guards, lint y build backend,
+build frontend. Sólo lint frontend sigue fallando.
+
+### Reproducciones y decisión de arquitectura
+
+En el ciclo 6 se comprobó que la caché supuestamente Redis es Map
+local, la invalidación no tiene implementación funcional y el cliente
+legacy abre una conexión innecesaria. Ahora, tres nuevas regresiones
+HTTP de negocio en PostgreSQL y Nest reales (antes de modificar
+código, **3/3 fallaron**):
+- Secretaría crea grupo después de consultar grados; el listado de
+  grados seguía con groups vacío.
+- Docente lee grupos, secretaría renombra su grado y la siguiente
+  lectura docente seguía con nombre anterior.
+- Secretaría consulta página 1 de materias, crea otra y el conteo
+  seguía 1 en vez de 2; la regresión cubre también página 2,
+  soft-delete y exclusión de materia de otra institución.
+
+Se elimina **sólo** la caché académica legacy restante de grades,
+groups y subjects, no Redis de autenticación/throttling/pub-sub.
+Catálogos se consultan por institución (SUPER_ADMIN conserva su
+scope), mismo contrato paginado e includes, orden explícito id ASC
+para páginas deterministas ante datos estables. No usar un cache
+compartido mal invalidado: estas relaciones son mutables y se
+escriben por múltiples rutas. Se quitan el módulo/servicio sin
+consumidores, 3 dependencias directas deprecated/compatibilidad y
+sus transitivas exclusivamente usadas; ioredis 6.1.0 se conserva,
+se elimina la segunda versión ioredis 5.11.1 arrastrada por el store
+legacy. Sin cambio de schema o endpoint, sin usar SCAN/KEYS ni
+operaciones sobre Redis externo. No afirmar que esto mejora la
+latencia de un cache hit: cada consulta fresca paga el trabajo
+PostgreSQL que antes se evitaba al servir información obsoleta.
+
+### Medición reproducida local (no tráfico real)
+
+PostgreSQL 15.20 desechable (guard obligatorio, 47 migraciones),
+100 instituciones, 1200 grados, 3600 grupos, 3000 materias y
+36000 relaciones, ANALYZE de las tablas. Por catálogo, 300 muestras
+con 8 concurrentes, 20 calentamiento, página de 20 filas,
+PrismaPg, mismos includes + count en paralelo. Original miss
+sin orderBy vs consulta nueva ordenada, ms p50/p95/p99 y
+operaciones/s:
+| Catálogo | Miss anterior (ms; op/s) | Nueva fresca (ms; op/s) |
+|---|---|---|
+| Grados | 8.65/18.76/47.49; 797 | 7.02/12.98/17.32; 1017 |
+| Grupos | 13.39/20.93/24.94; 556 | 13.30/22.36/24.95; 545 |
+| Materias | 3.52/8.16/10.65; 1885 | 3.49/6.69/8.05; 2038 |
+
+Resultados de una ronda, locales, sin HTTP ni sobrecarga de auth;
+no conclusiones de mejora absoluta, no comparan cache hit.
+El orden no introduce penalización importante observable en esta
+muestra, aunque se incrementa carga por hits eliminados. Primero
+medir carga representativa, revisar número de requests y volumen de
+respuestas antes de reintroducir caché; para estos catálogos priorizar
+consistencia y optimizar consulta/uso frontend. Paginación offset
+no promete snapshot de cambios concurrentes entre páginas.
+
+Hallazgo P1 adicional **verificado en código**, pendiente prueba y
+corrección siguiente: `r.e.c-frontend/lib/academicApi.ts` en
+listGrades/listGroups/listSubjects descarta meta y no pide página ni
+limit (backend default 20). Secretarías docentes y estudiantes
+pueden no ver el grupo/materia #21, especialmente horarios,
+asignaciones y materiales. Asegurar acceso a todo el catálogo con
+paginación real, no romper selects ni contar sólo primera página;
+probar con >20 y >100 registros, medir carga y evitar fetching
+descontrolado. Intercalar con lint y UX. Redis pendiente:
+throttler global y Socket.IO multiinstancia; el contador de login
+con Lua se mantiene. Se conservan todas las prioridades de diseño,
+flujos, tutoriales y arquitectura.
+
+### Verificación final local
+
+- Instalación inicial tuvo interrupción transitoria de red; segundo
+  intento con network-concurrency=8 completó lock congelado.
+  `pnpm --filter r.e.c-backend remove @nestjs/cache-manager cache-manager cache-manager-ioredis-yet --prefer-offline --lockfile-only`
+  generó diff de lockfile exclusivamente de eliminación; instalación
+  congelada posterior offline exit 0. `pnpm why ioredis`: sólo 6.1.0;
+  `pnpm why cache-manager`: sin consumidor.
+- Integración con DB real: **141/141**, 10 suites, exit 0: las tres
+  regresiones nuevas pasan sin cambiar permisos, guardas o fixtures.
+- Unitarias oficiales **596/596**, 37 suites, exit 0; 10 tests menos
+  porque se retiraron exclusivamente los dos archivos de tests del
+  módulo y servicio que ya no existen. Las pruebas de negocio se
+  conservan; expectativas de caché se sustituyen por lectura fresca,
+  orden y alcance, no se ocultan fallos.
+- Adicionalmente el spec académico legacy de src, fuera de testMatch
+  oficial, ejecutado explícitamente: 19/19, exit 0.
+- Redis real 7.4.7 (sólo loopback, REDIS_TEST=1): 2/2, exit 0,
+  detectOpenHandles sin pendientes. El rate limit de login conserva
+  su comportamiento tras retirar dependencias legacy.
+- Build Prisma + Nest exit 0; lint backend exit 0 tras ajustar formato.
+  No se repitió Playwright local; se verificará en CI. NO-GO para
+  producción hasta resolver los demás bloques; no merge/despliegue.
