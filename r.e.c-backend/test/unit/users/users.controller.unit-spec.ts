@@ -66,14 +66,14 @@ describe('UsersController', () => {
     });
 
     it('throws BadRequestException for empty array', () => {
-      expect(() => controller.bulkCreate([], secretariaReq as any)).toThrow(
+      expect(() => controller.bulkCreate([], secretariaReq)).toThrow(
         'al menos 1 usuario',
       );
     });
 
     it('throws BadRequestException for >200 users', () => {
       const dtos = new Array(201).fill({ nombre: 'A' });
-      expect(() => controller.bulkCreate(dtos, secretariaReq as any)).toThrow(
+      expect(() => controller.bulkCreate(dtos, secretariaReq)).toThrow(
         'Máximo 200',
       );
     });
@@ -150,9 +150,9 @@ describe('UsersController', () => {
 
     it('throws ForbiddenException when student views another user', async () => {
       service.findOne.mockResolvedValue({ publicId: 'uuid-5' });
-      await expect(
-        controller.findOne('uuid-99', studentReq as any),
-      ).rejects.toThrow(ForbiddenException);
+      await expect(controller.findOne('uuid-99', studentReq)).rejects.toThrow(
+        ForbiddenException,
+      );
     });
 
     it('allows SUPER_ADMIN to view any user by publicId', async () => {
@@ -234,7 +234,7 @@ describe('UsersController', () => {
       service.findOne.mockResolvedValue({ publicId: 'uuid-5' });
       const dto = { currentPassword: 'old', newPassword: 'new' } as any;
       await expect(
-        controller.changePassword('uuid-99', dto, studentReq as any),
+        controller.changePassword('uuid-99', dto, studentReq),
       ).rejects.toThrow(ForbiddenException);
     });
 
@@ -242,7 +242,7 @@ describe('UsersController', () => {
       service.findOne.mockResolvedValue({ publicId: 'uuid-5' });
       const dto = { newPassword: 'new' } as any;
       await expect(
-        controller.changePassword('uuid-5', dto, studentReq as any),
+        controller.changePassword('uuid-5', dto, studentReq),
       ).rejects.toThrow('La contraseña actual es requerida');
     });
   });

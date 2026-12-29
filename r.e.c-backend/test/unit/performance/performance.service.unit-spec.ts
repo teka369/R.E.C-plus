@@ -86,7 +86,7 @@ describe('PerformanceService (unit)', () => {
       setupRecompute();
 
       await expect(
-        service.upsertByGrade(secretariaActor, 'Primero', {} as any),
+        service.upsertByGrade(secretariaActor, 'Primero', {}),
       ).resolves.toBeDefined();
     });
 
@@ -96,7 +96,7 @@ describe('PerformanceService (unit)', () => {
         .mockResolvedValueOnce(null);
 
       await expect(
-        service.upsertByGrade(secretariaActor, 'Primero', {} as any),
+        service.upsertByGrade(secretariaActor, 'Primero', {}),
       ).rejects.toThrow(ForbiddenException);
     });
 
@@ -107,7 +107,7 @@ describe('PerformanceService (unit)', () => {
       setupRecompute();
 
       await expect(
-        service.upsertByGrade(profesorActor, 'Primero', {} as any),
+        service.upsertByGrade(profesorActor, 'Primero', {}),
       ).resolves.toBeDefined();
     });
 
@@ -119,7 +119,7 @@ describe('PerformanceService (unit)', () => {
       setupRecompute();
 
       await expect(
-        service.upsertByGrade(profesorActor, 'Primero', {} as any),
+        service.upsertByGrade(profesorActor, 'Primero', {}),
       ).resolves.toBeDefined();
     });
 
@@ -130,7 +130,7 @@ describe('PerformanceService (unit)', () => {
       prisma.teacherAssignment.findFirst.mockResolvedValue(null);
 
       await expect(
-        service.upsertByGrade(profesorActor, 'Primero', {} as any),
+        service.upsertByGrade(profesorActor, 'Primero', {}),
       ).rejects.toThrow(ForbiddenException);
     });
 
@@ -141,7 +141,7 @@ describe('PerformanceService (unit)', () => {
       });
 
       await expect(
-        service.upsertByGrade(estudianteActor, 'Primero', {} as any),
+        service.upsertByGrade(estudianteActor, 'Primero', {}),
       ).rejects.toThrow(ForbiddenException);
     });
   });

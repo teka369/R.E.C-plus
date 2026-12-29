@@ -131,9 +131,9 @@ describe('CommunicationService', () => {
       prisma.user.findFirst.mockResolvedValue(null); // no encontrado en institutionId=1
       prisma.studentGroup.findFirst.mockResolvedValue({ id: 20 });
 
-      await expect(
-        service.createFeedback(baseDto as any, actor),
-      ).rejects.toThrow(ForbiddenException);
+      await expect(service.createFeedback(baseDto, actor)).rejects.toThrow(
+        ForbiddenException,
+      );
 
       expect(prisma.user.findFirst).toHaveBeenCalledTimes(1);
       // La verificación de grupo NO debe ejecutarse si el estudiante ya falló
@@ -145,9 +145,9 @@ describe('CommunicationService', () => {
       prisma.user.findFirst.mockResolvedValue({ id: 99 }); // estudiante de la institución correcta
       prisma.studentGroup.findFirst.mockResolvedValue(null); // pero no en este grupo
 
-      await expect(
-        service.createFeedback(baseDto as any, actor),
-      ).rejects.toThrow(ForbiddenException);
+      await expect(service.createFeedback(baseDto, actor)).rejects.toThrow(
+        ForbiddenException,
+      );
 
       expect(prisma.user.findFirst).toHaveBeenCalledTimes(1);
       expect(prisma.studentGroup.findFirst).toHaveBeenCalledTimes(1);
@@ -189,9 +189,9 @@ describe('CommunicationService', () => {
         group: { institutionId: 2 }, // pero otra institución
       });
 
-      await expect(
-        service.updateFeedback(1, dto as any, actor),
-      ).rejects.toThrow(ForbiddenException);
+      await expect(service.updateFeedback(1, dto, actor)).rejects.toThrow(
+        ForbiddenException,
+      );
 
       expect(prisma.feedback.update).not.toHaveBeenCalled();
       expect(prisma.feedbackStrength.deleteMany).not.toHaveBeenCalled();
@@ -205,9 +205,9 @@ describe('CommunicationService', () => {
         group: { institutionId: 1 },
       });
 
-      await expect(
-        service.updateFeedback(1, dto as any, actor),
-      ).rejects.toThrow(ForbiddenException);
+      await expect(service.updateFeedback(1, dto, actor)).rejects.toThrow(
+        ForbiddenException,
+      );
 
       expect(prisma.feedback.update).not.toHaveBeenCalled();
     });

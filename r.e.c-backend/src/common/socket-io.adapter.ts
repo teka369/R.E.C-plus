@@ -2,7 +2,7 @@ import { IoAdapter } from '@nestjs/platform-socket.io';
 import type { INestApplication } from '@nestjs/common';
 import { createAdapter } from '@socket.io/redis-adapter';
 import Redis from 'ioredis';
-import type { Server, ServerOptions } from 'socket.io';
+import type { ServerOptions } from 'socket.io';
 
 function socketCorsOrigins(): string[] {
   return (
@@ -32,7 +32,7 @@ export class RecSocketIoAdapter extends IoAdapter {
       },
     } as ServerOptions;
 
-    const server = super.createIOServer(port, serverOptions) as Server;
+    const server = super.createIOServer(port, serverOptions);
 
     const redisUrl = process.env.REDIS_URL;
     if (redisUrl) {

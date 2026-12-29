@@ -27,7 +27,8 @@ export function authRouteThrottle(prodLimit: number, prodTtlMs: number) {
     default: {
       limit: () =>
         isAuthThrottleRelaxed() ? relaxedLimit(process.env) : prodLimit,
-      ttl: () => (isAuthThrottleRelaxed() ? relaxedTtl(process.env) : prodTtlMs),
+      ttl: () =>
+        isAuthThrottleRelaxed() ? relaxedTtl(process.env) : prodTtlMs,
     },
   };
 }

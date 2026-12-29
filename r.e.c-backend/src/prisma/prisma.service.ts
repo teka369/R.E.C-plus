@@ -203,8 +203,7 @@ export class PrismaService
             const ctx = auditCtx.get();
             const resultObj = result as Record<string, unknown> | null;
             const argsWhere = args?.where as
-              | Record<string, unknown>
-              | undefined;
+              Record<string, unknown> | undefined;
             const recordId = String(resultObj?.id ?? argsWhere?.id ?? '');
 
             auditLogDelegate

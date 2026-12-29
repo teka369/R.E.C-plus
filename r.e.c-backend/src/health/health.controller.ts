@@ -36,7 +36,7 @@ export class HealthController {
   @HttpCode(HttpStatus.OK)
   async check(): Promise<HealthResponse> {
     const startTime = Date.now();
-    let dbStatus: HealthStatus = 'down';
+    let dbStatus: HealthStatus;
     let dbLatency: number | undefined;
 
     try {
@@ -73,7 +73,7 @@ export class HealthController {
   @Get('ready')
   async ready(): Promise<HealthResponse & { ready: boolean }> {
     const startTime = Date.now();
-    let dbStatus: HealthStatus = 'down';
+    let dbStatus: HealthStatus;
     let dbLatency: number | undefined;
 
     try {
