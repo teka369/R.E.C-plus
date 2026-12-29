@@ -146,3 +146,58 @@ Siguiente paso: revisar CI #101 y el de este log; resolver lint frontend
 por grupos pequeños con regresiones, habilitar Postgres/Redis locales
 reproducibles y ejecutar integración/E2E sin relajar guardas. **NO-GO**
 hasta completar la validación de producción.
+
+## Ciclo 3 — 2026-12-29, 12:19–12:24 COT
+
+Base: `9de382c720a31f62f395b7f7e9addb4aee0a6463`.
+
+1. CI #102: confirmó ambos guards verdes y lint backend verde, pero la
+   falla de lint frontend (41 errores / 55 avisos) cancelaba el build backend
+   y omitía unitarias, integración y E2E. Cambio `88087f143c4b187c4e7811d9e955aa6793199d78`:
+   ambos guards son requisito de lint, unitarias y E2E; integración sigue
+   dependiendo de unitarias. Matriz sin fail-fast, build se ejecuta después
+   de un linter ejecutado incluso cuando falla. Ningún `continue-on-error`,
+   omisión de prueba, ajuste de umbral ni cambio a protección de rama.
+   El workflow sigue rojo ante cualquier fallo. Validado con actionlint
+   v1.7.7 (exit 0) y [CI #103](https://github.com/teka369/R.E.C-plus/actions/runs/52573487253):
+   ambos guards y backend lint/build y unitarias verdes; frontend lint
+   rojo, su build sí ejecutó y pasó; integración inició, E2E corrió.
+2. P0 de autenticación UX: reset-password fallaba completamente si el
+   navegador bloqueaba `sessionStorage` (SecurityError, error boundary).
+   Cambio `9859675bafb108726dfbe133eb3940e73ed5f031`: token editable
+   inicializado una vez en el input, conserva entrada manual, consume el
+   token de sesión fuera del render, tolera storage bloqueado, valida y
+   envía el token recortado, y anuncia errores de formulario. Sin cambiar
+   API, expiración ni autorización. Nuevas regresiones Playwright.
+3. P0 backend arranque: CI #103 ejecutó migraciones/seed y Nest E2E 4/4,
+   pero al lanzar `dist/main.js` falló `Cannot find module 'express'`.
+   `main.ts` importa `json` y `urlencoded`, Express estaba sólo transitiva.
+   Reproducción local: `require.resolve('express')` antes MODULE_NOT_FOUND.
+   Cambio `6cc84a6fd09695fb3ad302ee7238c542060975e8`: declarar directamente
+   Express 5.3.0, misma versión ya resuelta por Nest, lockfile sólo añade
+   3 líneas al importer, sin actualizar otras dependencias. Instalación
+   congelada offline, build y prueba de exports correctos. Arranque real
+   local con env de test desechable y sin DB: Nest inició y escuchó el
+   puerto (timeout intencional de 10s); no se verificó readiness con DB.
+
+| Verificación | Resultado |
+|---|---|
+| Instalar lockfile Node 26.15.1/pnpm 12.25.1 | exit 0 (reintentos de red) |
+| `actionlint` CI | exit 0 |
+| Lint focalizado reset y Playwright / `tsc --noEmit` | exit 0 |
+| Lint frontend completo | 40 errores, 55 avisos (antes 41/55) |
+| Playwright caso storage bloqueado, código original | 1 falla esperada, SecurityError |
+| Playwright recuperación (6 casos, 2 nuevos) | 6/6, exit 0 |
+| `pnpm install --frozen-lockfile --offline` después de Express | exit 0 |
+| `pnpm --filter r.e.c-backend run build` | exit 0 |
+| `require('express')` + json/urlencoded | exit 0 |
+| Ejecutar backend compilado | Nest escuchando puerto, timeout intencional; sin DB/Redis ni prueba de readiness |
+
+Playwright contra Next dev real, APIs simuladas en tests públicos; Chromium
+158 local y config temporal sin vídeo por falta de ffmpeg; no se tocaron
+config oficial ni assertions (se acotó el selector de alerta al formulario
+porque Next tiene otro anunciante). No se incluyeron artefactos. CI #103
+E2E rojo por dependencia faltante, integración aún ejecutándose al cerrar.
+Siguiente: comprobar CI nuevo, corregir cualquier fallo real de integración
+/E2E y seguir lint frontend. La validación de seguridad y funcionamiento
+se mantiene como requisito, **NO-GO** para producción.
