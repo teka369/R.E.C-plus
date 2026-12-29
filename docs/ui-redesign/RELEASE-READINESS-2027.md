@@ -269,3 +269,84 @@ ni se suben los envs, binarios o artefactos.
 
 Suite completa remota del nuevo HEAD pendiente, no declarar 43/43 hasta
 que finalice. **NO-GO** por lint y revisión de flujos/producción pendiente.
+
+## Ciclo 5 — 2026-12-29, 15:18–15:23 COT
+
+Base: `196f995a3539404c5d145623557e58961c1b5146`. Cambio funcional:
+`123b709fe13811f724119a7b93371f2e68b9abd8`.
+
+[CI #105](https://github.com/teka369/R.E.C-plus/actions/runs/52591391071)
+confirma **43/43 Playwright**, 4/4 Nest E2E, 135/135 integración, 599/599
+unitarias, ambos guards y builds correctos; único job rojo: lint frontend
+39 errores/55 avisos. Se acumularon prioridades nuevas del propietario:
+P0 API/Prisma/PostgreSQL, escalabilidad e **inventario/uso de Redis**;
+P1 valor funcional, UI/UX y tutoriales video/texto/dinámico; P1 medio-alto
+imágenes, logo manzana e introducción 3D; P2 preparación de producción.
+
+### Inventario inicial Redis (código actual)
+
+| Consumidor real | Propósito / hallazgo y acción siguiente |
+|---|---|
+| `AuthModule`, `LoginAttemptsService` | Contador compartido por IP de fallos (900 s, AuthService limita 5). Antes caía a 0 con error Redis y podía quedar sin TTL. Corregido en este ciclo. |
+| `AppModule`, `ThrottlerStorageRedisService` | Limitador global Redis con probe de arranque y fallback memoria. Revisar configuración de reintentos, comportamiento durante caída/reconexión y escalado con dos procesos. |
+| `RedisCacheModule` + `RedisCacheService` | Caché Nest para catálogos `grades/groups/subjects`, periodo activo y estado de institución. Revisar compatibilidad cache-manager 7/Keyv vs store legacy, invalidación `delByPattern`/`keys`, ámbito tenant, races y fallback memoria. Estado de institución cacheado 30 s afecta seguridad: estudiar revocación inmediata después de desactivar. |
+| `RecSocketIoAdapter` | Pub/sub multiinstancia: dos clientes por servidor, sin cierre explícito observado. Probar reconexión/teardown y emisión en dos instancias. |
+
+No se observó uso Redis en auth-session persistida (PostgreSQL mediante
+Prisma), ni se identificó una cola de trabajo Redis en este relevamiento;
+confirmar búsqueda exhaustiva antes de añadir otra infraestructura.
+
+### Corrección P0 del contador de inicio de sesión
+
+Reproducción con Redis 7.4.7 y código original: llave sintética con 5
+fallos sin expiración, `getCount` reporta TTL 0 pero Redis devuelve -1;
+desconectar cliente devuelve `{count:0,ttl:0}`, omitiendo el bloqueo
+compartido. Cambio: scripts Lua atómicos, una sola ida/vuelta tanto para
+lectura como incremento, reparan TTL histórico sin renovar una ventana
+existente. Redis configurado pero inaccesible devuelve 503 en login nuevo
+(fail-closed, no conceder intentos extra por pasar a caché local); si no hay
+Redis configurado se conserva memoria existente. Respuestas inválidas
+también se rechazan. Login de usuario depende de la disponibilidad del
+contador configurado; renovación/sesiones ya emitidas no usan ese contador,
+pero otros consumidores Redis deben auditarse por separado. No modifica
+límite de 5 fallos, duración 900 s ni tracker actual. Cliente con límites de
+conexión/comando de 2500 ms, sin offline queue ni reenvío ambiguo y cierre
+sin bloqueo. Logs no llevan credenciales, tracker o stack de Redis.
+
+Pruebas Redis reales independientes en CI: `REDIS_TEST=1`, URL desechable
+loopback y llaves UUID únicas (sin FLUSHDB/FLUSHALL). `jest-redis.json` más
+paso obligatorio de CI usando mismo Redis 7 del job de integración. Se
+probó atomicidad con 20 incrementos concurrentes en dos clientes, TTL fijo,
+reset, reparación de clave histórica y desconexión con 503 en un cliente
+mientras el otro conserva estado. **No es** prueba de dos procesos Nest,
+reinicio real del servidor o garantía de sólo cinco requests paralelas:
+`AuthService` todavía lee antes de bcrypt e incrementa después; evaluar
+control de concurrencia/anti-bruteforce sin penalizar logins legítimos.
+
+| Verificación | Resultado |
+|---|---|
+| Instalación congelada | exit 0 |
+| Prisma generate y build backend | exit 0 |
+| Lint backend | exit 0 |
+| Unitarias backend | 606/606, 39 suites, exit 0 (7 nuevas) |
+| Redis real 7.4.7, `--experimental-vm-modules`, `--detectOpenHandles` | 2/2, exit 0, sin handles reportados |
+
+Microbenchmark local **sólo contador**, no latencia API ni de producción:
+500 muestras secuenciales por ronda, lectura + incremento con TTL vigente,
+50 calentamiento. Antes 4 comandos TCP / después 2, TTL inicial antes
+5 / después 2; dos rondas en orden alternado. p50/p95/p99 en ms: anterior
+0.2485/0.8012/3.3976, nuevo 0.0987/0.2099/0.4579; segunda ronda anterior
+0.2106/0.3391/0.6107, nuevo 0.1090/0.2677/0.5405. Resultados sintéticos
+variables, no extrapolar a colegios. Se compiló Redis desde el tarball
+oficial `https://download.redis.io/releases/redis-7.4.7.tar.gz` en /tmp,
+`make -j4 MALLOC=libc OPT=-O2 redis-server redis-cli`. Servidor temporal
+`--bind 127.0.0.1 --port 16379 --save '' --appendonly no --protected-mode yes`
+con directorio nuevo, ejecutado junto a pruebas en misma sesión, trap para
+terminar y limpieza sólo de llaves sintéticas. Sin servicios externos.
+
+Siguiente: confirmar nuevo CI, corregir caché/invalidation con pruebas
+Redis y PostgreSQL reales, especialmente estado activo y ámbito tenant;
+retomar botón anidado en gestión académica de estudiante y lint. **NO-GO**
+para producción: faltan revisión de integridad/arquitectura, rendimiento
+bajo carga realista, UX y restantes verificaciones; no se despliega ni
+mergea.
