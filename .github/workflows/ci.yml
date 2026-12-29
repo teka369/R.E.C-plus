@@ -17,6 +17,11 @@ jobs:
           node-version: 26
       - name: Block tracked secrets and uploads
         run: node scripts/check-tracked-secrets.mjs
+      - name: Test tracked-secret rules
+        run: node scripts/tracked-secret-rules.test.mjs
+      - name: Test local setup with disposable env files
+        shell: pwsh
+        run: ./scripts/setup.test.ps1
 
   # ──────────────────────────────────────────────
   # Stage 0 — Secretos y uploads fuera del índice

@@ -1,6 +1,6 @@
 import { PrismaPg } from '@prisma/adapter-pg';
 
-const TEST_DATABASE_URL = 'postgresql://test:test@127.0.0.1:5432/test';
+const TEST_DATABASE_URL = 'postgresql://test@127.0.0.1:5432/recedu_test';
 
 /** En tests unitarios no hay base de datos; el cliente solo se construye. */
 export function resolvePrismaConnectionString(): string {

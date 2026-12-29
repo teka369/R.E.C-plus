@@ -75,10 +75,25 @@ function Write-Utf8NoBom {
 
 function Get-DbPasswordFromUrl {
   param([string]$Url)
-  if ($Url -match '^postgresql://[^:]+:([^@]+)@') {
-    return [uri]::UnescapeDataString($matches[1])
-  }
-  return $null
+  $parsed = $null
+  if (-not [uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$parsed)) { return $null }
+  if ($parsed.Scheme -ne 'postgresql') { return $null }
+  $separator = $parsed.UserInfo.IndexOf(':')
+  if ($separator -lt 0) { return $null }
+  return [uri]::UnescapeDataString($parsed.UserInfo.Substring($separator + 1))
+}
+
+function New-LocalDbUrl {
+  param([string]$Database, [string]$Password)
+  $builder = New-Object System.UriBuilder
+  $builder.Scheme = 'postgresql'
+  $builder.Host = '127.0.0.1'
+  $builder.Port = 5432
+  $builder.UserName = 'postgres'
+  $builder.Password = [uri]::EscapeDataString($Password)
+  $builder.Path = "/$Database"
+  $builder.Query = 'schema=public'
+  return $builder.Uri.AbsoluteUri
 }
 
 Write-Host '[setup] Preparando entorno local de Recedu...' -ForegroundColor Cyan
@@ -129,8 +144,8 @@ if ((Test-Path -LiteralPath $backendEnv) -and -not $Force) {
   $internalKey = New-Secret 32
   $backendJwtSecret = $accessSecret
 
-  $dbUrl = "postgresql://postgres:$dbPassword@127.0.0.1:5432/rec_db?schema=public"
-  $dbTestUrl = "postgresql://postgres:$dbPassword@127.0.0.1:5432/recedu_test?schema=public"
+  $dbUrl = New-LocalDbUrl -Database 'rec_db' -Password $dbPassword
+  $dbTestUrl = New-LocalDbUrl -Database 'recedu_test' -Password $dbPassword
 
   $content = Get-Content -LiteralPath (Join-Path $backendDir '.env.example') -Raw -Encoding UTF8
   $content = Set-EnvValue -Content $content -Key 'NODE_ENV' -Value 'development'
