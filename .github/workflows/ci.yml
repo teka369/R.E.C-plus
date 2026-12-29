@@ -40,9 +40,11 @@ jobs:
   # ──────────────────────────────────────────────
   lint:
     name: Lint
-    needs: secret-guard
+    needs: [secret-guard, secrets-and-uploads]
     runs-on: ubuntu-latest
     strategy:
+      # A frontend failure must not cancel backend diagnostics (or vice versa).
+      fail-fast: false
       matrix:
         include:
           - app: r.e.c-backend
@@ -80,9 +82,12 @@ jobs:
         run: pnpm --filter r.e.c-backend exec prisma validate
 
       - name: Run linter
+        id: linter
         run: pnpm --filter ${{ matrix.app }} run ${{ matrix.lint-script }}
 
       - name: Build
+        # Still report build regressions when lint fails; the job remains failed.
+        if: ${{ !cancelled() && (steps.linter.outcome == 'success' || steps.linter.outcome == 'failure') }}
         env:
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/dummy
           DATABASE_DIRECT_URL: postgresql://postgres:postgres@localhost:5432/dummy
@@ -101,7 +106,8 @@ jobs:
   # ──────────────────────────────────────────────
   unit-tests:
     name: Unit Tests
-    needs: lint
+    # Both security checks must pass; lint and tests report independently.
+    needs: [secret-guard, secrets-and-uploads]
     runs-on: ubuntu-latest
     env:
       DATABASE_URL: postgresql://localhost:5432/dummy
@@ -224,7 +230,8 @@ jobs:
   # ──────────────────────────────────────────────
   e2e:
     name: E2E
-    needs: lint
+    # Both security checks must pass; lint and tests report independently.
+    needs: [secret-guard, secrets-and-uploads]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     services:
