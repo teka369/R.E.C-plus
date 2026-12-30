@@ -6,6 +6,9 @@ import { AppModule } from '../../src/app.module';
 import { prismaTestClient as prisma } from '../helpers/prisma-test-client';
 import * as bcrypt from 'bcryptjs';
 import { JwtService } from '@nestjs/jwt';
+import { UsersService } from '../../src/users/users.service';
+import { PrismaService } from '../../src/prisma/prisma.service';
+import { UserRole } from '../../src/users/dto/user-role.enum';
 import { hashPasswordResetToken } from '../../src/auth/password-reset-token.util';
 
 const TEST_PASSWORD = 'Test1234!';
@@ -532,6 +535,381 @@ describe('Users integration', () => {
       expect([201, 400]).toContain(single.status);
       expect((single.status === 201 ? 1 : 0) + bulk.body.created).toBe(1);
       expect(await count(tenantA.institution.id)).toBe(3);
+    });
+  });
+
+  describe('P0 alcance, integridad y baja administrativa', () => {
+    async function academicFixture() {
+      const institutionId = tenantA.institution.id;
+      const grade = await prisma.grade.create({
+        data: { institutionId, nombre: '10' },
+      });
+      const group = await prisma.group.create({
+        data: { institutionId, gradeId: grade.id, nombre: '10A' },
+      });
+      const period = await prisma.academicPeriod.create({
+        data: {
+          institutionId,
+          nombre: 'Actual',
+          codigo: '2026',
+          tipo: 'TERM',
+          estado: 'ACTIVE',
+          fechaInicio: new Date(Date.now() - 86400000),
+          fechaFin: new Date(Date.now() + 86400000),
+        },
+      });
+      const subject = await prisma.subject.create({
+        data: { institutionId, nombre: 'Matemáticas' },
+      });
+      const enrollment = await prisma.studentGroup.create({
+        data: {
+          studentId: tenantA.estudiante.id,
+          groupId: group.id,
+          academicPeriodId: period.id,
+        },
+      });
+      await prisma.teacherAssignment.create({
+        data: {
+          teacherId: tenantA.profesor.id,
+          groupId: group.id,
+          subjectId: subject.id,
+        },
+      });
+      const recovery = await prisma.recoveryRequest.create({
+        data: {
+          studentId: tenantA.estudiante.id,
+          teacherId: tenantA.profesor.id,
+          groupId: group.id,
+          subjectId: subject.id,
+          reason: 'Historial sintético',
+          status: 'COMPLETED',
+          finalScore: 4,
+        },
+      });
+      return { group, enrollment, recovery };
+    }
+
+    it('P0 user list rejects invalid paging and filters instead of 500 or silently broadening', async () => {
+      for (const query of [
+        '?page=abc',
+        '?page=0',
+        '?limit=-1',
+        '?limit=101',
+        '?role=INVALID',
+        '?institutionId=abc',
+      ]) {
+        const res = await request(app!.getHttpServer())
+          .get('/users' + query)
+          .set('Authorization', 'Bearer ' + superAdminToken);
+        expect(res.status).toBe(400);
+      }
+    });
+
+    it('P0 search applies scope, role and literal terms before pagination, including original accounts beyond page one', async () => {
+      await prisma.user.createMany({
+        data: Array.from({ length: 25 }, (_, i) => ({
+          institutionId: tenantA.institution.id,
+          nombres: 'Relleno',
+          apellidos: String(i),
+          email: `relleno-${i}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'ESTUDIANTE' as const,
+        })),
+      });
+      const get = (query: string) =>
+        request(app!.getHttpServer())
+          .get('/users?' + query)
+          .set('Authorization', 'Bearer ' + tenantA.secretariaToken);
+      const first = await get('page=1&limit=20');
+      expect(first.body.data).not.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: tenantA.estudiante.id }),
+        ]),
+      );
+      const search = await get('q=ALUMNO%20A&role=ESTUDIANTE&page=1&limit=20');
+      expect(search.status).toBe(200);
+      expect(search.body.meta.total).toBe(1);
+      expect(search.body.data[0]).toMatchObject({
+        id: tenantA.estudiante.id,
+        mustChangePassword: false,
+      });
+      expect(
+        (await get('q=' + encodeURIComponent(tenantB.estudiante.email))).body
+          .meta.total,
+      ).toBe(0);
+      expect((await get('q=%25')).body.meta.total).toBe(0);
+      expect((await get('q=Alumno&role=PROFESOR')).body.meta.total).toBe(0);
+    });
+
+    it('P0 SUPER_ADMIN stays global and ordinary accounts require a school', async () => {
+      const auth = 'Bearer ' + superAdminToken;
+      const user = {
+        nombres: 'Registro',
+        apellidos: 'Inválido',
+        email: 'invalid-role@test.edu',
+        password: TEST_PASSWORD,
+      };
+      for (const payload of [
+        { ...user, role: 'SUPER_ADMIN', institutionId: tenantA.institution.id },
+        { ...user, role: 'ESTUDIANTE' },
+      ]) {
+        expect(
+          (
+            await request(app!.getHttpServer())
+              .post('/users')
+              .set('Authorization', auth)
+              .send(payload)
+          ).status,
+        ).toBe(400);
+      }
+      expect(
+        (
+          await request(app!.getHttpServer())
+            .patch('/users/' + tenantA.estudiante.publicId)
+            .set('Authorization', auth)
+            .send({ role: 'SUPER_ADMIN' })
+        ).status,
+      ).toBe(400);
+    });
+
+    it('P0 bulk validates every row and retains useful partial success without raw Prisma errors', async () => {
+      const valid = {
+        nombres: 'Nuevo',
+        apellidos: 'Alumno',
+        email: 'nuevo@test.edu',
+        role: 'ESTUDIANTE',
+        password: TEST_PASSWORD,
+      };
+      const rows = [
+        valid,
+        { ...valid, email: 'wrong' },
+        { ...valid, email: 'rol@test.edu', role: 'INVALID' },
+        { ...valid, email: 'extra@test.edu', authVersion: 100 },
+        null,
+        { ...valid, email: tenantA.profesor.email },
+      ];
+      const res = await request(app!.getHttpServer())
+        .post('/users/bulk')
+        .set('Authorization', 'Bearer ' + tenantA.secretariaToken)
+        .send(rows);
+      expect(res.status).toBe(201);
+      expect(res.body).toMatchObject({ created: 1, failed: 5 });
+      expect(
+        res.body.results.map((row: { index: number }) => row.index),
+      ).toEqual([0, 1, 2, 3, 4, 5]);
+      expect(JSON.stringify(res.body.results[5])).not.toMatch(
+        /Prisma|Invalid.*invocation|node_modules|Unique constraint/i,
+      );
+      expect(
+        await prisma.user.count({
+          where: { institutionId: tenantA.institution.id },
+        }),
+      ).toBe(4);
+    });
+
+    it('P0 school transfer with linked history and role change with active assignment are rejected without losing records', async () => {
+      const f = await academicFixture();
+      const patch = (id: string, body: object) =>
+        request(app!.getHttpServer())
+          .patch('/users/' + id)
+          .set('Authorization', 'Bearer ' + superAdminToken)
+          .send(body);
+      expect(
+        (
+          await patch(tenantA.estudiante.publicId, {
+            institutionId: tenantB.institution.id,
+          })
+        ).status,
+      ).toBe(409);
+      expect(
+        (await patch(tenantA.profesor.publicId, { role: 'ESTUDIANTE' })).status,
+      ).toBe(409);
+      expect(
+        (
+          await prisma.user.findUniqueOrThrow({
+            where: { id: tenantA.estudiante.id },
+          })
+        ).institutionId,
+      ).toBe(tenantA.institution.id);
+      expect(
+        await prisma.recoveryRequest.count({ where: { id: f.recovery.id } }),
+      ).toBe(1);
+      expect(
+        (
+          await patch(tenantA.estudiante.publicId, {
+            nombres: 'Nombre corregido',
+          })
+        ).status,
+      ).toBe(200);
+    });
+
+    it('P0 removing a student preserves academic history, revokes access, omits roster and frees quota', async () => {
+      const f = await academicFixture();
+      await prisma.institution.update({
+        where: { id: tenantA.institution.id },
+        data: { maxUsers: 2 },
+      });
+      const auth = 'Bearer ' + tenantA.secretariaToken;
+      const res = await request(app!.getHttpServer())
+        .delete('/users/' + tenantA.estudiante.publicId)
+        .set('Authorization', auth);
+      expect(res.status).toBe(200);
+      const archived = await prisma.user.findUnique({
+        where: { id: tenantA.estudiante.id },
+      });
+      expect(archived?.deletedAt).toBeInstanceOf(Date);
+      expect(
+        await prisma.recoveryRequest.count({ where: { id: f.recovery.id } }),
+      ).toBe(1);
+      expect(
+        await prisma.studentGroup.findUnique({
+          where: { id: f.enrollment.id },
+        }),
+      ).toMatchObject({ status: 'WITHDRAWN' });
+      expect(
+        (
+          await request(app!.getHttpServer())
+            .get('/users/me')
+            .set('Authorization', 'Bearer ' + tenantA.estudianteToken)
+        ).status,
+      ).toBe(401);
+      const roster = await request(app!.getHttpServer())
+        .get('/academic/groups/' + f.group.id + '/students')
+        .set('Authorization', auth);
+      expect(roster.status).toBe(200);
+      expect(roster.body).not.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: tenantA.estudiante.id }),
+        ]),
+      );
+      const add = await request(app!.getHttpServer())
+        .post('/users')
+        .set('Authorization', auth)
+        .send({
+          nombres: 'Nuevo',
+          apellidos: 'Alumno',
+          email: 'nuevo-cupo@test.edu',
+          password: TEST_PASSWORD,
+          role: 'ESTUDIANTE',
+        });
+      expect(add.status).toBe(201);
+      const schools = await request(app!.getHttpServer())
+        .get('/institutions')
+        .set('Authorization', 'Bearer ' + superAdminToken);
+      expect(schools.status).toBe(200);
+      const school = await prisma.institution.findUniqueOrThrow({
+        where: { id: tenantA.institution.id },
+      });
+      expect(schools.body).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ publicId: school.publicId, usersCount: 2 }),
+        ]),
+      );
+      await expect(
+        app!.get(UsersService).savePushToken(
+          {
+            userId: tenantA.estudiante.id,
+            role: UserRole.ESTUDIANTE,
+            institutionId: tenantA.institution.id,
+          },
+          'synthetic-after-baja',
+          'android',
+        ),
+      ).rejects.toThrow();
+      expect(
+        await prisma.pushToken.count({
+          where: { userId: tenantA.estudiante.id },
+        }),
+      ).toBe(0);
+    });
+
+    it('P0 roster cannot expose historical cross-school or inactive student records', async () => {
+      const f = await academicFixture();
+      // Reproduce legacy inconsistent data from an earlier administrative transfer.
+      await prisma.user.update({
+        where: { id: tenantA.estudiante.id },
+        data: { institutionId: tenantB.institution.id },
+      });
+      const res = await request(app!.getHttpServer())
+        .get('/academic/groups/' + f.group.id + '/students')
+        .set('Authorization', 'Bearer ' + tenantA.secretariaToken);
+      expect(res.status).toBe(200);
+      expect(res.body).not.toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: tenantA.estudiante.id }),
+        ]),
+      );
+    });
+
+    it('P0 profile reads use a single scoped query, even if transfer races the projection', async () => {
+      const db = app!.get(PrismaService);
+      const service = app!.get(UsersService);
+      const actor = {
+        userId: tenantA.secretaria.id,
+        role: UserRole.SECRETARIA,
+        institutionId: tenantA.institution.id,
+      };
+      const originalUnique = db.user.findUnique.bind(db.user);
+      const originalFirst = db.user.findFirst.bind(db.user);
+      const moveBeforeProjection = async (args: {
+        select?: { email?: boolean };
+      }) => {
+        if (args.select?.email)
+          await prisma.user.update({
+            where: { id: tenantA.profesor.id },
+            data: { institutionId: tenantB.institution.id },
+          });
+      };
+      const unique = jest
+        .spyOn(db.user, 'findUnique')
+        .mockImplementation((async (
+          args: Parameters<typeof originalUnique>[0],
+        ) => {
+          await moveBeforeProjection(args);
+          return originalUnique(args);
+        }) as typeof db.user.findUnique);
+      const first = jest.spyOn(db.user, 'findFirst').mockImplementation((async (
+        args: NonNullable<Parameters<typeof originalFirst>[0]>,
+      ) => {
+        await moveBeforeProjection(args);
+        return originalFirst(args);
+      }) as typeof db.user.findFirst);
+      try {
+        await expect(
+          service.findOneByPublicId(actor, tenantA.profesor.publicId),
+        ).rejects.toThrow();
+        expect(unique.mock.calls.length + first.mock.calls.length).toBe(1);
+      } finally {
+        unique.mockRestore();
+        first.mockRestore();
+      }
+    });
+
+    it('P0 in-flight account creation cannot commit after school suspension/reopening', async () => {
+      const service = app!.get(UsersService);
+      const actor = {
+        userId: tenantA.secretaria.id,
+        role: UserRole.SECRETARIA,
+        institutionId: tenantA.institution.id,
+        institutionAuthVersion: 0,
+        userAuthVersion: 0,
+      };
+      await prisma.institution.update({
+        where: { id: tenantA.institution.id },
+        data: { activa: true, authVersion: { increment: 1 } },
+      });
+      await expect(
+        service.create(actor, {
+          nombres: 'No',
+          apellidos: 'Válido',
+          email: 'stale@test.edu',
+          role: UserRole.ESTUDIANTE,
+          password: TEST_PASSWORD,
+        }),
+      ).rejects.toThrow();
+      expect(
+        await prisma.user.count({ where: { email: 'stale@test.edu' } }),
+      ).toBe(0);
     });
   });
 

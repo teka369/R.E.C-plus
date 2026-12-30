@@ -61,8 +61,8 @@ export const usersApi = {
     });
     return res.data;
   },
-  async get(publicId: string): Promise<UserDTO> {
-    const res = await api.get<UserDTO | null>(`/users/${publicId}`);
+  async get(publicId: string, signal?: AbortSignal): Promise<UserDTO> {
+    const res = await api.get<UserDTO | null>(`/users/${publicId}`, { signal });
     if (!res.data) throw new Error("User not found");
     return res.data;
   },

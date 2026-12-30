@@ -23,7 +23,7 @@ import { Roles } from '../auth/roles.decorator';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { SavePushTokenDto } from './dto/push-token.dto';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { PaginationQuery } from '../common/dto/pagination.dto';
+import { ListUsersQuery } from './dto/list-users.dto';
 
 type AuthenticatedRequest = { user: Actor & { email: string } };
 
@@ -44,7 +44,7 @@ export class UsersController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
   @Post('bulk')
-  bulkCreate(@Body() dtos: CreateUserDto[], @Req() req: AuthenticatedRequest) {
+  bulkCreate(@Body() dtos: unknown[], @Req() req: AuthenticatedRequest) {
     if (!Array.isArray(dtos) || dtos.length === 0) {
       throw new BadRequestException(
         'Se requiere un arreglo con al menos 1 usuario',
@@ -59,22 +59,14 @@ export class UsersController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
   @Get()
-  findAll(
-    @Query('role') role: UserRole | undefined,
-    @Query('institutionId') institutionId: string | undefined,
-    @Query('page') page: string | undefined,
-    @Query('limit') limit: string | undefined,
-    @Req() req: AuthenticatedRequest,
-  ) {
-    const pagination: PaginationQuery = {
-      page: page ? Number(page) : undefined,
-      limit: limit ? Number(limit) : undefined,
-    };
+  findAll(@Query() query: ListUsersQuery, @Req() req: AuthenticatedRequest) {
+    const { role, institutionId, page, limit, q } = query;
     return this.usersService.findAll(
       req.user,
       role,
-      institutionId ? Number(institutionId) : undefined,
-      pagination,
+      institutionId,
+      { page, limit },
+      q,
     );
   }
 
@@ -94,29 +86,14 @@ export class UsersController {
     @Body() dto: SavePushTokenDto,
     @Req() req: AuthenticatedRequest,
   ) {
-    await this.usersService.savePushToken(
-      req.user.userId,
-      dto.token,
-      dto.platform,
-    );
+    await this.usersService.savePushToken(req.user, dto.token, dto.platform);
     return { saved: true };
   }
 
   @UseGuards(JwtAuthGuard)
   @Get(':id')
   async findOne(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
-    const actor = req.user;
-    // If non-admin user, verify they are looking up their own profile
-    if (
-      actor.role !== UserRole.SECRETARIA &&
-      actor.role !== UserRole.SUPER_ADMIN
-    ) {
-      const self = await this.usersService.findOne(actor, actor.userId);
-      if (!self || self.publicId !== id) {
-        throw new ForbiddenException('No autorizado');
-      }
-    }
-    return this.usersService.findOneByPublicId(actor, id);
+    return this.usersService.findOneByPublicId(req.user, id);
   }
 
   // Static self-service routes must precede /:id routes.

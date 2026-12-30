@@ -82,7 +82,10 @@ describe('UsersController', () => {
 
   describe('findAll', () => {
     it('delegates with pagination and filters', () => {
-      controller.findAll(UserRole.ESTUDIANTE, '1', '2', '10', secretariaReq);
+      controller.findAll(
+        { role: UserRole.ESTUDIANTE, institutionId: 1, page: 2, limit: 10 },
+        secretariaReq,
+      );
       expect(service.findAll).toHaveBeenCalledWith(
         secretariaReq.user,
         UserRole.ESTUDIANTE,
@@ -91,17 +94,12 @@ describe('UsersController', () => {
           page: 2,
           limit: 10,
         },
+        undefined,
       );
     });
 
     it('handles undefined query params', () => {
-      controller.findAll(
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        secretariaReq,
-      );
+      controller.findAll({}, secretariaReq);
       expect(service.findAll).toHaveBeenCalledWith(
         secretariaReq.user,
         undefined,
@@ -110,6 +108,7 @@ describe('UsersController', () => {
           page: undefined,
           limit: undefined,
         },
+        undefined,
       );
     });
   });
@@ -150,7 +149,7 @@ describe('UsersController', () => {
     });
 
     it('throws ForbiddenException when student views another user', async () => {
-      service.findOne.mockResolvedValue({ publicId: 'uuid-5' });
+      service.findOneByPublicId.mockRejectedValue(new ForbiddenException());
       await expect(controller.findOne('uuid-99', studentReq)).rejects.toThrow(
         ForbiddenException,
       );

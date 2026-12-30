@@ -1,5 +1,5 @@
 "use client";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
@@ -7,6 +7,7 @@ import Select from "@/components/ui/Select";
 import { UserRole } from "@/types/user";
 import { type PaginatedResult, type UserDTO } from "@/lib/usersApi";
 import { useApi } from "@/hooks/useApi";
+import { getErrorMessage } from "@/lib/errors";
 
 function roleLabel(role: string) {
   if (role === "ESTUDIANTE") return "Estudiante";
@@ -20,20 +21,22 @@ export default function UsuariosPage() {
   const [query, setQuery] = useState("");
   const [role, setRole] = useState<UserRole | "ALL">("ALL");
   const [page, setPage] = useState(1);
-  const key = `/users?page=${page}&limit=20${role === "ALL" ? "" : `&role=${role}`}`;
-  const { data: result, isLoading } = useApi<PaginatedResult<UserDTO>>(key);
-  const meta = result?.meta;
-
-  const visible = useMemo(() => {
-    const items = result?.data ?? [];
-    const q = query.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter((u) => `${u.nombres} ${u.apellidos} ${u.email} ${u.codigo}`.toLowerCase().includes(q));
-  }, [result?.data, query]);
-
-  const census = isLoading
-    ? "Cargando cuentas…"
-    : `${meta?.total ?? visible.length} cuentas en la institución`;
+  const [search, setSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(query.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+  const params = new URLSearchParams({ page: String(page), limit: "20" });
+  if (role !== "ALL") params.set("role", role);
+  if (search) params.set("q", search);
+  const ready = query.trim() === search;
+  const key = ready ? `/users?${params}` : null;
+  const { data: result, isLoading, error, mutate } = useApi<PaginatedResult<UserDTO>>(key, { shouldRetryOnError: false });
+  const meta = ready && !error ? result?.meta : undefined;
+  const visible = ready && !error ? result?.data ?? [] : [];
+  const busy = !ready || isLoading;
+  const census = busy ? "Cargando cuentas…" : error ? "No se pudieron consultar las cuentas"
+    : `${meta?.total ?? 0} ${search || role !== "ALL" ? (meta?.total === 1 ? "cuenta encontrada" : "cuentas encontradas") : (meta?.total === 1 ? "cuenta en la institución" : "cuentas en la institución")}`;
 
   return (
     <section className="sec-page space-y-8">
@@ -57,7 +60,8 @@ export default function UsuariosPage() {
           label="Buscar"
           placeholder="Nombre, correo o código"
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          maxLength={120}
+          onChange={(e) => { setQuery(e.target.value); setPage(1); }}
         />
         <Select
           label="Rol"
@@ -75,12 +79,16 @@ export default function UsuariosPage() {
         />
       </div>
 
-      {isLoading ? <p className="text-sm text-rec-text-muted">Cargando usuarios…</p> : null}
-      {!isLoading && visible.length === 0 ? (
+      {busy ? <p role="status" className="text-sm text-rec-text-muted">Cargando usuarios…</p> : null}
+      {!busy && error ? <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-rec-danger-border bg-rec-danger-bg p-3 text-sm text-rec-danger-text">
+        {getErrorMessage(error, "No se pudieron cargar las cuentas.")}
+        <Button variant="secondary" onClick={() => void mutate()}>Reintentar</Button>
+      </div> : null}
+      {!busy && !error && visible.length === 0 ? (
         <p className="text-sm text-rec-text-muted">No hay cuentas para esta búsqueda o este rol.</p>
       ) : null}
 
-      {!isLoading && visible.length > 0 ? (
+      {!busy && !error && visible.length > 0 ? (
         <>
           <ul className="divide-y divide-rec-border-default border-y border-rec-border-default lg:hidden">
             {visible.map((user) => (
@@ -94,7 +102,7 @@ export default function UsuariosPage() {
                     <summary className="flex min-h-11 cursor-pointer list-none items-center rounded-lg border border-rec-border-default px-3 text-sm font-medium">Acciones</summary>
                     <div className="absolute right-0 z-10 mt-1 min-w-36 rounded-lg border border-rec-border-default bg-rec-bg-elevated p-1 shadow-sm">
                       <Link href={`/secretaria/usuarios/edit/${user.publicId}`} prefetch={false} className="block rounded-md px-3 py-2 text-sm">Editar</Link>
-                      <Link href={`/secretaria/usuarios/delete/${user.publicId}`} prefetch={false} className="block rounded-md px-3 py-2 text-sm text-rec-danger-text">Eliminar</Link>
+                      <Link href={`/secretaria/usuarios/delete/${user.publicId}`} prefetch={false} className="block rounded-md px-3 py-2 text-sm text-rec-danger-text">Dar de baja</Link>
                     </div>
                   </details>
                 </div>
@@ -128,7 +136,7 @@ export default function UsuariosPage() {
                     <td className="py-3">
                       <div className="flex flex-col items-start gap-1">
                         <Link href={`/secretaria/usuarios/edit/${user.publicId}`} prefetch={false} className="text-sm font-semibold text-rec-primary">Editar</Link>
-                        <Link href={`/secretaria/usuarios/delete/${user.publicId}`} prefetch={false} className="text-sm font-semibold text-rec-danger-text">Eliminar</Link>
+                        <Link href={`/secretaria/usuarios/delete/${user.publicId}`} prefetch={false} className="text-sm font-semibold text-rec-danger-text">Dar de baja</Link>
                       </div>
                     </td>
                   </tr>
@@ -139,7 +147,7 @@ export default function UsuariosPage() {
         </>
       ) : null}
 
-      {meta && meta.totalPages > 1 ? (
+      {meta && (meta.totalPages > 1 || page > 1) ? (
         <div className="flex items-center justify-center gap-2">
           <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Anterior</Button>
           <span className="text-sm text-rec-text-muted">Página {meta.page} de {meta.totalPages}</span>

@@ -290,7 +290,7 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
       {
         type: "list",
         items: [
-          "Prioriza **desactivar** antes de borrar si necesitas conservar histórico.",
+          "Busca por nombre, correo o código en toda la institución. **Dar de baja** revoca el acceso, libera el cupo y conserva el historial académico. Reasigna las responsabilidades del docente antes de la baja.",
           "Documenta internamente cada restablecimiento de contraseña por seguridad.",
         ],
       },

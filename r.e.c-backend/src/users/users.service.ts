@@ -4,9 +4,12 @@ import {
   ForbiddenException,
   UnauthorizedException,
   ConflictException,
+  HttpException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { Prisma } from '@prisma/client';
+import { EnrollmentStatus, Prisma } from '@prisma/client';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import { lockInstitution } from '../common/institution-lock';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto, UpdateProfileDto } from './dto/update-user.dto';
@@ -64,42 +67,86 @@ export class UsersService extends TenantScopedService {
     return this.getActorInstitutionId(actor);
   }
 
-  private async assertTenantVisibility(
-    actor: Actor,
-    userId: number,
-  ): Promise<void> {
-    if (actor.role === UserRole.SUPER_ADMIN) return;
-
-    const actorInstitutionId = this.getActorInstitutionId(actor);
-    const target = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { institutionId: true },
-    });
-
-    if (!target || target.institutionId !== actorInstitutionId) {
+  private assertRoleSchool(role: UserRole, institutionId: number | null) {
+    if ((role === UserRole.SUPER_ADMIN) !== (institutionId === null))
       throw new BadRequestException(
-        'Usuario fuera del alcance de su institucion',
+        'SUPER_ADMIN es global; los demás roles requieren una institución',
       );
-    }
   }
 
-  private async assertTenantVisibilityByPublicId(
+  private currentSchoolScope(actor: Actor): Prisma.UserWhereInput {
+    const institutionId = this.getActorInstitutionId(actor);
+    return {
+      institutionId,
+      institution: {
+        activa: true,
+        deletedAt: null,
+        authVersion: actor.institutionAuthVersion ?? 0,
+        users: {
+          some: {
+            id: actor.userId,
+            role: actor.role,
+            deletedAt: null,
+            authVersion: actor.userAuthVersion ?? 0,
+            ...(actor.sessionFamilyId
+              ? {
+                  authSessions: {
+                    some: {
+                      familyId: actor.sessionFamilyId,
+                      revokedAt: null,
+                      expiresAt: { gt: new Date() },
+                    },
+                  },
+                }
+              : {}),
+          },
+        },
+      },
+    };
+  }
+
+  private profileScope(actor: Actor): Prisma.UserWhereInput {
+    if (actor.role === UserRole.SUPER_ADMIN) return { deletedAt: null };
+    return {
+      ...this.currentSchoolScope(actor),
+      deletedAt: null,
+      role: { not: UserRole.SUPER_ADMIN },
+      ...(actor.role === UserRole.SECRETARIA ? {} : { id: actor.userId }),
+    };
+  }
+
+  private async readProfile(
     actor: Actor,
-    publicId: string,
-  ): Promise<void> {
-    if (actor.role === UserRole.SUPER_ADMIN) return;
-
-    const actorInstitutionId = this.getActorInstitutionId(actor);
-    const target = await this.prisma.user.findUnique({
-      where: { publicId },
-      select: { institutionId: true },
+    key: { id: number } | { publicId: string },
+  ) {
+    const profile = await this.prisma.user.findFirst({
+      where: { AND: [key, this.profileScope(actor)] },
+      select: {
+        id: true,
+        publicId: true,
+        institutionId: true,
+        nombres: true,
+        apellidos: true,
+        email: true,
+        codigo: true,
+        role: true,
+        mustChangePassword: true,
+        createdAt: true,
+        updatedAt: true,
+        institution: { select: { dominio: true } },
+      },
     });
-
-    if (!target || target.institutionId !== actorInstitutionId) {
+    if (!profile) {
+      if (
+        actor.role !== UserRole.SECRETARIA &&
+        actor.role !== UserRole.SUPER_ADMIN
+      )
+        throw new ForbiddenException('No autorizado');
       throw new BadRequestException(
-        'Usuario fuera del alcance de su institucion',
+        'Usuario fuera del alcance de su institución',
       );
     }
+    return profile;
   }
 
   private async resolveInternalId(publicId: string): Promise<number> {
@@ -112,8 +159,14 @@ export class UsersService extends TenantScopedService {
   }
 
   private getErrorMessage(error: unknown): string {
-    if (error instanceof Error) return error.message;
-    return 'Error desconocido';
+    if (error instanceof HttpException && error.getStatus() < 500)
+      return error.message;
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    )
+      return 'Ya existe un usuario con estos datos de acceso';
+    return 'No fue posible registrar este usuario';
   }
 
   /**
@@ -126,7 +179,7 @@ export class UsersService extends TenantScopedService {
   ) {
     const institution = await lockInstitution(tx, institutionId);
     const usersCount = await tx.user.count({
-      where: { institutionId, role: { not: 'SECRETARIA' } },
+      where: { institutionId, role: { not: 'SECRETARIA' }, deletedAt: null },
     });
     this.assertBelowLimit(usersCount, institution.maxUsers);
   }
@@ -148,7 +201,9 @@ export class UsersService extends TenantScopedService {
       select: {
         maxUsers: true,
         _count: {
-          select: { users: { where: { role: { not: 'SECRETARIA' } } } },
+          select: {
+            users: { where: { role: { not: 'SECRETARIA' }, deletedAt: null } },
+          },
         },
       },
     });
@@ -159,6 +214,7 @@ export class UsersService extends TenantScopedService {
   }
 
   async create(actor: Actor, data: CreateUserDto) {
+    this.assertAdministrator(actor);
     const role = this.normalizeRole(data.role);
     if (actor.role !== UserRole.SUPER_ADMIN && role === UserRole.SUPER_ADMIN) {
       throw new BadRequestException(
@@ -167,6 +223,7 @@ export class UsersService extends TenantScopedService {
     }
 
     const institutionId = this.resolveTargetInstitution(actor, data);
+    this.assertRoleSchool(role, institutionId);
     if (institutionId !== null && role !== UserRole.SECRETARIA) {
       await this.precheckAvailableSeat(institutionId);
     }
@@ -205,16 +262,18 @@ export class UsersService extends TenantScopedService {
       });
 
     // Keep expensive password hashing outside the database lock.
-    const created =
-      institutionId !== null && role !== UserRole.SECRETARIA
-        ? await this.prisma.$transaction(
-            async (tx) => {
-              await this.assertAvailableSeat(tx, institutionId);
-              return createUser(tx);
-            },
-            { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
-          )
-        : await createUser(this.prisma);
+    const created = await this.prisma.$transaction(
+      async (tx) => {
+        await this.lockedActor(tx, actor, [actor.userId]);
+        if (institutionId !== null) {
+          if (role !== UserRole.SECRETARIA)
+            await this.assertAvailableSeat(tx, institutionId);
+          else await lockInstitution(tx, institutionId);
+        }
+        return createUser(tx);
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
 
     if (!generatedPassword) return created;
     return { ...created, temporaryPassword: plainPassword };
@@ -225,19 +284,47 @@ export class UsersService extends TenantScopedService {
     role?: UserRole,
     institutionId?: number,
     pagination?: PaginationQuery,
+    q?: string,
   ): Promise<PaginatedResult<object>> {
+    this.assertAdministrator(actor);
     const resolvedRole = role ? this.normalizeRole(role) : undefined;
-    const where =
+    const scope: Prisma.UserWhereInput =
       actor.role === UserRole.SUPER_ADMIN
         ? {
             ...(resolvedRole ? { role: resolvedRole } : {}),
             ...(institutionId ? { institutionId } : {}),
           }
         : {
-            ...(resolvedRole ? { role: resolvedRole } : {}),
-            institutionId: this.getActorInstitutionId(actor),
+            role:
+              resolvedRole && resolvedRole !== UserRole.SUPER_ADMIN
+                ? resolvedRole
+                : resolvedRole
+                  ? { in: [] }
+                  : { not: UserRole.SUPER_ADMIN },
+            ...this.currentSchoolScope(actor),
           };
 
+    const terms = (q ?? '').trim().split(/\s+/).filter(Boolean);
+    const where: Prisma.UserWhereInput = {
+      ...scope,
+      deletedAt: null,
+      ...(terms.length
+        ? {
+            AND: terms.map((term) => {
+              const contains = term.replace(/[\\%_]/g, (char) => '\\' + char);
+              const match = { contains, mode: 'insensitive' as const };
+              return {
+                OR: [
+                  { nombres: match },
+                  { apellidos: match },
+                  { email: match },
+                  { codigo: match },
+                ],
+              };
+            }),
+          }
+        : {}),
+    };
     const { skip, take, page, limit } = paginateParams(pagination ?? {});
 
     const [data, total] = await Promise.all([
@@ -254,6 +341,7 @@ export class UsersService extends TenantScopedService {
           email: true,
           codigo: true,
           role: true,
+          mustChangePassword: true,
           createdAt: true,
           updatedAt: true,
         },
@@ -266,58 +354,23 @@ export class UsersService extends TenantScopedService {
   }
 
   async findOne(actor: Actor, id: number) {
-    await this.assertTenantVisibility(actor, id);
-
-    return this.prisma.user.findUnique({
-      where: { id },
-      select: {
-        id: true,
-        publicId: true,
-        institutionId: true,
-        nombres: true,
-        apellidos: true,
-        email: true,
-        codigo: true,
-        role: true,
-        createdAt: true,
-        updatedAt: true,
-        institution: { select: { dominio: true } },
-      },
-    });
+    return this.readProfile(actor, { id });
   }
 
   async findOneByPublicId(actor: Actor, publicId: string) {
-    await this.assertTenantVisibilityByPublicId(actor, publicId);
-
-    return this.prisma.user.findUnique({
-      where: { publicId },
-      select: {
-        id: true,
-        publicId: true,
-        institutionId: true,
-        nombres: true,
-        apellidos: true,
-        email: true,
-        codigo: true,
-        role: true,
-        createdAt: true,
-        updatedAt: true,
-        institution: { select: { dominio: true } },
-      },
-    });
+    return this.readProfile(actor, { publicId });
   }
 
   /** Lock both actors in stable order and recheck the identity used to
    * authorize the write. A target transfer or actor demotion cannot race
    * password resets or role changes. */
-  private async lockedTarget(
+  private async lockedActor(
     tx: Prisma.TransactionClient,
     actor: Actor,
-    targetId: number,
+    ids: number[],
   ) {
-    const users = await lockUserSecurity(tx, [actor.userId, targetId]);
+    const users = await lockUserSecurity(tx, ids);
     const currentActor = users.find((user) => user.id === actor.userId);
-    const target = users.find((user) => user.id === targetId);
     if (
       !currentActor ||
       currentActor.deletedAt ||
@@ -328,6 +381,22 @@ export class UsersService extends TenantScopedService {
       throw new UnauthorizedException(
         'La cuenta cambió; vuelve a iniciar sesión',
       );
+    }
+    if (currentActor.institutionId !== null) {
+      // Administrative writes may consume a seat in this school: acquire
+      // the exclusive lock first instead of upgrading a shared lock later.
+      const school = await lockInstitution(
+        tx,
+        currentActor.institutionId,
+        actor.role === UserRole.SECRETARIA ? 'exclusive' : 'shared',
+      );
+      if (
+        !school.activa ||
+        !matchesAuthVersion(school.authVersion, actor.institutionAuthVersion)
+      )
+        throw new UnauthorizedException(
+          'La institución cambió; vuelve a iniciar sesión',
+        );
     }
     if (actor.sessionFamilyId) {
       const active = await tx.authSession.findFirst({
@@ -341,6 +410,16 @@ export class UsersService extends TenantScopedService {
       });
       if (!active) throw new UnauthorizedException('Sesión revocada');
     }
+    return users;
+  }
+
+  private async lockedTarget(
+    tx: Prisma.TransactionClient,
+    actor: Actor,
+    targetId: number,
+  ) {
+    const users = await this.lockedActor(tx, actor, [actor.userId, targetId]);
+    const target = users.find((user) => user.id === targetId);
     if (!target || target.deletedAt)
       throw new BadRequestException('Usuario no encontrado');
     if (
@@ -362,6 +441,64 @@ export class UsersService extends TenantScopedService {
     ) {
       throw new ForbiddenException('No autorizado');
     }
+  }
+
+  private async assertIdentityChangeSafe(
+    tx: Prisma.TransactionClient,
+    id: number,
+    transfer: boolean,
+    roleChanged: boolean,
+  ) {
+    if (!transfer && !roleChanged) return;
+    const activeRelations: Prisma.UserWhereInput[] = [
+      {
+        studentGroups: {
+          some: {
+            status: EnrollmentStatus.ACTIVE,
+            endedAt: null,
+            deletedAt: null,
+          },
+        },
+      },
+      { teacherAssignments: { some: {} } },
+      { teacherOfferingAssignments: { some: {} } },
+      { directedGroups: { some: {} } },
+    ];
+    const institutionalHistory: Prisma.UserWhereInput[] = [
+      { studentGroups: { some: {} } },
+      { materials: { some: {} } },
+      { syllabi: { some: {} } },
+      { feedbacksGiven: { some: {} } },
+      { feedbacksReceived: { some: {} } },
+      { sentMessages: { some: {} } },
+      { receivedMessages: { some: {} } },
+      { notifications: { some: {} } },
+      { scheduleEntries: { some: {} } },
+      { scheduleNotes: { some: {} } },
+      { scheduleEvents: { some: {} } },
+      { recoveryRequestsAsStudent: { some: {} } },
+      { recoveryRequestsAsTeacher: { some: {} } },
+      { recoveryActivitiesCreated: { some: {} } },
+      { recoveryMessagesSent: { some: {} } },
+      { academicRecords: { some: {} } },
+      { academicRecordsUpdated: { some: {} } },
+      { evaluationGradesUpdated: { some: {} } },
+    ];
+    const linked = await tx.user.findFirst({
+      where: {
+        id,
+        OR: transfer
+          ? [...activeRelations, ...institutionalHistory]
+          : activeRelations,
+      },
+      select: { id: true },
+    });
+    if (linked)
+      throw new ConflictException(
+        transfer
+          ? 'Este usuario tiene historial institucional. No se puede trasladar sin conservar sus registros en el colegio de origen.'
+          : 'El usuario tiene asignaciones activas. Retíralas o reasígnalas antes de cambiar su rol.',
+      );
   }
 
   async update(actor: Actor, id: number, data: UpdateUserDto) {
@@ -387,6 +524,13 @@ export class UsersService extends TenantScopedService {
         const nextRole = data.role
           ? this.normalizeRole(data.role)
           : current.role;
+        this.assertRoleSchool(nextRole, nextInstitutionId);
+        await this.assertIdentityChangeSafe(
+          tx,
+          id,
+          current.institutionId !== nextInstitutionId,
+          current.role !== nextRole,
+        );
         const nextEmail =
           data.email != null ? this.normalizeEmail(data.email) : current.email;
         if (
@@ -469,18 +613,52 @@ export class UsersService extends TenantScopedService {
   async remove(actor: Actor, id: number) {
     this.assertAdministrator(actor);
     return this.prisma.$transaction(async (tx) => {
-      await this.lockedTarget(tx, actor, id);
-      // Existing foreign-key/cascade policy remains unchanged; no cross-tenant delete.
-      return tx.user.delete({
+      const current = await this.lockedTarget(tx, actor, id);
+      if (actor.userId === id)
+        throw new ConflictException('No puedes dar de baja tu propia cuenta');
+      if (current.role === UserRole.PROFESOR) {
+        const assigned = await tx.user.findFirst({
+          where: {
+            id,
+            OR: [
+              { teacherAssignments: { some: {} } },
+              { teacherOfferingAssignments: { some: {} } },
+              { directedGroups: { some: {} } },
+            ],
+          },
+          select: { id: true },
+        });
+        if (assigned)
+          throw new ConflictException(
+            'Reasigna las responsabilidades del docente antes de darlo de baja',
+          );
+      }
+      const now = new Date();
+      // Transaction delegates do not inherit the Prisma service interceptors.
+      // Explicit archive preserves the student's previous records and closes
+      // active enrollments; credentials and push registrations are revoked.
+      await tx.studentGroup.updateMany({
+        where: {
+          studentId: id,
+          status: EnrollmentStatus.ACTIVE,
+          deletedAt: null,
+        },
+        data: { status: EnrollmentStatus.WITHDRAWN, endedAt: now },
+      });
+      const archived = await tx.user.update({
         where: { id },
+        data: { deletedAt: now, authVersion: { increment: 1 } },
         select: { id: true, publicId: true },
       });
+      await revokeUserCredentials(tx, id, now);
+      await tx.pushToken.deleteMany({ where: { userId: id } });
+      return archived;
     });
   }
 
   // Preserve partial success per row; each row uses the same authorization,
   // password and quota-safe transaction as an individual registration.
-  async bulkCreate(actor: Actor, items: CreateUserDto[]) {
+  async bulkCreate(actor: Actor, items: unknown[]) {
     const results: {
       index: number;
       id?: number;
@@ -491,7 +669,20 @@ export class UsersService extends TenantScopedService {
 
     for (let i = 0; i < items.length; i++) {
       try {
-        const created = await this.create(actor, items[i]);
+        const item = items[i];
+        if (!item || typeof item !== 'object' || Array.isArray(item))
+          throw new BadRequestException('Fila inválida: se requiere un objeto');
+        const dto = plainToInstance(CreateUserDto, item);
+        const errors = await validate(dto, {
+          whitelist: true,
+          forbidNonWhitelisted: true,
+          forbidUnknownValues: true,
+        });
+        if (errors.length) {
+          const fields = errors.map((error) => error.property).join(', ');
+          throw new BadRequestException('Campos inválidos: ' + fields);
+        }
+        const created = await this.create(actor, dto);
         results.push({
           index: i,
           id: created.id,
@@ -595,20 +786,24 @@ export class UsersService extends TenantScopedService {
   }
 
   async savePushToken(
-    userId: number,
+    actor: Actor,
     token: string,
     platform: string,
   ): Promise<void> {
-    await this.prisma.pushToken.upsert({
-      where: { userId_token: { userId, token } },
-      update: { platform },
-      create: { userId, token, platform },
+    await this.prisma.$transaction(async (tx) => {
+      await this.lockedActor(tx, actor, [actor.userId]);
+      const userId = actor.userId;
+      await tx.pushToken.upsert({
+        where: { userId_token: { userId, token } },
+        update: { platform },
+        create: { userId, token, platform },
+      });
     });
   }
 
   async getPushTokensByUser(userId: number): Promise<string[]> {
     const tokens = await this.prisma.pushToken.findMany({
-      where: { userId },
+      where: { userId, user: { deletedAt: null } },
       select: { token: true },
     });
     return tokens.map((t) => t.token);
@@ -616,7 +811,7 @@ export class UsersService extends TenantScopedService {
 
   async getPushTokensByInstitution(institutionId: number): Promise<string[]> {
     const tokens = await this.prisma.pushToken.findMany({
-      where: { user: { institutionId } },
+      where: { user: { institutionId, deletedAt: null } },
       select: { token: true },
     });
     return tokens.map((t) => t.token);

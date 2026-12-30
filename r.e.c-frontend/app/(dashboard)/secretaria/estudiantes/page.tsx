@@ -237,7 +237,7 @@ export default function SecretariaEstudiantesPage() {
             </button>
           ) : null}
           <Link href={`/secretaria/usuarios/delete/${student.publicId}`} prefetch={false} className="block rounded-md px-3 py-2 text-sm text-rec-danger-text hover:bg-rec-bg-muted">
-            Eliminar
+            Dar de baja
           </Link>
         </div>
       </details>
@@ -400,7 +400,7 @@ export default function SecretariaEstudiantesPage() {
                     <td className="py-3">
                       <div className="flex flex-col items-start gap-1">
                         <Link href={`/secretaria/usuarios/edit/${student.publicId}`} prefetch={false} className="text-sm font-semibold text-rec-primary">Editar</Link>
-                        <Link href={`/secretaria/usuarios/delete/${student.publicId}`} prefetch={false} className="text-sm font-semibold text-rec-danger-text">Eliminar</Link>
+                        <Link href={`/secretaria/usuarios/delete/${student.publicId}`} prefetch={false} className="text-sm font-semibold text-rec-danger-text">Dar de baja</Link>
                       </div>
                     </td>
                   </tr>

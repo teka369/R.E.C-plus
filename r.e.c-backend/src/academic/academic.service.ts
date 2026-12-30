@@ -1079,8 +1079,33 @@ export class AcademicService extends TenantScopedService {
     });
     if (!group) throw new BadRequestException('Grupo no encontrado');
     const sg = await this.prisma.studentGroup.findMany({
-      where: { groupId },
-      include: { student: true },
+      where: {
+        groupId,
+        status: EnrollmentStatus.ACTIVE,
+        endedAt: null,
+        deletedAt: null,
+        academicPeriod: {
+          estado: AcademicPeriodStatus.ACTIVE,
+          institutionId: group.institutionId,
+        },
+        student: {
+          institutionId: group.institutionId,
+          role: UserRole.ESTUDIANTE,
+          deletedAt: null,
+        },
+      },
+      select: {
+        student: {
+          select: {
+            id: true,
+            nombres: true,
+            apellidos: true,
+            email: true,
+            codigo: true,
+            role: true,
+          },
+        },
+      },
     });
     return sg.map((x) => ({
       id: x.student.id,

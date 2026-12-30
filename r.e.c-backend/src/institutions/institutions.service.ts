@@ -61,7 +61,11 @@ export class InstitutionsService {
       }),
       this.prisma.user.groupBy({
         by: ['institutionId'],
-        where: { role: { not: 'SECRETARIA' }, institutionId: { not: null } },
+        where: {
+          role: { not: 'SECRETARIA' },
+          institutionId: { not: null },
+          deletedAt: null,
+        },
         _count: { _all: true },
       }),
     ]);
@@ -91,6 +95,7 @@ export class InstitutionsService {
       where: {
         institutionId: id,
         role: { not: 'SECRETARIA' },
+        deletedAt: null,
       },
     });
 
@@ -111,6 +116,7 @@ export class InstitutionsService {
       where: {
         institutionId: institution.id,
         role: { not: 'SECRETARIA' },
+        deletedAt: null,
       },
     });
 
@@ -157,7 +163,11 @@ export class InstitutionsService {
           });
         }
         const usersCount = await tx.user.count({
-          where: { institutionId: id, role: { not: 'SECRETARIA' } },
+          where: {
+            institutionId: id,
+            role: { not: 'SECRETARIA' },
+            deletedAt: null,
+          },
         });
         return { ...updated, usersCount };
       },
