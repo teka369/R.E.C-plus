@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { sameSessionRevision, SESSION_REVISION_HEADER } from "@/lib/session-revision";
 import { getUpstreamBaseUrl } from "@/lib/server/upstream";
 import {
   applyRateLimitVisitorCookie,
@@ -17,6 +18,10 @@ import { setSessionCookies, sessionRevision } from "@/lib/server/session-cookies
  */
 export async function POST(req: NextRequest) {
   const store = await cookies();
+  const expected = req.headers.get(SESSION_REVISION_HEADER);
+  if (expected !== null && !sameSessionRevision(expected, store.get("rec_session_rev")?.value)) {
+    return NextResponse.json({ ok: false, changed: true }, { status: 409, headers: { "Cache-Control": "no-store" } });
+  }
   const { headers: rlHeaders, setVisitorCookie } = buildRateLimitForwardHeaders(req, store);
   const refreshToken = store.get("rec_refresh")?.value;
 
@@ -113,8 +118,9 @@ export async function POST(req: NextRequest) {
   }
 
   const res = NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
-  setSessionCookies(res, verified, newAccessToken, newRefreshToken,
+  const revision = setSessionCookies(res, verified, newAccessToken, newRefreshToken,
     sessionRevision(store.get("rec_session_rev")?.value));
+  res.headers.set(SESSION_REVISION_HEADER, revision);
   applyRateLimitVisitorCookie(res, setVisitorCookie);
   return res;
 }

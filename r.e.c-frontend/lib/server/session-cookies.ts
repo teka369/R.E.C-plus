@@ -3,12 +3,8 @@ import { cookieMaxAgeSeconds, type VerifiedAccessToken } from "./verify-access-t
 import { sessionCookieOpts } from "./session-cookie-opts";
 
 const REFRESH_MAX_AGE = 60 * 60 * 24 * 7;
-const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const REVISION = new RegExp(`^${UUID}\\.${UUID}$`, "i");
-
-export function sessionRevision(value?: string): string | null {
-  return value && REVISION.test(value) ? value : null;
-}
+import { sessionRevision } from "../session-revision";
+export { sessionRevision } from "../session-revision";
 
 export function clearSessionCookies(res: NextResponse) {
   for (const name of ["rec_token", "rec_role", "rec_uid", "rec_refresh", "rec_session_rev"]) {

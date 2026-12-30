@@ -1,7 +1,8 @@
 "use client";
 import React, { createContext, useContext, useEffect, useState, useRef, useCallback } from "react";
 import { usersApi } from "@/lib/usersApi";
-import { readSession, persistSession, clearSession, type LogoutResult } from "@/lib/client-session";
+import { usePathname } from "next/navigation";
+import { readSession, persistSession, clearSession, bindLogin, watchSessionChanges, type LogoutResult } from "@/lib/client-session";
 
 type Role = "SUPER_ADMIN" | "SECRETARIA" | "PROFESOR" | "ESTUDIANTE";
 export type AuthUser = {
@@ -46,6 +47,11 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [hydrated, setHydrated] = useState(false);
+  const pathname = usePathname();
+  const protectedPath = ["/secretaria", "/docente", "/estudiante", "/super-admin", "/profile", "/materiales", "/logout"]
+    .some(prefix => pathname === prefix || pathname.startsWith(prefix + "/"));
+  const loginStarted = useRef(false);
   const revision = useRef<string | null>(null);
   const logoutStarted = useRef(false);
   const logoutInFlight = useRef(false);
@@ -56,11 +62,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let mounted = true;
     if (new URLSearchParams(window.location.search).get("reauth") === "1" &&
-        ["/login", "/acceso-secretaria"].includes(window.location.pathname)) return;
+        ["/login", "/acceso-secretaria"].includes(window.location.pathname)) {
+      queueMicrotask(() => { if (mounted) setHydrated(true); });
+      return () => { mounted = false; };
+    }
     readSession()
       .then((data) => {
-        if (!mounted || logoutStarted.current) return;
-        if (data?.ok) {
+        if (!mounted || logoutStarted.current || loginStarted.current) return;
+        if (data?.ok && data.revision) {
           revision.current = data.revision ?? null;
           setToken((prev) => prev ?? "cookie");
           if (data?.userId && data?.role) {
@@ -81,12 +90,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       })
       .catch(() => {})
       .finally(() => {
-        // noop
+        if (mounted) setHydrated(true);
       });
     return () => {
       mounted = false;
     };
   }, []);
+
+  useEffect(() => watchSessionChanges(() => {
+    if (logoutStarted.current) return;
+    logoutStarted.current = true;
+    setUser(null);
+    setToken(null);
+    setLogoutStatus("changed");
+  }), []);
 
   // Completar datos del usuario (name/email) tras hidratar sesión
   useEffect(() => {
@@ -113,6 +130,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = async (u: AuthUser | LoginApiUser, t: string, refreshToken?: string) => {
     // Primero las cookies httpOnly: si setUser/setToken van antes, el effect de perfil
     // puede llamar a /api/rec antes de que exista rec_token → 401 → refresh → redirect.
+    loginStarted.current = true;
     const res = await persistSession(t, refreshToken);
     if (!res.ok) {
       const data = (await res.json().catch(() => null)) as { message?: string } | null;
@@ -122,6 +140,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     if (logoutStarted.current) return;
     revision.current = res.headers.get("X-Rec-Session-Revision");
+    if (!revision.current) throw new Error("No se pudo identificar la nueva sesión");
+    bindLogin(revision.current);
+    setHydrated(true);
     setUser(toAuthUser(u));
     setToken(t);
   };
@@ -180,6 +201,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 className="rec-btn-primary mt-5 min-h-11 w-full rounded-lg px-4 py-2 text-sm font-semibold">
                 {logoutStatus === "unavailable" ? "Reintentar cierre de sesión" : "Continuar"}
               </button>
+            )}
+          </section>
+        </main>
+      ) : protectedPath && (!hydrated || !token) ? (
+        <main className="flex min-h-dvh items-center justify-center bg-rec-bg-base p-4">
+          <section className="w-full max-w-md rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-6">
+            <h1 className="text-xl font-bold text-rec-text-primary" role="status">
+              {hydrated ? "No hay una sesión activa" : "Comprobando tu sesión…"}
+            </h1>
+            {hydrated && (
+              <a className="rec-btn-primary mt-5 inline-flex min-h-11 items-center rounded-lg px-4"
+                href={pathname.startsWith("/secretaria") || pathname.startsWith("/super-admin")
+                  ? "/acceso-secretaria?reauth=1" : "/login?reauth=1"}>
+                Volver a ingresar
+              </a>
             )}
           </section>
         </main>

@@ -2100,3 +2100,94 @@ cambio de dependencias ni escritura en producción.
   repitió con binarios locales y concluyó correctamente.
 - NO-GO hasta cerrar P0 y CI, no se tocó producción ni main.
   No hubo upgrade de dependencias en este ciclo.
+
+## Ciclo 21 — 30 dic, 08:23 COT — P0 aislamiento del login de cada pestaña
+
+Base verificada `60b9d91ad8465a9a6ede64b9674f0477e077ea82`.
+CI #122 del ciclo anterior: 661 unitarias, 187 integración,
+2 Redis, 4 Nest E2E, 89 navegador, todos esos jobs correctos;
+guardas de secretos y lint backend correctos. Único job fallido:
+lint frontend 37 errores / 46 avisos anteriores.
+
+### Reproducción real
+
+Con el fixture oficial desechable, dos usuarios reales sintéticos
+(estudiante y docente), Next, Nest, PostgreSQL 15 y Redis 7,
+los cuatro casos nuevos fallaron en baseline:
+- Una petición con referencia de una familia anterior del mismo
+  usuario obtuvo 200 en vez de 409 después de un nuevo login.
+- Editar el nombre en un perfil de estudiante que seguía abierto
+  después de iniciar sesión como docente **modificó el nombre
+  del docente** (de Profe a Edicion sintetica directa).
+- Retardar el 401 de aquella escritura, cambiar cookies al docente
+  y dejar reintentar Axios volvió a modificar al usuario incorrecto
+  (Edicion sintetica tardia).
+- Inicio real de sesión en una segunda pestaña no ocultó la interfaz
+  del anterior usuario. Los otros 15 tests dirigidos pasaron.
+  Se resembró el fixture antes de la solución; no eran datos reales.
+
+### Cambio y límites
+
+- Una referencia de login, no credencial, usa el prefijo estable
+  de `rec_session_rev`; la segunda parte cambia con cada refresh.
+  Comparador compartido cliente/servidor. Axios captura la revisión
+  original **sincrónicamente** al crear la solicitud protegida,
+  conserva esa referencia en su retry y no acepta resultados ni
+  reintentos de una referencia invalidada localmente. Si la cuenta
+  cambia, no se intenta un refresh sobre otra familia.
+- BFF `/api/rec` compara la referencia recibida con la cookie antes
+  de consumir body/llamar a Nest (409 REC_SESSION_CHANGED, no-store);
+  `/api/auth/refresh` también comprueba la referencia antes de llamar
+  al backend y devuelve la versión vigente tras rotación. Mantiene
+  compatibilidad de clientes API directos y enlaces nativos sin
+  ese header. No es un mecanismo de autenticación/RBAC ni promete
+  detener un cliente que omita deliberadamente el header. Nest
+  sigue debiendo autorizar cada operación. Próximo endurecimiento
+  de enlaces nativos a archivos/imagenes y bundles viejos: evaluar
+  sin exponer credenciales ni romper descargas autorizadas.
+- AuthProvider usa una hidratación compartida, explícitamente
+  espera a asociar los paneles y detalle de Materiales al login
+  antes de montar componentes que consultan datos, sin GET
+  sesión por petición. Sesiones antiguas sin referencia de login
+  deben volver a ingresar. Login y cierre anuncian cambio por
+  BroadcastChannel y evento storage de respaldo (solo referencia
+  no autenticante, entrada retirada; jamás JWT). Pestaña anterior
+  se desmonta mostrando aviso y opción Continuar sin borrar la
+  cookie nueva. Logout solo anuncia cierre de su propia familia.
+  Socket revalida la referencia original incluso en primera
+  conexión y antes de renovar; nunca adopta otra cuenta.
+- Web Locks mantiene serialización de login/refresh/logout en
+  navegadores compatibles; el BFF rechaza versiones de otra familia
+  aun si no se recibe evento de pestañas, pero no puede cancelar
+  operaciones de A ya autorizadas en vuelo antes de cambiar login.
+  No se sostiene que el fallback resuelva cualquier carrera de
+  navegadores/no cooperantes ni que desaparezcan archivos nativos
+  ya abiertos. Sin cambio de dependencias de proyecto ni del
+  esquema/backend. Se recuperó checkout en computadora cloud nueva
+  e instaló lockfile congelado; recursos de tests aislados.
+
+### Pruebas y rendimiento medido
+
+- 19/19 Playwright dirigidas (cuatro regresiones + 15 previas de
+  logout, refresh y socket), y **94/94** full navegador (+5,
+  5.3 minutos con Chromium local alternativo). El quinto caso
+  demuestra que una escritura correcta no genera GET de sesión
+  ni refresh suplementario; un 401 dentro de la misma familia
+  realiza exactamente un GET no-socket de comprobación y un
+  refresh, dos intentos de escritura, y termina guardando una
+  única vez en el usuario correcto. No se extrapola a latencia p95.
+- TypeScript exacto y lint de frontend: 37 errores / 46 avisos
+  anteriores; no se silencian reglas. No cambios de fuente backend
+  en este ciclo, build Nest correcto para API E2E; CI anterior
+  estable en todas sus suites salvo lint frontend.
+- Pendiente P0: lecturas findOne/findOneByPublicId (precheck y
+  consulta por ID sin scope simultáneo), análisis de transferencias
+  e invariantes de relaciones académicas, lints y optimización.
+  **Próximo ciclo** alternar con Materiales: revisar flujos reales,
+  paginación y archivos, visibilidad, carga/error/estados vacíos,
+  productividad docente/estudiante, pruebas responsive y de
+  aislamiento; después regresar a P0. Mantener activas todas las
+  prioridades, marca 3D y super admin. NO-GO; sin main ni producción.
+- Build de producción Next y typecheck `tsc --noEmit
+  --incremental false` con código final: exit 0. Advertencia
+  preexistente de Edge Runtime obsoleto, revisar en otro ciclo.
