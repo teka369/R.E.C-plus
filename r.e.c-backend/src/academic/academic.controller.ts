@@ -1,4 +1,8 @@
 import {
+  AssignGroupSubjectDto,
+  AssignTeacherDto,
+} from './dto/academic-assignment.dto';
+import {
   CreateAcademicEvaluationDto,
   UpdateAcademicEvaluationDto,
 } from './dto/academic-evaluation.dto';
@@ -209,7 +213,7 @@ export class AcademicController {
   @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
   @Post('group-subjects')
   assignSubjectToGroup(
-    @Body() dto: { groupId: number; subjectId: number },
+    @Body() dto: AssignGroupSubjectDto,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.academic.assignSubjectToGroup(req.user, dto);
@@ -351,7 +355,7 @@ export class AcademicController {
   @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
   @Post('teachers/assign')
   assignTeacher(
-    @Body() dto: { teacherId: number; groupId: number; subjectId: number },
+    @Body() dto: AssignTeacherDto,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.academic.assignTeacher(req.user, dto);

@@ -357,7 +357,10 @@ export class PerformanceService extends TenantScopedService {
       where: { id: groupId },
       include: {
         grade: true,
-        subjects: { include: { subject: true } },
+        subjects: {
+          where: { isActive: true, subject: { deletedAt: null } },
+          include: { subject: true },
+        },
       },
     });
     if (!group) throw new NotFoundException('Grupo no encontrado');

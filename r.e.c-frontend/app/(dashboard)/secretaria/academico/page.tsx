@@ -7,12 +7,14 @@ import Select from "@/components/ui/Select";
 import { academicApi, type Grade, type Group, type Subject } from "@/lib/academicApi";
 import { usersApi, type UserDTO } from "@/lib/usersApi";
 import { useAuth } from "@/hooks/useAuth";
+import { getErrorMessage } from "@/lib/errors";
 import GradingPolicyConfig from "@/components/secretaria/GradingPolicyConfig";
 
 type GroupSubjectsState = {
   loaded: boolean;
   loading: boolean;
   items: { id: number; subject: Subject }[];
+  error?: string;
 };
 
 type BulkOperationStatus = {
@@ -48,6 +50,9 @@ function AcademicoContent() {
 
   const [assignGroupId, setAssignGroupId] = useState<string>("");
   const [assignSubjectId, setAssignSubjectId] = useState<string>("");
+  const [singleAssignmentStatus,setSingleAssignmentStatus]=useState<BulkOperationStatus>({loading:false});
+  const [removingSubjectId,setRemovingSubjectId]=useState<number|null>(null);
+  const [subjectRemovalError,setSubjectRemovalError]=useState<{groupId:number;message:string}|null>(null);
 
   // Estado de edición/eliminación en Resumen
   const [editingGradeId, setEditingGradeId] = useState<number | null>(null);
@@ -121,10 +126,10 @@ function AcademicoContent() {
         ...prev,
         [groupId]: { loaded: true, loading: false, items },
       }));
-    } catch {
+    } catch (cause) {
       setGroupSubjectsByGroup((prev) => ({
         ...prev,
-        [groupId]: { loaded: false, loading: false, items: prev[groupId]?.items ?? [] },
+        [groupId]: { loaded: false, loading: false, items: prev[groupId]?.items ?? [],error:getErrorMessage(cause,"No se pudieron consultar las materias del grupo.") },
       }));
     }
   }
@@ -281,10 +286,35 @@ function AcademicoContent() {
     e.preventDefault();
     const gid = Number(assignGroupId);
     const sid = Number(assignSubjectId);
-    if (!gid || !sid) return;
-    await academicApi.assignSubjectToGroup(gid, sid);
-    setAssignGroupId("");
-    setAssignSubjectId("");
+    if (!gid || !sid || singleAssignmentStatus.loading) return;
+    setSingleAssignmentStatus({loading:true});
+    try{
+      const saved=await academicApi.assignSubjectToGroup(gid,sid);
+      const subject=subjects.find(s=>s.id===sid);
+      if(subject)setGroupSubjectsByGroup(prev=>{
+        const state=prev[gid];
+        if(!state?.loaded)return prev;
+        return {...prev,[gid]:{...state,items:[...state.items.filter(item=>item.subject.id!==sid),{id:saved.id,subject}]}};
+      });
+      setAssignGroupId("");
+      setAssignSubjectId("");
+      setSingleAssignmentStatus({loading:false,tone:"ok",message:"Materia asignada correctamente."});
+    }catch(cause){
+      setSingleAssignmentStatus({loading:false,tone:"error",message:getErrorMessage(cause,"No se pudo asignar la materia.")});
+    }
+  }
+
+  async function removeGroupSubject(groupId:number,linkId:number,subjectName:string){
+    if(removingSubjectId!==null)return;
+    if(!window.confirm(`¿Retirar ${subjectName} del grupo? Se retirarán también sus asignaciones docentes y se desactivará su oferta actual. Las notas y el historial se conservan.`))return;
+    setRemovingSubjectId(linkId);
+    setSubjectRemovalError(null);
+    try{
+      await academicApi.deleteGroupSubject(linkId);
+      setGroupSubjectsByGroup(prev=>({...prev,[groupId]:{...prev[groupId],items:prev[groupId].items.filter(item=>item.id!==linkId)}}));
+    }catch(cause){
+      setSubjectRemovalError({groupId,message:getErrorMessage(cause,"No se pudo retirar la materia. No se modificó la lista.")});
+    }finally{setRemovingSubjectId(null);}
   }
 
   if (catalogStatus !== "ready") {
@@ -423,8 +453,9 @@ function AcademicoContent() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <Select label="Grupo" options={[{ label: "Seleccione grupo", value: "" }, ...groupOptions]} value={assignGroupId} onChange={(e) => setAssignGroupId(e.target.value)} />
         <Select label="Materia" options={[{ label: "Seleccione materia", value: "" }, ...subjectOptions]} value={assignSubjectId} onChange={(e) => setAssignSubjectId(e.target.value)} />
-        <div className="flex items-end"><Button type="submit" disabled={!assignGroupId || !assignSubjectId}>Asignar</Button></div>
+        <div className="flex items-end"><Button type="submit" disabled={!assignGroupId || !assignSubjectId || singleAssignmentStatus.loading}>{singleAssignmentStatus.loading?"Asignando…":"Asignar"}</Button></div>
       </div>
+      {singleAssignmentStatus.message&&<p role={singleAssignmentStatus.tone==="error"?"alert":"status"} className={singleAssignmentStatus.tone==="error"?"text-rec-danger-text text-sm":"text-rec-success-text text-sm"}>{singleAssignmentStatus.message}</p>}
     </form>
 
     <div className="sec-card p-4 space-y-3">
@@ -651,6 +682,9 @@ function AcademicoContent() {
                     )}
 
                     {/* Materias del grupo (expandible) */}
+                    {groupSubjectsByGroup[gr.id]?.loading&&<p role="status" className="text-sm text-rec-text-muted">Cargando materias…</p>}
+                    {groupSubjectsByGroup[gr.id]?.error&&<p role="alert" className="text-sm text-rec-danger-text">{groupSubjectsByGroup[gr.id].error} Vuelve a pulsar Ver materias.</p>}
+                    {subjectRemovalError?.groupId===gr.id&&<p role="alert" className="text-sm text-rec-danger-text">{subjectRemovalError.message}</p>}
                     {groupSubjectsByGroup[gr.id]?.loaded && (
                       <div className="mt-3">
                         <ul className="list-disc pl-4">
@@ -658,15 +692,12 @@ function AcademicoContent() {
                             <li key={gs.id} className="flex items-center justify-between">
                               <span>{gs.subject.nombre}</span>
                               <button
-                                className="px-2 py-1 rounded text-xs rec-btn-secondary text-rec-danger-text hover:bg-rec-danger-bg"
-                                onClick={async () => {
-                                  await academicApi.deleteGroupSubject(gs.id);
-                                  setGroupSubjectsByGroup((prev) => ({
-                                    ...prev,
-                                    [gr.id]: { ...prev[gr.id], items: prev[gr.id].items.filter((x) => x.id !== gs.id) }
-                                  }));
-                                }}
-                              >Quitar</button>
+                                type="button"
+                                aria-label={`Quitar ${gs.subject.nombre} del grupo`}
+                                disabled={removingSubjectId!==null}
+                                className="px-2 py-1 rounded text-xs rec-btn-secondary text-rec-danger-text hover:bg-rec-danger-bg disabled:opacity-50"
+                                onClick={()=>void removeGroupSubject(gr.id,gs.id,gs.subject.nombre)}
+                              >{removingSubjectId===gs.id?"Retirando…":"Quitar"}</button>
                             </li>
                           ))}
                         </ul>

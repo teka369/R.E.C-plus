@@ -189,7 +189,11 @@ export class ScheduleService extends TenantScopedService {
     // Si subjectId presente, validar que la materia pertenezca al grupo
     if (dto.subjectId) {
       const gs = await this.prisma.groupSubject.findUnique({
-        where: { groupId_subjectId: { groupId, subjectId: dto.subjectId } },
+        where: {
+          groupId_subjectId: { groupId, subjectId: dto.subjectId },
+          isActive: true,
+          subject: { deletedAt: null },
+        },
       });
       if (!gs)
         throw new BadRequestException('La materia no pertenece al grupo');
@@ -231,6 +235,8 @@ export class ScheduleService extends TenantScopedService {
     if (dto.subjectId) {
       const gs = await this.prisma.groupSubject.findUnique({
         where: {
+          isActive: true,
+          subject: { deletedAt: null },
           groupId_subjectId: {
             groupId: entry.groupId,
             subjectId: dto.subjectId,

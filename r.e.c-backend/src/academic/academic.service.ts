@@ -77,22 +77,11 @@ interface CreateSubjectDto {
   groupId?: number;
 }
 
-interface AssignGroupSubjectDto {
-  groupId: number;
-  subjectId: number;
-}
-
 interface AssignStudentGroupDto {
   studentId: number;
   groupId: number;
   expectedGroupId?: number | null;
   expectedPeriodId?: number;
-}
-
-interface AssignTeacherDto {
-  teacherId: number;
-  groupId: number;
-  subjectId: number;
 }
 
 type PromotionSummaryItem = {
@@ -111,6 +100,21 @@ type PromotionSummaryItem = {
 import { Actor } from '../common/tenant';
 import { academicSubjectScope } from '../common/academic-subject-scope';
 import { auditAcademicEvaluation } from '../common/academic-evaluation-audit';
+import {
+  AssignGroupSubjectDto,
+  AssignTeacherDto,
+} from './dto/academic-assignment.dto';
+import { lockAcademicAssignmentManager } from '../common/academic-offering-write';
+import {
+  AssignmentContext,
+  assignmentAudit,
+  ensureAcademicCurriculum,
+  syncAcademicTeachers,
+  revokeAcademicTeacherMirrors,
+  groupSubjectSnapshot,
+  offeringSnapshot,
+  teacherAssignmentSnapshot,
+} from '../common/academic-assignment-sync';
 import { TenantScopedService } from '../common/tenant-scoped.service';
 import {
   PaginationQuery,
@@ -391,7 +395,7 @@ export class AcademicService extends TenantScopedService {
     const [data, total] = await Promise.all([
       this.prisma.group.findMany({
         where,
-        include: { grade: true, subjects: true },
+        include: { grade: true, subjects: { where: { isActive: true } } },
         orderBy: { id: 'asc' },
         skip,
         take,
@@ -404,7 +408,7 @@ export class AcademicService extends TenantScopedService {
   async getGroup(actor: Actor, id: number) {
     const group = await this.prisma.group.findFirst({
       where: { id, ...this.scopeToInstitution(actor) },
-      include: { grade: true, subjects: true },
+      include: { grade: true, subjects: { where: { isActive: true } } },
     });
     if (!group) throw new NotFoundException('Grupo no encontrado');
     return group;
@@ -530,7 +534,7 @@ export class AcademicService extends TenantScopedService {
       },
     });
     const links = await this.prisma.groupSubject.findMany({
-      where: { subjectId: id },
+      where: { subjectId: id, isActive: true },
       select: { groupId: true },
     });
     const seen = new Set<number>();
@@ -553,88 +557,199 @@ export class AcademicService extends TenantScopedService {
     return result;
   }
 
-  // Asignar materias a grupo
-  async assignSubjectToGroup(actor: Actor, dto: AssignGroupSubjectDto) {
-    await this.getGroup(actor, dto.groupId);
-    await this.getSubject(actor, dto.subjectId);
-
-    const gs = await this.prisma.groupSubject.upsert({
-      where: {
-        groupId_subjectId: { groupId: dto.groupId, subjectId: dto.subjectId },
-      },
-      update: { isActive: true },
-      create: { groupId: dto.groupId, subjectId: dto.subjectId },
+  // Curriculum and teacher mappings share the institution-exclusive lock.
+  // Resolve the actual school before entering the transaction, then re-check
+  // it under lock rather than trusting a SUPER_ADMIN global filter.
+  private async withAcademicAssignment<T>(
+    actor: Actor,
+    groupId: number,
+    subjectId: number,
+    teacherIds: number[],
+    operation: (
+      tx: Prisma.TransactionClient,
+      ctx: AssignmentContext,
+      users: Awaited<ReturnType<typeof lockAcademicAssignmentManager>>['users'],
+    ) => Promise<T>,
+    allowArchivedSubject = false,
+  ) {
+    if (
+      actor.role !== UserRole.SECRETARIA &&
+      actor.role !== UserRole.SUPER_ADMIN
+    )
+      throw new ForbiddenException('No autorizado para gestionar asignaciones');
+    const group = await this.prisma.group.findFirst({
+      where: { id: groupId, ...this.scopeToInstitution(actor) },
+      select: { institutionId: true },
     });
-
-    // Sincroniacion con AcademicOffering (best-effort, no rompe si falla)
-    try {
-      const activePeriod = await this.prisma.academicPeriod.findFirst({
-        where: {
-          estado: AcademicPeriodStatus.ACTIVE,
-          ...this.scopeToInstitution(actor),
-        },
-        orderBy: { createdAt: 'desc' },
-      });
-      if (activePeriod) {
-        // Actualizar period en GroupSubject
-        await this.prisma.groupSubject.update({
-          where: { id: gs.id },
-          data: { academicPeriodId: activePeriod.id },
-        });
-        const offering = await this.prisma.academicOffering.upsert({
-          where: {
-            groupId_subjectId_academicPeriodId: {
-              groupId: dto.groupId,
-              subjectId: dto.subjectId,
-              academicPeriodId: activePeriod.id,
-            },
+    if (!group) throw new NotFoundException('Grupo no encontrado');
+    const school = group.institutionId;
+    return this.prisma.$transaction(
+      async (tx) => {
+        const { users } = await lockAcademicAssignmentManager(
+          tx,
+          actor,
+          school,
+          teacherIds,
+        );
+        const lockedGroup = await tx.$queryRaw<
+          { id: number }[]
+        >`SELECT id FROM "Group" WHERE id=${groupId} AND "institutionId"=${school} FOR SHARE`;
+        if (!lockedGroup.length)
+          throw new NotFoundException('Grupo no encontrado');
+        const [subject] = await tx.$queryRaw<
+          { id: number; institutionId: number; deletedAt: Date | null }[]
+        >`
+        SELECT id,"institutionId","deletedAt" FROM "Subject" WHERE id=${subjectId} FOR SHARE`;
+        if (!subject || (!allowArchivedSubject && subject.deletedAt))
+          throw new NotFoundException('Materia no encontrada');
+        if (subject.institutionId !== school)
+          throw new ForbiddenException(
+            'La materia y el grupo deben pertenecer al mismo colegio',
+          );
+        // Lock actual active period row as well against the direct close endpoint.
+        const periods = await tx.$queryRaw<{ id: number }[]>`
+        SELECT id FROM "AcademicPeriod" WHERE "institutionId"=${school} AND estado='ACTIVE' FOR SHARE`;
+        if (periods.length > 1)
+          throw new ConflictException(
+            'El colegio tiene períodos activos inconsistentes',
+          );
+        return operation(
+          tx,
+          {
+            school,
+            groupId,
+            subjectId,
+            periodId: periods[0]?.id ?? null,
+            actor,
           },
-          update: { isActive: true, groupSubjectId: gs.id },
-          create: {
-            groupId: dto.groupId,
-            subjectId: dto.subjectId,
-            academicPeriodId: activePeriod.id,
-            groupSubjectId: gs.id,
-            isActive: true,
-          },
-        });
-        return {
-          ...gs,
-          academicPeriodId: activePeriod.id,
-          academicOfferingId: offering.id,
-        };
-      }
-    } catch {
-      // No critico: continuar sin enlazar
-    }
+          users,
+        );
+      },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+        timeout: 15000,
+      },
+    );
+  }
 
-    return gs;
+  async assignSubjectToGroup(actor: Actor, dto: AssignGroupSubjectDto) {
+    return this.withAcademicAssignment(
+      actor,
+      dto.groupId,
+      dto.subjectId,
+      [],
+      async (tx, ctx) => {
+        const { link, offering } = await ensureAcademicCurriculum(
+          tx,
+          ctx,
+          true,
+        );
+        await syncAcademicTeachers(tx, ctx, offering?.id ?? null);
+        return offering ? { ...link, academicOfferingId: offering.id } : link;
+      },
+    );
   }
 
   async listGroupSubjects(actor: Actor, groupId: number) {
-    await this.getGroup(actor, groupId);
+    const group = await this.getGroup(actor, groupId);
     return this.prisma.groupSubject.findMany({
-      where: { groupId },
+      where: {
+        groupId,
+        isActive: true,
+        subject: { institutionId: group.institutionId, deletedAt: null },
+      },
       include: { subject: true },
     });
   }
 
   async deleteGroupSubject(actor: Actor, id: number) {
-    const gs = await this.prisma.groupSubject.findUnique({
-      where: { id },
-      include: { group: { select: { institutionId: true } } },
+    const initial = await this.prisma.groupSubject.findFirst({
+      where: { id, group: this.scopeToInstitution(actor) },
+      select: { groupId: true, subjectId: true },
     });
-    if (!gs)
-      throw new NotFoundException('Asignacion grupo-materia no encontrada');
-    if (
-      actor.role !== UserRole.SUPER_ADMIN &&
-      gs.group.institutionId !== this.getActorInstitutionId(actor)
-    ) {
-      throw new BadRequestException(
-        'Asignacion fuera del alcance de su institucion',
-      );
-    }
-    return this.prisma.groupSubject.delete({ where: { id } });
+    if (!initial)
+      throw new NotFoundException('Asignación grupo-materia no encontrada');
+    return this.withAcademicAssignment(
+      actor,
+      initial.groupId,
+      initial.subjectId,
+      [],
+      async (tx, ctx) => {
+        const link = await tx.groupSubject.findUnique({ where: { id } });
+        if (
+          !link ||
+          link.groupId !== ctx.groupId ||
+          link.subjectId !== ctx.subjectId
+        )
+          throw new NotFoundException('Asignación grupo-materia no encontrada');
+        // This is a curriculum withdrawal, not a deletion of academic history.
+        const next = link.isActive
+          ? await tx.groupSubject.update({
+              where: { id },
+              data: { isActive: false },
+            })
+          : link;
+        const offers = await tx.academicOffering.findMany({
+          where: {
+            groupId: ctx.groupId,
+            subjectId: ctx.subjectId,
+            isActive: true,
+            academicPeriod: { estado: { not: 'CLOSED' } },
+          },
+        });
+        const assignments = await tx.teacherAssignment.findMany({
+          where: { groupId: ctx.groupId, subjectId: ctx.subjectId },
+        });
+        await revokeAcademicTeacherMirrors(tx, ctx);
+        const audits: Prisma.AuditLogCreateManyInput[] = [];
+        if (next !== link)
+          audits.push(
+            assignmentAudit(
+              ctx,
+              'GroupSubject',
+              id,
+              groupSubjectSnapshot(link),
+              groupSubjectSnapshot(next),
+            ),
+          );
+        if (offers.length) {
+          await tx.academicOffering.updateMany({
+            where: { id: { in: offers.map((o) => o.id) } },
+            data: { isActive: false },
+          });
+          audits.push(
+            ...offers.map((o) =>
+              assignmentAudit(
+                ctx,
+                'AcademicOffering',
+                o.id,
+                offeringSnapshot(o),
+                offeringSnapshot({ ...o, isActive: false }),
+              ),
+            ),
+          );
+        }
+        if (assignments.length) {
+          await tx.teacherAssignment.deleteMany({
+            where: { id: { in: assignments.map((a) => a.id) } },
+          });
+          audits.push(
+            ...assignments.map((a) =>
+              assignmentAudit(
+                ctx,
+                'TeacherAssignment',
+                a.id,
+                teacherAssignmentSnapshot(a),
+                null,
+              ),
+            ),
+          );
+        }
+        if (audits.length) await tx.auditLog.createMany({ data: audits });
+        return next;
+      },
+      true,
+    );
   }
 
   /** Enrollment writes serialize with account changes and period activation.
@@ -895,6 +1010,7 @@ export class AcademicService extends TenantScopedService {
     return this.prisma.groupSubject.findMany({
       where: {
         groupId: assignment.groupId,
+        isActive: true,
         subject: {
           institutionId: assignment.group.institutionId,
           deletedAt: null,
@@ -1113,127 +1229,90 @@ export class AcademicService extends TenantScopedService {
     );
   }
 
-  // Asignar profesor a grupo y materia
   async assignTeacher(actor: Actor, dto: AssignTeacherDto) {
-    const teacher = await this.prisma.user.findUnique({
-      where: { id: dto.teacherId },
-    });
-    if (!teacher) throw new BadRequestException('Profesor no encontrado');
-    if (teacher.role !== (UserRole.PROFESOR as any))
-      throw new BadRequestException('El usuario no es PROFESOR');
-
-    if (
-      actor.role !== UserRole.SUPER_ADMIN &&
-      teacher.institutionId !== this.getActorInstitutionId(actor)
-    ) {
-      throw new ForbiddenException(
-        'Profesor fuera del alcance de su institucion',
-      );
-    }
-
-    const group = await this.getGroup(actor, dto.groupId);
-    const subject = await this.getSubject(actor, dto.subjectId);
-
-    // Defensa en profundidad: verificar consistencia tenant profesor-grupo-materia
-    // Crítico incluso para SUPER_ADMIN: no debe crear relaciones cross-tenant inválidas
-    if (
-      teacher.institutionId !== group.institutionId ||
-      teacher.institutionId !== subject.institutionId
-    ) {
-      throw new ForbiddenException(
-        'Inconsistencia detectada: profesor, grupo y materia deben pertenecer a la misma institución',
-      );
-    }
-
-    const assignment = await this.prisma.teacherAssignment.upsert({
-      where: {
-        teacherId_groupId_subjectId: {
+    return this.withAcademicAssignment(
+      actor,
+      dto.groupId,
+      dto.subjectId,
+      [dto.teacherId],
+      async (tx, ctx, users) => {
+        const teacher = users.find((u) => u.id === dto.teacherId);
+        if (!teacher || teacher.deletedAt)
+          throw new BadRequestException('Profesor no encontrado');
+        if (teacher.role !== UserRole.PROFESOR)
+          throw new BadRequestException('El usuario no es PROFESOR');
+        if (teacher.institutionId !== ctx.school)
+          throw new ForbiddenException(
+            'Profesor fuera del alcance de su institución',
+          );
+        const { offering } = await ensureAcademicCurriculum(tx, ctx, false);
+        const key = {
           teacherId: dto.teacherId,
-          groupId: dto.groupId,
-          subjectId: dto.subjectId,
-        },
+          groupId: ctx.groupId,
+          subjectId: ctx.subjectId,
+        };
+        const prior = await tx.teacherAssignment.findUnique({
+          where: { teacherId_groupId_subjectId: key },
+        });
+        // Create the global working assignment if missing, then synchronize all
+        // valid active teachers on the pair against the exact school offering.
+        const saved =
+          prior ??
+          (await tx.teacherAssignment.create({
+            data: { ...key, academicOfferingId: offering?.id ?? null },
+          }));
+        if (!prior)
+          await tx.auditLog.create({
+            data: assignmentAudit(
+              ctx,
+              'TeacherAssignment',
+              saved.id,
+              null,
+              teacherAssignmentSnapshot(saved),
+            ),
+          });
+        await syncAcademicTeachers(tx, ctx, offering?.id ?? null);
+        return { ...saved, academicOfferingId: offering?.id ?? null };
       },
-      update: {},
-      create: {
-        teacherId: dto.teacherId,
-        groupId: dto.groupId,
-        subjectId: dto.subjectId,
+    );
+  }
+
+  private async resolveTeacherAssignmentSchool(
+    actor: Actor,
+    teacherId: number,
+  ) {
+    if (
+      actor.role !== UserRole.SECRETARIA &&
+      actor.role !== UserRole.SUPER_ADMIN &&
+      !(actor.role === UserRole.PROFESOR && actor.userId === teacherId)
+    )
+      throw new ForbiddenException(
+        'No autorizado para consultar estas asignaciones',
+      );
+    const teacher = await this.prisma.user.findFirst({
+      where: {
+        id: teacherId,
+        role: UserRole.PROFESOR,
+        deletedAt: null,
+        ...this.scopeToInstitution(actor),
       },
+      select: { institutionId: true },
     });
-
-    // Sincronizacion con AcademicOffering (best-effort, no rompe si falla)
-    try {
-      const activePeriod = await this.prisma.academicPeriod.findFirst({
-        where: {
-          estado: AcademicPeriodStatus.ACTIVE,
-          ...this.scopeToInstitution(actor),
-        },
-        orderBy: { createdAt: 'desc' },
-      });
-      if (activePeriod) {
-        const offering = await this.prisma.academicOffering.upsert({
-          where: {
-            groupId_subjectId_academicPeriodId: {
-              groupId: dto.groupId,
-              subjectId: dto.subjectId,
-              academicPeriodId: activePeriod.id,
-            },
-          },
-          update: {},
-          create: {
-            groupId: dto.groupId,
-            subjectId: dto.subjectId,
-            academicPeriodId: activePeriod.id,
-            isActive: true,
-          },
-        });
-        const synced = await this.prisma.teacherAssignment.update({
-          where: { id: assignment.id },
-          data: { academicOfferingId: offering.id },
-        });
-
-        // Fase 4FN: espejo canónico Docente<->Oferta
-        await this.prisma.teacherOfferingAssignment.upsert({
-          where: {
-            teacherId_academicOfferingId: {
-              teacherId: dto.teacherId,
-              academicOfferingId: offering.id,
-            },
-          },
-          update: {},
-          create: {
-            teacherId: dto.teacherId,
-            academicOfferingId: offering.id,
-          },
-        });
-
-        return synced;
-      }
-    } catch {
-      // No critico: continuar sin enlazar
-    }
-
-    return assignment;
+    if (!teacher?.institutionId)
+      throw new BadRequestException(
+        'Profesor fuera del alcance de su institución',
+      );
+    return teacher.institutionId;
   }
 
   async listTeacherAssignments(actor: Actor, teacherId: number) {
-    if (actor.role !== UserRole.SUPER_ADMIN && actor.userId !== teacherId) {
-      const teacher = await this.prisma.user.findUnique({
-        where: { id: teacherId },
-        select: { institutionId: true },
-      });
-      if (
-        !teacher ||
-        teacher.institutionId !== this.getActorInstitutionId(actor)
-      ) {
-        throw new BadRequestException(
-          'Profesor fuera del alcance de su institucion',
-        );
-      }
-    }
-
+    const school = await this.resolveTeacherAssignmentSchool(actor, teacherId);
     return this.prisma.teacherAssignment.findMany({
-      where: { teacherId },
+      where: {
+        teacherId,
+        group: { institutionId: school },
+        subject: { institutionId: school, deletedAt: null },
+      },
       include: { group: { include: { grade: true } }, subject: true },
     });
   }
@@ -1286,46 +1365,43 @@ export class AcademicService extends TenantScopedService {
   }
 
   async deleteTeacherAssignment(actor: Actor, id: number) {
-    const existing = await this.prisma.teacherAssignment.findUnique({
-      where: { id },
-      include: { group: { select: { institutionId: true } } },
+    const initial = await this.prisma.teacherAssignment.findFirst({
+      where: { id, group: this.scopeToInstitution(actor) },
+      select: { groupId: true, subjectId: true, teacherId: true },
     });
-    if (!existing)
-      throw new NotFoundException('Asignacion docente no encontrada');
-
-    if (
-      actor.role !== UserRole.SUPER_ADMIN &&
-      existing.group.institutionId !== this.getActorInstitutionId(actor)
-    ) {
-      throw new BadRequestException(
-        'Asignacion fuera del alcance de su institucion',
-      );
-    }
-
-    const deleted = await this.prisma.teacherAssignment.delete({
-      where: { id },
-    });
-
-    if (existing.academicOfferingId) {
-      // Eliminar relación canónica solo si no queda otra asignación legacy equivalente
-      const stillExists = await this.prisma.teacherAssignment.findFirst({
-        where: {
-          teacherId: existing.teacherId,
-          academicOfferingId: existing.academicOfferingId,
-        },
-        select: { id: true },
-      });
-      if (!stillExists) {
-        await this.prisma.teacherOfferingAssignment.deleteMany({
-          where: {
-            teacherId: existing.teacherId,
-            academicOfferingId: existing.academicOfferingId,
-          },
+    if (!initial)
+      throw new NotFoundException('Asignación docente no encontrada');
+    return this.withAcademicAssignment(
+      actor,
+      initial.groupId,
+      initial.subjectId,
+      [initial.teacherId],
+      async (tx, ctx) => {
+        const assignment = await tx.teacherAssignment.findUnique({
+          where: { id },
         });
-      }
-    }
-
-    return deleted;
+        if (
+          !assignment ||
+          assignment.groupId !== ctx.groupId ||
+          assignment.subjectId !== ctx.subjectId ||
+          assignment.teacherId !== initial.teacherId
+        )
+          throw new NotFoundException('Asignación docente no encontrada');
+        await revokeAcademicTeacherMirrors(tx, ctx, assignment.teacherId);
+        const deleted = await tx.teacherAssignment.delete({ where: { id } });
+        await tx.auditLog.create({
+          data: assignmentAudit(
+            ctx,
+            'TeacherAssignment',
+            id,
+            teacherAssignmentSnapshot(assignment),
+            null,
+          ),
+        });
+        return deleted;
+      },
+      true,
+    );
   }
 
   // Asignar director de grupo
@@ -1770,6 +1846,7 @@ export class AcademicService extends TenantScopedService {
       where: {
         id: offeringId,
         deletedAt: null,
+        OR: [{ isActive: true }, { academicPeriod: { estado: 'CLOSED' } }],
         group: { institutionId: this.getActorInstitutionId(actor) },
         academicPeriod: { institutionId: this.getActorInstitutionId(actor) },
         subject: { institutionId: this.getActorInstitutionId(actor) },
@@ -1828,6 +1905,7 @@ export class AcademicService extends TenantScopedService {
         groupId,
         academicPeriodId,
         deletedAt: null,
+        OR: [{ isActive: true }, { academicPeriod: { estado: 'CLOSED' } }],
         ...(actor.role === UserRole.ESTUDIANTE ? { isActive: true } : {}),
         ...(scope.subjectIds ? { subjectId: { in: scope.subjectIds } } : {}),
         academicPeriod: { institutionId: school },
@@ -2149,72 +2227,27 @@ export class AcademicService extends TenantScopedService {
     teacherId: number,
     periodId?: number,
   ) {
-    // [FIX] Institución antes que rol (SUPER_ADMIN sin filtro de tenant aquí)
-    if (actor.role !== UserRole.SUPER_ADMIN) {
-      const teacher = await this.prisma.user.findUnique({
-        where: { id: teacherId },
-        select: { institutionId: true },
-      });
-      if (
-        !teacher ||
-        teacher.institutionId !== this.getActorInstitutionId(actor)
-      ) {
-        throw new BadRequestException(
-          'Profesor fuera del alcance de su institucion',
-        );
-      }
-    }
-
-    // [FIX] Autorización por rol (endpoint solo JwtAuthGuard: docente/estudiante pueden llegar aquí)
-    if (
-      actor.role === UserRole.SUPER_ADMIN ||
-      actor.role === UserRole.SECRETARIA
-    ) {
-      // permitido
-    } else if (actor.role === UserRole.PROFESOR) {
-      if (actor.userId !== teacherId) {
-        throw new ForbiddenException(
-          'No tienes permiso para realizar esta acción',
-        );
-      }
-    } else if (actor.role === UserRole.ESTUDIANTE) {
-      throw new ForbiddenException(
-        'No tienes permiso para realizar esta acción',
-      );
-    } else {
-      throw new ForbiddenException(
-        'No tienes permiso para realizar esta acción',
-      );
-    }
-
-    let academicPeriodId = periodId;
-    if (!academicPeriodId) {
-      const active = await this.prisma.academicPeriod.findFirst({
-        where: {
-          estado: AcademicPeriodStatus.ACTIVE,
-          ...this.scopeToInstitution(actor),
-        },
-        select: { id: true },
-      });
-      academicPeriodId = active?.id;
-    }
+    const school = await this.resolveTeacherAssignmentSchool(actor, teacherId);
+    const academicPeriodId =
+      periodId ??
+      (
+        await this.prisma.academicPeriod.findFirst({
+          where: { institutionId: school, estado: 'ACTIVE' },
+          select: { id: true },
+        })
+      )?.id;
+    if (!academicPeriodId) return [];
     return this.prisma.teacherOfferingAssignment.findMany({
       where: {
         teacherId,
-        ...(actor.role !== UserRole.SUPER_ADMIN || academicPeriodId
-          ? {
-              academicOffering: {
-                ...(actor.role !== UserRole.SUPER_ADMIN
-                  ? {
-                      group: {
-                        institutionId: this.getActorInstitutionId(actor),
-                      },
-                    }
-                  : {}),
-                ...(academicPeriodId ? { academicPeriodId } : {}),
-              },
-            }
-          : {}),
+        academicOffering: {
+          academicPeriodId,
+          deletedAt: null,
+          group: { institutionId: school },
+          subject: { institutionId: school },
+          academicPeriod: { institutionId: school },
+          OR: [{ isActive: true }, { academicPeriod: { estado: 'CLOSED' } }],
+        },
       },
       include: {
         academicOffering: {

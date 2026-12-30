@@ -23,12 +23,14 @@ type TeacherAssignmentsState = {
   loading: boolean;
   expanded: boolean;
   items: TeacherAssignmentItem[];
+  error?:string;
 };
 
 type GroupSubjectsState = {
   loading: boolean;
   loaded: boolean;
   options: { id: number; nombre: string }[];
+  error?:string;
 };
 
 export default function SecretariaDocentesPage() {
@@ -37,6 +39,8 @@ export default function SecretariaDocentesPage() {
   const [groups, setGroups] = useState<{ id: number; label: string }[]>([]);
   const [assignments, setAssignments] = useState<Record<number, { groupId?: string; subjectId?: string }>>({});
   const [assignStatus, setAssignStatus] = useState<Record<number, AssignStatus>>({});
+  const [assignmentError,setAssignmentError]=useState<Record<number,string>>({});
+  const [removingAssignmentId,setRemovingAssignmentId]=useState<number|null>(null);
   const [teacherAssignmentsMap, setTeacherAssignmentsMap] = useState<Record<number, TeacherAssignmentsState>>({});
   const [groupSubjectsMap, setGroupSubjectsMap] = useState<Record<number, GroupSubjectsState>>({});
   const [selectedTeachers, setSelectedTeachers] = useState<Record<number, boolean>>({});
@@ -83,10 +87,10 @@ export default function SecretariaDocentesPage() {
         ...prev,
         [groupId]: { loading: false, loaded: true, options },
       }));
-    } catch {
+    } catch(cause) {
       setGroupSubjectsMap((prev) => ({
         ...prev,
-        [groupId]: { loading: false, loaded: false, options: prev[groupId]?.options ?? [] },
+        [groupId]: { loading: false, loaded: false, options: prev[groupId]?.options ?? [],error:getErrorMessage(cause,"No se pudieron cargar las materias.") },
       }));
     }
   }
@@ -123,14 +127,15 @@ export default function SecretariaDocentesPage() {
       }));
 
       return items;
-    } catch {
+    } catch(cause) {
       setTeacherAssignmentsMap((prev) => ({
         ...prev,
         [teacherId]: {
-          loaded: prev[teacherId]?.loaded ?? false,
+          loaded:false,
           loading: false,
-          expanded: prev[teacherId]?.expanded ?? false,
+          expanded: expandAfterLoad || (prev[teacherId]?.expanded ?? false),
           items: prev[teacherId]?.items ?? [],
+          error:getErrorMessage(cause,"No se pudieron consultar las asignaciones."),
         },
       }));
       return [];
@@ -248,42 +253,49 @@ export default function SecretariaDocentesPage() {
   async function assignOne(teacher: UserDTO) {
     const gid = Number(assignments[teacher.id]?.groupId);
     const sid = Number(assignments[teacher.id]?.subjectId);
-    if (!gid || !sid) return;
+    if (!gid || !sid || assignStatus[teacher.id]==="loading") return;
     try {
-      setAssignStatus((s) => ({ ...s, [teacher.id]: "loading" }));
-      const cachedAssignments = teacherAssignmentsMap[teacher.id]?.loaded
-        ? teacherAssignmentsMap[teacher.id].items
-        : await loadTeacherAssignments(Number(teacher.id), false);
-      const duplicate = cachedAssignments.some((item) => item.groupId === gid && item.subjectId === sid);
-      if (duplicate) {
-        setAssignStatus((s) => ({ ...s, [teacher.id]: "error" }));
-        return;
+      setAssignStatus(s=>({...s,[teacher.id]:"loading"}));
+      setAssignmentError(s=>({...s,[teacher.id]:""}));
+      // The API is idempotent. Don't reject a stale cached duplicate or
+      // invent a partial teacher roster as if it were the entire list.
+      const created=await academicApi.assignTeacher(Number(teacher.id),gid,sid);
+      const groupLabel=groups.find(g=>g.id===gid)?.label??String(gid);
+      const subjectName=(groupSubjectsMap[gid]?.options??[]).find(s=>s.id===sid)?.nombre??String(sid);
+      if(teacherAssignmentsMap[teacher.id]?.loaded){
+        setTeacherAssignmentsMap(m=>{
+          const current=m[teacher.id];
+          const newItem={id:created.id,groupId:gid,subjectId:sid,groupLabel,subjectName};
+          return {...m,[teacher.id]:{...current,items:[...current.items.filter(item=>item.groupId!==gid||item.subjectId!==sid),newItem],expanded:true}};
+        });
+      }else{
+        await loadTeacherAssignments(Number(teacher.id),true);
       }
-      const created = await academicApi.assignTeacher(Number(teacher.id), gid, sid);
-      const groupLabel = groups.find((g) => g.id === gid)?.label ?? String(gid);
-      const subjectName = (groupSubjectsMap[gid]?.options ?? []).find((s) => s.id === sid)?.nombre ?? String(sid);
-      setTeacherAssignmentsMap((m) => {
-        const current = m[teacher.id];
-        const newItem = { id: created.id, groupId: gid, subjectId: sid, groupLabel, subjectName };
-        if (current?.loaded) {
-          return { ...m, [teacher.id]: { ...current, items: [...current.items, newItem], expanded: true } };
-        }
-        return { ...m, [teacher.id]: { loaded: true, loading: false, items: [newItem], expanded: true } };
-      });
-      setAssignments((prev) => ({ ...prev, [teacher.id]: { groupId: "", subjectId: "" } }));
-      setAssignStatus((s) => ({ ...s, [teacher.id]: "ok" }));
-    } catch {
-      setAssignStatus((s) => ({ ...s, [teacher.id]: "error" }));
+      setAssignments(prev=>({...prev,[teacher.id]:{groupId:"",subjectId:""}}));
+      setAssignStatus(s=>({...s,[teacher.id]:"ok"}));
+    }catch(cause){
+      setAssignmentError(s=>({...s,[teacher.id]:getErrorMessage(cause,"No se pudo asignar la materia.")}));
+      setAssignStatus(s=>({...s,[teacher.id]:"error"}));
+      // A removed subject may have been cached while another secretary changed it.
+      try{
+        const list=await academicApi.listGroupSubjects(gid);
+        setGroupSubjectsMap(prev=>({...prev,[gid]:{loaded:true,loading:false,options:list.map(item=>({id:item.subject.id,nombre:item.subject.nombre}))}}));
+      }catch{/* Preserve the write error, not a fake empty catalog. */}
     }
   }
 
   async function removeAssignment(teacher: UserDTO, item: TeacherAssignmentItem) {
-    if (!window.confirm(`¿Quitar ${item.subjectName} de ${teacher.nombres} ${teacher.apellidos} en ${item.groupLabel}?`)) return;
-    await academicApi.deleteTeacherAssignment(item.id);
-    setTeacherAssignmentsMap((m) => ({
-      ...m,
-      [teacher.id]: { ...m[teacher.id]!, items: m[teacher.id]!.items.filter((x) => x.id !== item.id) },
-    }));
+    if(removingAssignmentId!==null)return;
+    if (!window.confirm(`¿Quitar ${item.subjectName} de ${teacher.nombres} ${teacher.apellidos} en ${item.groupLabel}? Se retira su asignación actual; las notas anteriores se conservan.`)) return;
+    setRemovingAssignmentId(item.id);
+    setAssignmentError(s=>({...s,[teacher.id]:""}));
+    try{
+      await academicApi.deleteTeacherAssignment(item.id);
+      setTeacherAssignmentsMap(m=>({...m,[teacher.id]:{...m[teacher.id]!,items:m[teacher.id]!.items.filter(x=>x.id!==item.id)}}));
+      setAssignStatus(s=>({...s,[teacher.id]:"idle"}));
+    }catch(cause){
+      setAssignmentError(s=>({...s,[teacher.id]:getErrorMessage(cause,"No se pudo retirar la asignación.")}));
+    }finally{setRemovingAssignmentId(null);}
   }
 
   function subjectOptions(groupId: number) {
@@ -319,6 +331,10 @@ export default function SecretariaDocentesPage() {
             disabled={!selectedGroupId || loadingSubjects || assignStatus[teacher.id] === "loading"}
           />
         </div>
+        {selectedGroupId&&groupSubjectsMap[selectedGroupId]?.error ? <div role="alert" className="text-xs text-rec-danger-text">
+          {groupSubjectsMap[selectedGroupId].error}{" "}
+          <button type="button" className="font-semibold underline" onClick={()=>void ensureGroupSubjects(selectedGroupId)}>Reintentar materias</button>
+        </div>:null}
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
@@ -328,7 +344,7 @@ export default function SecretariaDocentesPage() {
             Asignar materia
           </Button>
           {assignStatus[teacher.id] === "ok" ? <span className="text-xs font-medium text-rec-success-text">Asignado correctamente</span> : null}
-          {assignStatus[teacher.id] === "error" ? <span className="text-xs font-medium text-rec-danger-text">Revisa grupo/materia</span> : null}
+          {assignmentError[teacher.id] ? <span role="alert" className="text-xs font-medium text-rec-danger-text">{assignmentError[teacher.id]}</span> : assignStatus[teacher.id] === "error" ? <span className="text-xs font-medium text-rec-danger-text">Revisa grupo/materia</span> : null}
         </div>
       </div>
     );
@@ -341,12 +357,16 @@ export default function SecretariaDocentesPage() {
       <div className="mt-3 space-y-2 border-t border-rec-border-default pt-3">
         <p className="text-xs font-semibold uppercase tracking-wide text-rec-text-muted">Asignaciones</p>
         {state.loading ? <p className="text-sm text-rec-text-muted">Cargando asignaciones…</p> : null}
-        {!state.loading && state.items.length === 0 ? <p className="text-sm text-rec-text-muted">Sin asignaciones</p> : null}
+        {state.error ? <div role="alert" className="text-sm text-rec-danger-text">
+          <p>{state.error}{state.items.length>0?" Se muestran datos de la última consulta.":""}</p>
+          <button type="button" className="mt-1 font-semibold underline" onClick={()=>void loadTeacherAssignments(Number(teacher.id),true)}>Reintentar asignaciones</button>
+        </div> : null}
+        {!state.loading && !state.error && state.items.length === 0 ? <p className="text-sm text-rec-text-muted">Sin asignaciones</p> : null}
         <ul aria-label="Asignaciones" className="space-y-2">
           {state.items.map((item) => (
             <li key={item.id} className="flex items-center justify-between gap-3 text-sm">
               <span className="min-w-0 text-rec-text-primary">{item.subjectName} · {item.groupLabel}</span>
-              <button type="button" aria-label={`Quitar ${item.subjectName} de ${item.groupLabel}`} className="shrink-0 text-xs font-semibold text-rec-danger-text" onClick={() => void removeAssignment(teacher, item)}>
+              <button type="button" aria-label={`Quitar ${item.subjectName} de ${item.groupLabel}`} disabled={removingAssignmentId!==null} className="shrink-0 text-xs font-semibold text-rec-danger-text disabled:opacity-50" onClick={() => void removeAssignment(teacher, item)}>
                 Quitar
               </button>
             </li>

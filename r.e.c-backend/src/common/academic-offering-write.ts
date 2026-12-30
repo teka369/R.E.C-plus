@@ -24,23 +24,62 @@ export async function lockAcademicStaff(
     throw new ForbiddenException(
       'No autorizado para editar evaluaciones o notas',
     );
-  const school = resolveInstitutionId(actor);
+  return lockAcademicActor(
+    tx,
+    actor,
+    resolveInstitutionId(actor),
+    relatedUsers,
+    'shared',
+  );
+}
+
+/** Existing Secretaría/Super Admin configuration permissions, scoped to a
+ * real school's group. Exclusive school lock serializes setup/removal with
+ * grade writes and period transitions. Platform actor does not gain grade rights.
+ */
+export async function lockAcademicAssignmentManager(
+  tx: Prisma.TransactionClient,
+  actor: Actor,
+  school: number,
+  relatedUsers: number[] = [],
+) {
+  if (actor.role !== UserRole.SECRETARIA && actor.role !== UserRole.SUPER_ADMIN)
+    throw new ForbiddenException('No autorizado para gestionar asignaciones');
+  if (
+    actor.role !== UserRole.SUPER_ADMIN &&
+    resolveInstitutionId(actor) !== school
+  )
+    throw new ForbiddenException('Asignación fuera de su institución');
+  return lockAcademicActor(tx, actor, school, relatedUsers, 'exclusive');
+}
+
+async function lockAcademicActor(
+  tx: Prisma.TransactionClient,
+  actor: Actor,
+  school: number,
+  relatedUsers: number[],
+  mode: 'shared' | 'exclusive',
+) {
   const users = await lockUserSecurity(tx, [actor.userId, ...relatedUsers]);
   const staff = users.find((u) => u.id === actor.userId);
   if (
     !staff ||
     staff.deletedAt ||
     staff.role !== actor.role ||
-    staff.institutionId !== school ||
+    staff.institutionId !==
+      (actor.role === UserRole.SUPER_ADMIN
+        ? (actor.institutionId ?? null)
+        : school) ||
     !matchesAuthVersion(staff.authVersion, actor.userAuthVersion)
   )
     throw new UnauthorizedException(
       'La cuenta cambió; vuelve a iniciar sesión',
     );
-  const inst = await lockInstitution(tx, school, 'shared');
+  const inst = await lockInstitution(tx, school, mode);
   if (
     !inst.activa ||
-    !matchesAuthVersion(inst.authVersion, actor.institutionAuthVersion)
+    (actor.role !== UserRole.SUPER_ADMIN &&
+      !matchesAuthVersion(inst.authVersion, actor.institutionAuthVersion))
   )
     throw new UnauthorizedException(
       'La institución cambió; vuelve a iniciar sesión',
@@ -76,7 +115,7 @@ export async function lockAcademicGroupAccess(
   if (!group) throw new ForbiddenException('No autorizado para este grupo');
   if (actor.role === UserRole.PROFESOR && group.directorId !== actor.userId) {
     // TeacherAssignment is the current group/subject authorization source.
-    // Its offering mirror is best-effort legacy sync, not a second role grant.
+    // Its offering mirror is synchronized on configuration writes, not a second role grant.
     const assignments = await tx.$queryRaw<{ id: number }[]>`
       SELECT id FROM "TeacherAssignment" WHERE "teacherId" = ${actor.userId}
         AND "groupId" = ${groupId} AND "subjectId" = ${subjectId} FOR SHARE`;

@@ -36,6 +36,8 @@ describe('AcademicService (unit)', () => {
       delete: jest.fn(),
     },
     groupSubject: {
+      create: jest.fn(),
+      findFirst: jest.fn(),
       upsert: jest.fn(),
       findMany: jest.fn(),
       findUnique: jest.fn(),
@@ -53,8 +55,11 @@ describe('AcademicService (unit)', () => {
       createMany: jest.fn(),
     },
     user: { findUnique: jest.fn(), findFirst: jest.fn() },
-    auditLog: { create: jest.fn() },
+    auditLog: { create: jest.fn(), createMany: jest.fn() },
     teacherAssignment: {
+      create: jest.fn(),
+      updateMany: jest.fn(),
+      deleteMany: jest.fn(),
       upsert: jest.fn(),
       findMany: jest.fn(),
       findUnique: jest.fn(),
@@ -63,6 +68,7 @@ describe('AcademicService (unit)', () => {
       delete: jest.fn(),
     },
     teacherOfferingAssignment: {
+      createManyAndReturn: jest.fn(),
       upsert: jest.fn(),
       findMany: jest.fn(),
       deleteMany: jest.fn(),
@@ -76,6 +82,9 @@ describe('AcademicService (unit)', () => {
       updateMany: jest.fn(),
     },
     academicOffering: {
+      create: jest.fn(),
+      update: jest.fn(),
+      updateMany: jest.fn(),
       upsert: jest.fn(),
       findMany: jest.fn(),
       findFirst: jest.fn(),
@@ -201,6 +210,87 @@ describe('AcademicService (unit)', () => {
     prisma.evaluationGrade.findFirst.mockReset().mockResolvedValue(null);
     prisma.academicEvaluation.findUnique.mockReset();
     prisma.auditLog.create.mockResolvedValue({});
+  }
+
+  let assignmentPeriod: number | null;
+  let assignmentTeacher: {
+    id: number;
+    role: UserRole;
+    institutionId: number;
+  } | null;
+  function mockAssignmentTransaction() {
+    assignmentPeriod = 5;
+    assignmentTeacher = { id: 5, role: UserRole.PROFESOR, institutionId: 100 };
+    prisma.$transaction.mockImplementation((fn) => fn(prisma));
+    prisma.$queryRaw
+      .mockReset()
+      .mockImplementation((strings: TemplateStringsArray) => {
+        const sql = strings.join('');
+        if (sql.includes('"User"'))
+          return Promise.resolve([
+            {
+              id: 1,
+              role: UserRole.SECRETARIA,
+              institutionId: 100,
+              authVersion: 0,
+              deletedAt: null,
+            },
+            ...(assignmentTeacher ? [assignmentTeacher] : []),
+          ]);
+        if (sql.includes('"Institution"'))
+          return Promise.resolve([
+            { id: 100, activa: true, authVersion: 0, deletedAt: null },
+          ]);
+        if (sql.includes('"Group"')) return Promise.resolve([{ id: 10 }]);
+        if (sql.includes('"Subject"'))
+          return Promise.resolve([
+            { id: 1, institutionId: 100, deletedAt: null },
+          ]);
+        if (sql.includes('"AcademicPeriod"'))
+          return Promise.resolve(
+            assignmentPeriod ? [{ id: assignmentPeriod }] : [],
+          );
+        throw new Error('Unexpected transaction query');
+      });
+    prisma.group.findFirst
+      .mockReset()
+      .mockResolvedValue({ id: 10, institutionId: 100 });
+    prisma.groupSubject.findFirst.mockReset().mockResolvedValue(null);
+    prisma.groupSubject.findUnique.mockReset().mockResolvedValue(null);
+    prisma.groupSubject.create
+      .mockReset()
+      .mockImplementation(({ data }) =>
+        Promise.resolve({ id: 50, ...data, weeklyHours: null }),
+      );
+    prisma.groupSubject.update.mockReset().mockImplementation(({ data }) =>
+      Promise.resolve({
+        id: 50,
+        groupId: 10,
+        subjectId: 1,
+        academicPeriodId: 5,
+        weeklyHours: null,
+        ...data,
+      }),
+    );
+    prisma.academicOffering.findUnique.mockReset().mockResolvedValue(null);
+    prisma.academicOffering.findMany.mockReset().mockResolvedValue([]);
+    prisma.academicOffering.create
+      .mockReset()
+      .mockImplementation(({ data }) =>
+        Promise.resolve({ id: 200, ...data, deletedAt: null }),
+      );
+    prisma.teacherAssignment.findUnique.mockReset().mockResolvedValue(null);
+    prisma.teacherAssignment.findFirst.mockReset().mockResolvedValue(null);
+    prisma.teacherAssignment.findMany.mockReset().mockResolvedValue([]);
+    prisma.teacherAssignment.create
+      .mockReset()
+      .mockImplementation(({ data }) => Promise.resolve({ id: 30, ...data }));
+    prisma.teacherOfferingAssignment.findMany.mockReset().mockResolvedValue([]);
+    prisma.teacherOfferingAssignment.createManyAndReturn
+      .mockReset()
+      .mockResolvedValue([]);
+    prisma.auditLog.create.mockResolvedValue({});
+    prisma.auditLog.createMany.mockResolvedValue({ count: 1 });
   }
 
   // ─── Grados ────────────────────────────────────────────────────────────
@@ -400,7 +490,7 @@ describe('AcademicService (unit)', () => {
       expect(result.meta.total).toBe(1);
       expect(prisma.group.findMany).toHaveBeenCalledWith({
         where: { institutionId: 100 },
-        include: { grade: true, subjects: true },
+        include: { grade: true, subjects: { where: { isActive: true } } },
         orderBy: { id: 'asc' },
         skip: 0,
         take: 20,
@@ -527,54 +617,36 @@ describe('AcademicService (unit)', () => {
   // ─── Asignar materia a grupo ──────────────────────────────────────────
 
   describe('assignSubjectToGroup', () => {
+    beforeEach(mockAssignmentTransaction);
     it('asigna materia al grupo y enlaza AcademicOffering si hay período activo', async () => {
-      // getGroup mock
-      prisma.group.findFirst.mockResolvedValue({
-        id: 10,
-        nombre: '1A',
-        grade: {},
-        subjects: [],
-      });
-      // getSubject mock
-      prisma.subject.findFirst.mockResolvedValue({ id: 1, nombre: 'Mat' });
-      prisma.groupSubject.upsert.mockResolvedValue({
-        id: 50,
-        groupId: 10,
-        subjectId: 1,
-      });
-      prisma.academicPeriod.findFirst.mockResolvedValue({ id: 5 });
-      prisma.groupSubject.update.mockResolvedValue({ id: 50 });
-      prisma.academicOffering.upsert.mockResolvedValue({ id: 200 });
-
       const result = await service.assignSubjectToGroup(secretariaActor, {
         groupId: 10,
         subjectId: 1,
       });
-
-      expect(result).toHaveProperty('academicOfferingId', 200);
+      expect(result).toMatchObject({
+        id: 50,
+        academicPeriodId: 5,
+        academicOfferingId: 200,
+      });
+      expect(prisma.academicOffering.create).toHaveBeenCalledWith({
+        data: {
+          groupId: 10,
+          subjectId: 1,
+          academicPeriodId: 5,
+          groupSubjectId: 50,
+          isActive: true,
+        },
+      });
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     });
-
     it('retorna groupSubject sin offering si no hay período activo', async () => {
-      prisma.group.findFirst.mockResolvedValue({
-        id: 10,
-        nombre: '1A',
-        grade: {},
-        subjects: [],
-      });
-      prisma.subject.findFirst.mockResolvedValue({ id: 1, nombre: 'Mat' });
-      prisma.groupSubject.upsert.mockResolvedValue({
-        id: 50,
-        groupId: 10,
-        subjectId: 1,
-      });
-      prisma.academicPeriod.findFirst.mockResolvedValue(null);
-
+      assignmentPeriod = null;
       const result = await service.assignSubjectToGroup(secretariaActor, {
         groupId: 10,
         subjectId: 1,
       });
-
-      expect(result.id).toBe(50);
+      expect(result).toMatchObject({ id: 50, academicPeriodId: null });
+      expect(prisma.academicOffering.create).not.toHaveBeenCalled();
     });
   });
 
@@ -791,47 +863,30 @@ describe('AcademicService (unit)', () => {
   // ─── Asignar profesor ─────────────────────────────────────────────────
 
   describe('assignTeacher', () => {
-    const teacherUser = {
-      id: 5,
-      role: 'PROFESOR',
-      institutionId: 100,
-    };
-
+    beforeEach(mockAssignmentTransaction);
     it('asigna profesor a grupo y materia', async () => {
-      prisma.user.findUnique.mockResolvedValue(teacherUser);
-      prisma.group.findFirst.mockResolvedValue({
-        id: 10,
-        institutionId: 100,
-        grade: {},
-        subjects: [],
-      });
-      prisma.subject.findFirst.mockResolvedValue({
-        id: 1,
-        institutionId: 100,
-      });
-      prisma.teacherAssignment.upsert.mockResolvedValue({
-        id: 30,
-        teacherId: 5,
-        groupId: 10,
-        subjectId: 1,
-      });
-      prisma.academicPeriod.findFirst.mockResolvedValue(null);
-
+      assignmentPeriod = null;
       const result = await service.assignTeacher(secretariaActor, {
         teacherId: 5,
         groupId: 10,
         subjectId: 1,
       });
-
-      expect(result.teacherId).toBe(5);
-    });
-
-    it('rechaza si el usuario no es PROFESOR', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        ...teacherUser,
-        role: 'ESTUDIANTE',
+      expect(result).toMatchObject({ teacherId: 5, academicOfferingId: null });
+      expect(prisma.groupSubject.create).toHaveBeenCalledWith({
+        data: {
+          groupId: 10,
+          subjectId: 1,
+          isActive: true,
+          academicPeriodId: null,
+        },
       });
-
+    });
+    it('rechaza si el usuario no es PROFESOR', async () => {
+      assignmentTeacher = {
+        id: 5,
+        role: UserRole.ESTUDIANTE,
+        institutionId: 100,
+      };
       await expect(
         service.assignTeacher(secretariaActor, {
           teacherId: 5,
@@ -839,11 +894,10 @@ describe('AcademicService (unit)', () => {
           subjectId: 1,
         }),
       ).rejects.toThrow(BadRequestException);
+      expect(prisma.teacherAssignment.create).not.toHaveBeenCalled();
     });
-
     it('rechaza si el profesor no existe', async () => {
-      prisma.user.findUnique.mockResolvedValue(null);
-
+      assignmentTeacher = null;
       await expect(
         service.assignTeacher(secretariaActor, {
           teacherId: 999,
@@ -851,14 +905,14 @@ describe('AcademicService (unit)', () => {
           subjectId: 1,
         }),
       ).rejects.toThrow(BadRequestException);
+      expect(prisma.teacherAssignment.create).not.toHaveBeenCalled();
     });
-
     it('rechaza cross-tenant: profesor de otra institución', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        ...teacherUser,
+      assignmentTeacher = {
+        id: 5,
+        role: UserRole.PROFESOR,
         institutionId: 200,
-      });
-
+      };
       await expect(
         service.assignTeacher(secretariaActor, {
           teacherId: 5,
@@ -866,6 +920,7 @@ describe('AcademicService (unit)', () => {
           subjectId: 1,
         }),
       ).rejects.toThrow(ForbiddenException);
+      expect(prisma.teacherAssignment.create).not.toHaveBeenCalled();
     });
   });
 
@@ -1187,85 +1242,101 @@ describe('AcademicService (unit)', () => {
   // ─── deleteGroupSubject ───────────────────────────────────────────────
 
   describe('deleteGroupSubject', () => {
-    it('elimina asignación grupo-materia', async () => {
+    beforeEach(mockAssignmentTransaction);
+    it('retira la asignación grupo-materia sin eliminar historial', async () => {
+      prisma.groupSubject.findFirst.mockResolvedValue({
+        groupId: 10,
+        subjectId: 1,
+      });
       prisma.groupSubject.findUnique.mockResolvedValue({
         id: 50,
-        group: { institutionId: 100 },
+        groupId: 10,
+        subjectId: 1,
+        isActive: true,
+        academicPeriodId: 5,
       });
-      prisma.groupSubject.delete.mockResolvedValue({ id: 50 });
-
       await service.deleteGroupSubject(secretariaActor, 50);
-
-      expect(prisma.groupSubject.delete).toHaveBeenCalledWith({
+      expect(prisma.groupSubject.update).toHaveBeenCalledWith({
         where: { id: 50 },
+        data: { isActive: false },
       });
+      expect(prisma.groupSubject.delete).not.toHaveBeenCalled();
     });
-
     it('lanza NotFoundException si no existe', async () => {
-      prisma.groupSubject.findUnique.mockResolvedValue(null);
-
       await expect(
         service.deleteGroupSubject(secretariaActor, 999),
       ).rejects.toThrow(NotFoundException);
     });
-
-    it('rechaza asignación de otra institución', async () => {
-      prisma.groupSubject.findUnique.mockResolvedValue({
-        id: 50,
-        group: { institutionId: 200 },
-      });
-
+    it('rechaza asignación de otra institución por filtro de relación', async () => {
       await expect(
         service.deleteGroupSubject(secretariaActor, 50),
-      ).rejects.toThrow(BadRequestException);
+      ).rejects.toThrow(NotFoundException);
+      expect(prisma.groupSubject.findFirst).toHaveBeenCalledWith({
+        where: { id: 50, group: { institutionId: 100 } },
+        select: { groupId: true, subjectId: true },
+      });
     });
   });
 
-  // ─── deleteTeacherAssignment ──────────────────────────────────────────
-
   describe('deleteTeacherAssignment', () => {
+    beforeEach(mockAssignmentTransaction);
     it('elimina asignación docente', async () => {
+      prisma.teacherAssignment.findFirst.mockResolvedValue({
+        groupId: 10,
+        subjectId: 1,
+        teacherId: 5,
+      });
       prisma.teacherAssignment.findUnique.mockResolvedValue({
         id: 30,
+        groupId: 10,
+        subjectId: 1,
         teacherId: 5,
-        group: { institutionId: 100 },
         academicOfferingId: null,
       });
       prisma.teacherAssignment.delete.mockResolvedValue({ id: 30 });
-
       await service.deleteTeacherAssignment(secretariaActor, 30);
-
-      expect(prisma.teacherAssignment.delete).toHaveBeenCalled();
+      expect(prisma.teacherAssignment.delete).toHaveBeenCalledWith({
+        where: { id: 30 },
+      });
     });
-
     it('lanza NotFoundException si la asignación no existe', async () => {
-      prisma.teacherAssignment.findUnique.mockResolvedValue(null);
-
       await expect(
         service.deleteTeacherAssignment(secretariaActor, 999),
       ).rejects.toThrow(NotFoundException);
     });
-
-    it('limpia relación canónica si tenía academicOfferingId y no quedan más', async () => {
+    it('limpia relación canónica operativa por par aunque puntero legacy sea otro', async () => {
+      prisma.teacherAssignment.findFirst.mockResolvedValue({
+        groupId: 10,
+        subjectId: 1,
+        teacherId: 5,
+      });
       prisma.teacherAssignment.findUnique.mockResolvedValue({
         id: 30,
+        groupId: 10,
+        subjectId: 1,
         teacherId: 5,
-        group: { institutionId: 100 },
-        academicOfferingId: 200,
+        academicOfferingId: 199,
       });
       prisma.teacherAssignment.delete.mockResolvedValue({ id: 30 });
-      prisma.teacherAssignment.findFirst.mockResolvedValue(null);
-      prisma.teacherOfferingAssignment.deleteMany.mockResolvedValue({
-        count: 1,
-      });
-
+      prisma.teacherOfferingAssignment.findMany.mockResolvedValue([
+        { id: 23, teacherId: 5, academicOfferingId: 200 },
+      ]);
       await service.deleteTeacherAssignment(secretariaActor, 30);
-
-      expect(prisma.teacherOfferingAssignment.deleteMany).toHaveBeenCalledWith(
+      expect(prisma.teacherOfferingAssignment.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { teacherId: 5, academicOfferingId: 200 },
+          where: {
+            teacherId: 5,
+            academicOffering: {
+              groupId: 10,
+              subjectId: 1,
+              academicPeriod: { estado: { not: 'CLOSED' } },
+            },
+          },
         }),
       );
+      expect(prisma.teacherOfferingAssignment.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: [23] } },
+      });
     });
   });
 
@@ -1471,6 +1542,7 @@ describe('AcademicService (unit)', () => {
 
   describe('listTeacherAssignments', () => {
     it('retorna asignaciones del profesor actual', async () => {
+      prisma.user.findFirst.mockResolvedValue({ institutionId: 100 });
       prisma.teacherAssignment.findMany.mockResolvedValue([
         { id: 30, teacherId: 5 },
       ]);
@@ -1481,7 +1553,7 @@ describe('AcademicService (unit)', () => {
     });
 
     it('rechaza consulta a profesor de otra institución', async () => {
-      prisma.user.findUnique.mockResolvedValue({ institutionId: 200 });
+      prisma.user.findFirst.mockResolvedValue(null);
 
       await expect(
         service.listTeacherAssignments(secretariaActor, 99),

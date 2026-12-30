@@ -253,7 +253,7 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
       {
         type: "tip",
         title: "Flujo recomendado",
-        text: "Crea o actualiza docentes aquí y completa las asignaciones en **Académico** o en las pantallas que tu colegio use para materia–grupo.",
+        text: "Crea o actualiza docentes aquí. Primero configura las materias del grupo en **Académico** y después asigna al docente desde **Ver asignaciones**. Retirar una asignación revoca su acceso operativo, no borra notas anteriores.",
       },
     ],
   },
@@ -271,7 +271,8 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
         type: "list",
         items: [
           "Define primero la jerarquía grado → grupo → materias del plan.",
-          "Revisa que cada grupo tenga al menos las materias que el colegio espera enseñar.",
+          "Revisa que cada grupo tenga las materias que el colegio espera enseñar. Si todavía no hay período activo, puedes configurar la estructura sin crear una oferta de otro período.",
+          "En **Resumen → Ver materias**, quitar una materia retira también sus asignaciones docentes y la oferta actual, pero conserva las notas y el historial. Para reactivarla, vuelve a asignar la materia y luego los docentes.",
           "Tras cambios estructurales, valida una cuenta de docente y una de estudiante de prueba.",
         ],
       },
