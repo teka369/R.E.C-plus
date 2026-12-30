@@ -1,15 +1,20 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { MailService } from '../mail/mail.service';
 import { LoginAttemptsService } from './login-attempts.service';
+import { hashRefreshToken } from './refresh-token-hash.util';
+const JTI = 'b534a9f0-9a3a-4b36-8177-1138201ab344';
+const expires = () => Math.floor(Date.now() / 1000) + 3600;
 
 const HASHED_PASSWORD = bcrypt.hashSync('secret123', 10);
 
 const baseUser = {
+  authVersion: 0,
   id: 1,
   publicId: 'uuid-user-1',
   nombres: 'Ana',
@@ -23,6 +28,7 @@ const baseUser = {
     nombre: 'Colegio Test',
     slug: 'colegio-test',
     activa: true,
+    authVersion: 0,
   },
 };
 
@@ -35,7 +41,11 @@ function makePrisma() {
       create: jest.fn(),
       findUnique: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn(),
     },
+    $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
+    $executeRaw: jest.fn(),
   };
 }
 
@@ -64,12 +74,26 @@ describe('AuthService', () => {
 
   beforeEach(async () => {
     prisma = makePrisma();
+    prisma.$transaction.mockImplementation((fn) => fn(prisma));
+    prisma.$queryRaw.mockImplementation((query: TemplateStringsArray) =>
+      Promise.resolve(
+        query.join('').includes('FROM "User"')
+          ? [baseUser]
+          : [{ id: 10, activa: true, maxUsers: 500, authVersion: 0 }],
+      ),
+    );
     jwt = makeJwt();
     loginAttempts = loginAttemptsMock();
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AuthService,
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn((key: string, fallback?: string) => fallback),
+          },
+        },
         { provide: PrismaService, useValue: prisma },
         { provide: JwtService, useValue: jwt },
         { provide: MailService, useValue: { sendPasswordReset: jest.fn() } },
@@ -118,14 +142,15 @@ describe('AuthService', () => {
       ).rejects.toThrow(UnauthorizedException);
     });
 
-    it('SUPER_ADMIN puede loguear aunque institución esté inactiva', async () => {
+    it('SUPER_ADMIN asociado no puede loguear con institución inactiva', async () => {
       prisma.user.findUnique.mockResolvedValue({
         ...baseUser,
         role: 'SUPER_ADMIN',
         institution: { ...baseUser.institution, activa: false },
       });
-      const result = await service.validateUser('ana@test.edu', 'secret123');
-      expect(result.role).toBe('SUPER_ADMIN');
+      await expect(
+        service.validateUser('ana@test.edu', 'secret123'),
+      ).rejects.toThrow(UnauthorizedException);
     });
 
     it('normaliza el email (trim + lowercase) antes de buscar', async () => {
@@ -175,7 +200,7 @@ describe('AuthService', () => {
     const session = {
       id: 50,
       userId: 1,
-      jti: 'jti-abc',
+      jti: JTI,
       tokenHash: bcrypt.hashSync('old-refresh', 10),
       expiresAt: new Date(Date.now() + 86400000),
       revokedAt: null,
@@ -193,7 +218,8 @@ describe('AuthService', () => {
       jwt.verifyAsync.mockResolvedValue({
         sub: 1,
         type: 'refresh',
-        jti: 'jti-abc',
+        jti: JTI,
+        exp: expires(),
       });
       prisma.authSession.findUnique.mockResolvedValue({
         ...session,
@@ -208,7 +234,8 @@ describe('AuthService', () => {
       jwt.verifyAsync.mockResolvedValue({
         sub: 1,
         type: 'refresh',
-        jti: 'jti-abc',
+        jti: JTI,
+        exp: expires(),
       });
       prisma.authSession.findUnique.mockResolvedValue({
         ...session,
@@ -223,7 +250,8 @@ describe('AuthService', () => {
       jwt.verifyAsync.mockResolvedValue({
         sub: 1,
         type: 'refresh',
-        jti: 'jti-abc',
+        jti: JTI,
+        exp: expires(),
       });
       prisma.authSession.findUnique.mockResolvedValue(session);
       await expect(service.refresh('token-que-no-coincide')).rejects.toThrow(
@@ -235,7 +263,8 @@ describe('AuthService', () => {
       jwt.verifyAsync.mockResolvedValue({
         sub: 99,
         type: 'refresh',
-        jti: 'jti-abc',
+        jti: JTI,
+        exp: expires(),
       });
       prisma.authSession.findUnique.mockResolvedValue(session); // userId: 1
       await expect(service.refresh('any')).rejects.toThrow(
@@ -246,36 +275,78 @@ describe('AuthService', () => {
 
   // ─── logout ─────────────────────────────────────────────────────────────────
   describe('logout', () => {
-    it('revoca la sesión si existe y no está revocada', async () => {
-      jwt.verifyAsync.mockResolvedValue({ jti: 'jti-abc' });
-      prisma.authSession.findUnique.mockResolvedValue({
-        id: 50,
-        userId: 1,
-        jti: 'jti-abc',
-        revokedAt: null,
+    const token = 'valid-refresh';
+    const session = { id: 50, userId: 1, tokenHash: hashRefreshToken(token) };
+    beforeEach(() => {
+      jwt.verifyAsync.mockResolvedValue({
+        sub: 1,
+        type: 'refresh',
+        jti: JTI,
+        exp: expires(),
       });
-      await service.logout('token');
-      expect(prisma.authSession.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({ revokedAt: expect.any(Date) }),
-        }),
+      prisma.authSession.findUnique.mockResolvedValue(session);
+    });
+
+    it('revoca la cadena con el mismo bloqueo de usuario que refresh', async () => {
+      await service.logout(token);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$queryRaw.mock.calls[0][0].join('')).toContain(
+        'FOR NO KEY UPDATE',
       );
+      expect(prisma.$executeRaw.mock.calls[0][0].join('')).toContain(
+        'WITH RECURSIVE chain',
+      );
+      expect(prisma.$executeRaw.mock.calls[0].slice(1)).toEqual([50, 1, 1, 1]);
     });
 
     it('no falla si la sesión ya no existe', async () => {
-      jwt.verifyAsync.mockResolvedValue({ jti: 'jti-abc' });
       prisma.authSession.findUnique.mockResolvedValue(null);
-      await expect(service.logout('token')).resolves.toBeUndefined();
+      await expect(service.logout(token)).resolves.toBeUndefined();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
-    it('no actualiza si la sesión ya estaba revocada', async () => {
-      jwt.verifyAsync.mockResolvedValue({ jti: 'jti-abc' });
-      prisma.authSession.findUnique.mockResolvedValue({
-        id: 50,
-        revokedAt: new Date(),
+    it('rechaza una sesión de otro usuario o un hash diferente', async () => {
+      prisma.authSession.findUnique.mockResolvedValueOnce({
+        ...session,
+        userId: 99,
       });
-      await service.logout('token');
-      expect(prisma.authSession.update).not.toHaveBeenCalled();
+      await expect(service.logout(token)).rejects.toThrow(
+        UnauthorizedException,
+      );
+      await expect(service.logout('wrong-token')).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
+
+    it('traduce los errores JWT a 401 antes de consultar la base', async () => {
+      jwt.verifyAsync.mockRejectedValue(new Error('jwt expired'));
+      await expect(service.logout(token)).rejects.toThrow(
+        UnauthorizedException,
+      );
+      await expect(service.refresh(token)).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(prisma.authSession.findUnique).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { sub: 0, type: 'refresh', jti: JTI, exp: expires() },
+      { sub: 1, type: 'access', jti: JTI, exp: expires() },
+      { sub: 1, type: 'refresh', jti: JTI },
+      { sub: 1, type: 'refresh', jti: 'invalid', exp: expires() },
+    ])(
+      'rechaza claims incorrectos sin consultar la base: %j',
+      async (payload) => {
+        jwt.verifyAsync.mockResolvedValue(payload);
+        await expect(service.logout(token)).rejects.toThrow(
+          UnauthorizedException,
+        );
+        await expect(service.refresh(token)).rejects.toThrow(
+          UnauthorizedException,
+        );
+        expect(prisma.authSession.findUnique).not.toHaveBeenCalled();
+      },
+    );
   });
 });

@@ -90,30 +90,16 @@ export default function BlogPage() {
     <div className="min-h-screen">
       <Navbar />
 
-      <header
-        className="relative text-rec-text-on-media text-center py-24 overflow-hidden"
-        style={{
-          background:
-            "linear-gradient(135deg, var(--rec-primary-strong) 0%, var(--rec-primary) 100%)",
-        }}
-      >
-        <div className="absolute inset-0 rec-grid-bg opacity-20" />
-        <div className="relative z-10 max-w-3xl mx-auto px-6">
-          <span
-            className="inline-block mb-4 rounded-full px-4 py-1.5 text-xs font-semibold tracking-widest uppercase"
-            style={{
-              background: "color-mix(in srgb, var(--rec-text-on-media) 15%, transparent)",
-              border: "1px solid color-mix(in srgb, var(--rec-text-on-media) 30%, transparent)",
-            }}
-          >
+      <header className="border-b border-rec-border-default bg-rec-bg-base py-16">
+        <div className="mx-auto max-w-3xl px-6">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">
             Blog
-          </span>
-          <h1 className="text-4xl md:text-5xl font-extrabold mb-4 drop-shadow-lg">
-            Educación, Normativa y Gestión Escolar
+          </p>
+          <h1 className="mt-2 text-4xl font-semibold text-rec-text-primary md:text-5xl">
+            Notas sobre normativa y gestión escolar
           </h1>
-          <p className="text-rec-text-on-media/85 text-lg max-w-xl mx-auto">
-            Artículos prácticos sobre gestión académica, normativa educativa
-            colombiana y tecnología para colegios.
+          <p className="mt-4 max-w-2xl text-lg text-rec-text-muted">
+            Solo se presenta como publicado lo que ya tiene texto. El resto sigue en redacción y se dice así.
           </p>
         </div>
       </header>
@@ -192,74 +178,50 @@ export default function BlogPage() {
             >
               Más artículos
             </h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <ul className="divide-y divide-rec-border-default border-y border-rec-border-default">
               {rest.map((post) => (
-                <Link
-                  key={post.slug}
-                  href={`/blog/${post.slug}`}
-                  className="group rec-glass rounded-2xl p-6 hover:shadow-md transition flex flex-col"
-                >
-                  <div className="flex items-center gap-2 mb-3">
-                    <span
-                      className="rounded-full px-3 py-1 text-xs font-semibold"
-                      style={{
-                        background: "var(--rec-soft)",
-                        color: "var(--rec-primary-strong)",
-                      }}
-                    >
-                      {post.category}
-                    </span>
-                    <span className="text-xs text-rec-text-subtle">
-                      {post.readTime}
-                    </span>
-                  </div>
-                  <h3
-                    className="font-bold text-lg mb-2 group-hover:underline decoration-1 underline-offset-2"
-                    style={{ color: "var(--rec-title)" }}
-                  >
-                    {post.title}
-                  </h3>
-                  <p className="text-sm text-rec-text-muted leading-relaxed flex-1">
-                    {post.excerpt}
-                  </p>
-                  <p className="text-xs text-rec-text-subtle mt-4">
-                    {formatDate(post.date)}
-                  </p>
-                </Link>
+                <li key={post.slug}>
+                  <Link href={`/blog/${post.slug}`} className="block py-4">
+                    <p className="text-xs font-semibold uppercase tracking-[0.12em] text-rec-earth">
+                      {post.category} · En redacción
+                    </p>
+                    <h3 className="mt-1 text-lg font-medium text-rec-text-primary">
+                      {post.title}
+                    </h3>
+                    <p className="mt-1 max-w-3xl text-sm text-rec-text-muted">
+                      {post.excerpt}
+                    </p>
+                    <p className="mt-2 text-xs text-rec-text-subtle">
+                      {formatDate(post.date)} · {post.readTime}
+                    </p>
+                  </Link>
+                </li>
               ))}
-            </div>
+            </ul>
           </div>
         </section>
 
         {/* CTA */}
-        <section
-          className="py-16 text-rec-text-on-media text-center"
-          style={{
-            background:
-              "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))",
-          }}
-        >
+        <section className="border-t border-rec-border-default py-16 text-center">
           <div className="mx-auto max-w-xl px-6">
-            <h2 className="text-2xl font-extrabold mb-3">
-              ¿Quieres ver Recedu en acción?
+            <h2 className="mb-3 text-2xl font-semibold text-rec-text-primary">
+              El producto no está en el blog.
             </h2>
-            <p className="text-rec-text-on-media/80 mb-8">
-              Descubre cómo la plataforma puede transformar la gestión académica
-              de tu colegio.
+            <p className="mb-8 text-rec-text-muted">
+              Para ver paneles, el camino es contacto o el acceso de cada rol.
             </p>
-            <div className="flex flex-wrap gap-4 justify-center">
+            <div className="flex flex-wrap justify-center gap-3">
               <Link
                 href="/Contacto"
-                className="rounded-full px-7 py-3 text-sm font-bold bg-rec-bg-elevated transition hover:opacity-90"
-                style={{ color: "var(--rec-primary-strong)" }}
+                className="inline-flex min-h-11 items-center rounded-lg bg-rec-primary px-5 text-sm font-semibold text-rec-text-on-primary"
               >
-                Solicitar demostración
+                Hablar con el equipo
               </Link>
               <Link
                 href="/Informacion"
-                className="rounded-full px-7 py-3 text-sm font-bold border border-rec-text-on-media/50 text-rec-text-on-media transition hover:bg-rec-bg-elevated/10"
+                className="inline-flex min-h-11 items-center rounded-lg border border-rec-border-default px-5 text-sm font-semibold text-rec-text-primary"
               >
-                Conocer la plataforma
+                Qué es REC
               </Link>
             </div>
           </div>

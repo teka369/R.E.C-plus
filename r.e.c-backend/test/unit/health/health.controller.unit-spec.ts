@@ -29,6 +29,41 @@ describe('HealthController', () => {
     });
   });
 
+  describe('ready', () => {
+    it('returns ready when the database responds', async () => {
+      prisma.$queryRaw.mockResolvedValue([{ '?column?': 1 }]);
+      const result = await controller.ready();
+      expect(result.ready).toBe(true);
+      expect(result.services.database.status).not.toBe('down');
+    });
+
+    it('reports degraded readiness when the database is slow', async () => {
+      const clock = jest.spyOn(Date, 'now').mockReturnValueOnce(1000);
+      try {
+        prisma.$queryRaw.mockImplementation(() => {
+          clock.mockReturnValueOnce(1150);
+          return Promise.resolve([{ '?column?': 1 }]);
+        });
+        const result = await controller.ready();
+        expect(result).toMatchObject({
+          ready: true,
+          status: 'degraded',
+          services: { database: { status: 'degraded', latency: 150 } },
+        });
+      } finally {
+        clock.mockRestore();
+      }
+    });
+
+    it('throws HTTP 503 with ready false when the database fails', async () => {
+      prisma.$queryRaw.mockRejectedValue(new Error('Connection refused'));
+      await expect(controller.ready()).rejects.toMatchObject({
+        status: 503,
+        response: { ready: false, status: 'down' },
+      });
+    });
+  });
+
   describe('metrics', () => {
     it('returns memory and rounded cpu percent without process fingerprint fields', () => {
       const result = controller.metrics();

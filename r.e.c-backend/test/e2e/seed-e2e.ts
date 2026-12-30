@@ -1,10 +1,14 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { PrismaClient } from '@prisma/client';
+import { createPgAdapter } from '../../src/prisma/pg-adapter';
+import { assertPrismaDisposableConnection } from '../helpers/assert-prisma-disposable-connection';
+import { verifyDisposableConnections } from '../helpers/verify-disposable-connection';
 import * as bcrypt from 'bcryptjs';
 import { assertE2eDatabase } from './assert-e2e-database';
 
 const SLUG = 'e2e-recedu';
+const CATALOG_SLUG = 'e2e-recedu-catalog';
 const PASSWORD = 'E2e-Password-1';
 const FIXTURE_PATH = resolve(__dirname, '.generated/fixture.json');
 
@@ -16,6 +20,13 @@ export type E2eFixture = {
   teacherGroupLabel: string;
   subject: string;
   spareSubject: string;
+  catalog: {
+    email: string;
+    grade: string;
+    group: string;
+    subject: string;
+    total: number;
+  };
   report: {
     notaFinal: number;
     notaFinalText: string;
@@ -39,6 +50,13 @@ const fixture: E2eFixture = {
   teacherGroupLabel: 'E2E Grado – E2E Grupo A',
   subject: 'E2E Matematicas',
   spareSubject: 'E2E Libre',
+  catalog: {
+    email: 'e2e.catalogo@e2e.test',
+    grade: 'Catálogo Grado',
+    group: 'Catálogo Grupo 105',
+    subject: 'Catálogo Materia 105',
+    total: 105,
+  },
   report: {
     notaFinal: 3.7,
     notaFinalText: '3.70',
@@ -79,11 +97,18 @@ const fixture: E2eFixture = {
 };
 
 async function main() {
-  assertE2eDatabase();
-  const prisma = new PrismaClient();
+  const target = assertE2eDatabase();
+  await verifyDisposableConnections(target, [
+    process.env.DATABASE_URL!,
+    process.env.DATABASE_DIRECT_URL!,
+  ]);
+  const prisma = new PrismaClient({
+    adapter: createPgAdapter(process.env.DATABASE_URL!),
+  });
   const password = await bcrypt.hash(PASSWORD, 12);
 
   try {
+    await assertPrismaDisposableConnection(prisma, target);
     const existing = await prisma.institution.findUnique({
       where: { slug: SLUG },
       select: { id: true },
@@ -219,6 +244,51 @@ async function main() {
         notaFinal: fixture.report.notaFinal,
         finalSource: 'COMPUTED',
         observaciones: fixture.report.observaciones,
+      },
+    });
+
+    // Institución aparte: no altera los datos de las pruebas de otros roles.
+    const existingCatalog = await prisma.institution.findUnique({
+      where: { slug: CATALOG_SLUG },
+      select: { id: true },
+    });
+    if (existingCatalog) {
+      await prisma.user.deleteMany({
+        where: { institutionId: existingCatalog.id },
+      });
+      await prisma.institution.delete({ where: { id: existingCatalog.id } });
+    }
+    const catalogInstitution = await prisma.institution.create({
+      data: { nombre: 'E2E Catálogo grande', slug: CATALOG_SLUG },
+    });
+    const catalogGrade = await prisma.grade.create({
+      data: {
+        institutionId: catalogInstitution.id,
+        nombre: fixture.catalog.grade,
+      },
+    });
+    await prisma.group.createMany({
+      data: Array.from({ length: fixture.catalog.total }, (_, index) => ({
+        institutionId: catalogInstitution.id,
+        gradeId: catalogGrade.id,
+        nombre: `Catálogo Grupo ${index + 1}`,
+      })),
+    });
+    await prisma.subject.createMany({
+      data: Array.from({ length: fixture.catalog.total }, (_, index) => ({
+        institutionId: catalogInstitution.id,
+        nombre: `Catálogo Materia ${index + 1}`,
+      })),
+    });
+    await prisma.user.create({
+      data: {
+        institutionId: catalogInstitution.id,
+        nombres: 'Secretaría',
+        apellidos: 'Catálogo E2E',
+        email: fixture.catalog.email,
+        password,
+        role: 'SECRETARIA',
+        mustChangePassword: false,
       },
     });
 

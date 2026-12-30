@@ -1,7 +1,7 @@
 // Script to assert uniqueness constraints on StudentGroup, GroupSubject, TeacherAssignment
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('./create-prisma-client');
 const bcrypt = require('bcryptjs');
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   const ts = Date.now();

@@ -84,7 +84,7 @@ export default function DocentePanel() {
   const [entries, setEntries] = useState<ScheduleEntry[]>([]);
   const [events, setEvents] = useState<ScheduleEvent[]>([]);
   const [recoveries, setRecoveries] = useState<RecoveryRequest[]>([]);
-  const [showWeeklyTrend, setShowWeeklyTrend] = useState(true);
+  const [showWeeklyTrend, setShowWeeklyTrend] = useState(false);
   const [weeklyTrendReady, setWeeklyTrendReady] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -166,7 +166,7 @@ export default function DocentePanel() {
   const totalTemarios = syllabi.length;
   const now = Date.now();
 
-  const insightByAssignment: AssignmentInsight[] = assignments.map((assignment) => {
+  const insightByAssignment: AssignmentInsight[] = assignments.filter((assignment) => assignment.group && assignment.subject).map((assignment) => {
     const groupId = assignment.group.id;
     const subjectId = assignment.subject.id;
     const perAssignmentMaterials = materials.filter(
@@ -214,6 +214,14 @@ export default function DocentePanel() {
     .slice(0, 5);
 
   const bloquesSemanales = entries.length;
+  const todayDow = new Date().getDay() === 0 ? 7 : new Date().getDay();
+  const dayLabel: Record<number, string> = { 1: "Lunes", 2: "Martes", 3: "Miércoles", 4: "Jueves", 5: "Viernes", 6: "Sábado", 7: "Domingo" };
+  const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+  const todayEntries = entries
+    .filter((entry) => entry.dayOfWeek === todayDow)
+    .sort((a, b) => a.startMinutes - b.startMinutes)
+    .slice(0, 4);
+  const pendingRecoveries = recoveries.filter((item) => item.status === "PENDING").slice(0, 4);
   const temariosActivos = syllabi.filter((item) => item.status === "ACTIVO").length;
 
   const weekSlots = buildWeekSlots(6);
@@ -237,287 +245,115 @@ export default function DocentePanel() {
 
   return (
     <div className="space-y-6">
-      <section
-        id="tour-docente-hero"
-        className="relative overflow-hidden rounded-3xl border border-rec-border-default bg-gradient-to-r from-rec-success-bg via-rec-warning-bg to-rec-info-bg p-4 sm:p-6 shadow-sm"
-      >
-        <div className="pointer-events-none absolute -right-16 -top-16 h-44 w-44 rounded-full bg-rec-bg-elevated/40 blur-2xl" />
-        <div className="pointer-events-none absolute -left-16 -bottom-16 h-48 w-48 rounded-full bg-rec-chart-amber/20 blur-2xl" />
-        <div className="relative flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-rec-success-text">Panel Docente</p>
-            <h1 className="mt-2 text-3xl font-black text-rec-text-primary">Bienvenido, {user?.name || "Docente"}</h1>
-            <p className="mt-2 max-w-2xl text-sm text-rec-text-secondary">
-              Supervisa cobertura académica, recuperaciones y ritmo semanal en un solo vistazo.
-            </p>
-          </div>
-          <div className="flex flex-col items-stretch gap-3 sm:items-end">
-            <Link
-              id="btn-nueva-nota"
-              href="/docente/gestion-academica"
-              prefetch={false}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-rec-primary px-4 py-2.5 text-sm font-semibold text-rec-text-on-primary shadow-sm transition hover:opacity-95"
-            >
-              + Nueva nota
-            </Link>
-            <div
-              id="tour-docente-pulso"
-              className="rounded-2xl border border-white/70 bg-rec-bg-elevated/70 px-4 py-3 backdrop-blur"
-            >
-              <p className="text-xs font-semibold uppercase tracking-widest text-rec-text-subtle">Pulso de hoy</p>
-              <p className="text-2xl font-black text-rec-text-primary">{solicitudesPendientes}</p>
-              <p className="text-xs text-rec-text-muted">solicitudes pendientes</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section
-        id="resumen-periodo"
-        className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4"
-        aria-label="Resumen del período"
-      >
-        <MetricCard
-          icon={<FiLayers className="h-5 w-5" />}
-          label="Asignaciones"
-          value={totalAsignaciones}
-          hint={`${temariosActivos} temarios activos`}
-          tone="emerald"
-        />
-        <MetricCard
-          icon={<FiBook className="h-5 w-5" />}
-          label="Materiales"
-          value={totalMateriales}
-          hint={`${totalTemarios} temarios creados`}
-          tone="cyan"
-        />
-        <MetricCard
-          icon={<FiMessageSquare className="h-5 w-5" />}
-          label="Recuperaciones"
-          value={recoveries.length}
-          hint={`${solicitudesCerradas} finalizadas`}
-          tone="amber"
-        />
-        <MetricCard
-          icon={<FiClock className="h-5 w-5" />}
-          label="Bloques semanales"
-          value={bloquesSemanales}
-          hint={`${eventosProximos.length} eventos próximos`}
-          tone="rose"
-        />
-      </section>
-
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <div
-          id="tour-actividad-semanal"
-          className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 shadow-sm xl:col-span-3"
-        >
-          <button
-            type="button"
-            onClick={() => setShowWeeklyTrend((prev) => !prev)}
-            className="flex w-full items-center justify-between rounded-xl border border-rec-border-default bg-rec-bg-base px-4 py-3 text-left transition hover:bg-rec-bg-muted"
-          >
-            <div>
-              <h2 className="text-lg font-bold text-rec-text-primary">Actividad real últimas 6 semanas</h2>
-              <p className="text-sm text-rec-text-subtle">Conteo semanal de publicaciones y gestiones de recuperaciones.</p>
-            </div>
-            <FiChevronDown
-              className={`h-5 w-5 text-rec-text-subtle transition-transform duration-300 ${showWeeklyTrend ? "rotate-180" : "rotate-0"}`}
-            />
-          </button>
-
-          <div
-            className={`overflow-hidden transition-all duration-500 ease-in-out ${
-              showWeeklyTrend ? "mt-4 max-h-[1600px] opacity-100" : "max-h-0 opacity-0"
-            }`}
-          >
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {weeklyTrend.map((point) => {
-                const weeklyMax = Math.max(1, point.publicaciones, point.recuperaciones);
-                return (
-                  <div key={point.label} className="rounded-xl border border-rec-border-default bg-rec-bg-base p-4">
-                    <div className="mb-2 flex items-center justify-between">
-                      <p className="text-xs font-bold uppercase tracking-wide text-rec-text-subtle">Semana {point.label}</p>
-                      <p className="text-xs text-rec-text-subtle">Total {point.publicaciones + point.recuperaciones}</p>
-                    </div>
-                    <div className="space-y-2">
-                      <TrendRow label="Publicaciones" value={point.publicaciones} color="cyan" maxValue={weeklyMax} />
-                      <TrendRow label="Recuperaciones" value={point.recuperaciones} color="amber" maxValue={weeklyMax} />
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-
-        <div
-          id="tabla-grupos"
-          className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 shadow-sm xl:col-span-2"
-        >
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-bold text-rec-text-primary">Cobertura por materia</h2>
-              <p className="text-sm text-rec-text-subtle">Materiales, temarios y preparación por asignación.</p>
-            </div>
-            <Link
-              href="/docente/materiales"
-              prefetch={false}
-              className="rounded-full border border-rec-success-border px-3 py-1 text-xs font-semibold text-rec-success-text transition hover:bg-rec-success-bg"
-            >
-              Ver materiales
-            </Link>
-          </div>
-
-          {loading && <p className="py-10 text-center text-sm text-rec-text-subtle">Cargando tablero docente...</p>}
-          {error && (
-            <div className="rounded-xl border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text">{error}</div>
-          )}
-
-          {!loading && !error && insightByAssignment.length === 0 && (
-            <div className="rounded-xl border border-dashed border-rec-border-strong bg-rec-bg-base p-4 sm:p-6 text-center">
-              <p className="font-medium text-rec-text-secondary">No hay asignaciones activas</p>
-              <p className="mt-1 text-sm text-rec-text-subtle">Cuando tengas grupos asignados, verás cobertura y ritmo.</p>
-            </div>
-          )}
-
-          {!loading && !error && insightByAssignment.length > 0 && (
-            <div className="space-y-4">
-              {insightByAssignment.map((insight) => (
-                <div key={insight.id} className="rounded-xl border border-rec-border-default bg-rec-bg-base/70 p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-sm font-bold text-rec-text-primary">{insight.subjectName}</p>
-                      <p className="text-xs text-rec-text-subtle">
-                        {insight.groupName} · {insight.gradeName}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="rounded-full bg-rec-info-bg-strong px-2 py-1 font-semibold text-rec-info-text">
-                        {insight.materials} materiales
-                      </span>
-                      <span className="rounded-full bg-rec-warning-bg px-2 py-1 font-semibold text-rec-warning-text">
-                        {insight.syllabi} temarios
-                      </span>
-                      <span
-                        className={`rounded-full px-2 py-1 font-semibold ${
-                          insight.temarioActivo
-                            ? "bg-rec-success-bg-muted text-rec-success-text"
-                            : "bg-rec-danger-bg-strong text-rec-danger-text"
-                        }`}
-                      >
-                        {insight.temarioActivo ? "Activo" : "Sin activar"}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="mt-3">
-                    <ProgressBar value={insight.coverage} color="emerald" />
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div id="tour-docente-indicadores" className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 shadow-sm">
-          <h2 className="text-lg font-bold text-rec-text-primary">Indicadores</h2>
-          <p className="text-sm text-rec-text-subtle">Progreso global del trabajo docente.</p>
-          <div className="mt-5 grid grid-cols-2 gap-3">
-            <RingMeter value={coveragePromedio} label="Cobertura" tone="emerald" />
-            <RingMeter value={tasaRespuesta} label="Respuesta" tone="amber" />
-            <RingMeter
-              value={recoveries.length ? Math.round((solicitudesPendientes / recoveries.length) * 100) : 0}
-              label="Pendiente"
-              tone="rose"
-            />
-            <RingMeter
-              value={Math.min(100, Math.round((eventosProximos.length / Math.max(1, bloquesSemanales)) * 100))}
-              label="Agenda"
-              tone="cyan"
-            />
-          </div>
-          <p className="mt-3 text-[11px] text-rec-text-subtle">
-            Cobertura: 50% por materiales cargados y 50% por temario activo en cada asignación.
+      <section id="tour-docente-hero" className="flex flex-col gap-4 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi jornada</p>
+          <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary sm:text-3xl">{user?.name || "Docente"}</h1>
+          <p id="resumen-periodo" className="mt-2 max-w-2xl text-sm text-rec-text-secondary">
+            {totalAsignaciones} asignaciones · {totalMateriales} materiales · {totalTemarios} temarios · {bloquesSemanales} bloques de horario
           </p>
         </div>
-      </div>
+        <div className="flex flex-col gap-2 sm:items-end">
+          <Link
+            id="btn-nueva-nota"
+            href="/docente/gestion-academica"
+            prefetch={false}
+            className="inline-flex min-h-11 items-center justify-center rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary"
+          >
+            Registrar notas
+          </Link>
+          <p id="tour-docente-pulso" className="text-sm text-rec-text-secondary">
+            {solicitudesPendientes} solicitudes pendientes
+          </p>
+        </div>
+      </section>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-        <div
-          id="tour-docente-agenda"
-          className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 shadow-sm xl:col-span-2"
-        >
-          <div className="mb-4 flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-bold text-rec-text-primary">Agenda próxima</h2>
-              <p className="text-sm text-rec-text-subtle">Eventos y sesiones más cercanas de tus grupos.</p>
-            </div>
-            <Link
-              href="/docente/horarios"
-              prefetch={false}
-              className="rounded-full border border-rec-info-border px-3 py-1 text-xs font-semibold text-rec-info-text transition hover:bg-rec-info-bg"
-            >
-              Ver horarios
-            </Link>
-          </div>
+      <section id="tour-actividad-semanal" className="space-y-3">
+        <div className="flex items-end justify-between gap-3">
+          <h2 className="text-sm font-semibold text-rec-text-primary">Hoy en el horario</h2>
+          <Link href="/docente/horarios" prefetch={false} className="text-sm font-semibold text-rec-primary">Ver horario</Link>
+        </div>
+        {todayEntries.length === 0 ? (
+          <p className="text-sm text-rec-text-muted">No hay bloques cargados para {dayLabel[todayDow] || "hoy"}.</p>
+        ) : (
+          <ul className="divide-y divide-rec-border-default border-y border-rec-border-default">
+            {todayEntries.map((entry) => (
+              <li key={entry.id} className="flex min-h-11 items-center justify-between gap-3 py-2 text-sm">
+                <span className="font-medium text-rec-text-primary">{entry.title || "Bloque"}</span>
+                <span className="shrink-0 text-rec-text-muted">{clock(entry.startMinutes)}–{clock(entry.endMinutes)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
-          {eventosProximos.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-rec-border-strong bg-rec-bg-base p-4 sm:p-6 text-center text-sm text-rec-text-subtle">
-              No hay eventos próximos registrados.
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {eventosProximos.map((event) => (
-                <div key={event.id} className="rounded-xl border border-rec-border-default bg-rec-bg-base p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="font-semibold text-rec-text-primary">{event.title}</p>
-                    <span className="rounded-full bg-rec-bg-elevated px-2 py-1 text-xs font-medium text-rec-text-muted">
-                      Grupo {event.groupId}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-rec-text-subtle">
-                    {new Date(event.startAt).toLocaleString()} - {new Date(event.endAt).toLocaleTimeString()}
-                  </p>
-                  {event.location && <p className="mt-1 text-xs text-rec-text-subtle">Lugar: {event.location}</p>}
+      <section id="tabla-grupos" className="space-y-3">
+        <h2 className="text-sm font-semibold text-rec-text-primary">Asignaciones</h2>
+        {loading && <p className="text-sm text-rec-text-muted">Cargando asignaciones…</p>}
+        {error && <p className="rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text" role="alert">{error}</p>}
+        {!loading && !error && insightByAssignment.length === 0 && (
+          <p className="text-sm text-rec-text-muted">Cuando secretaría te asigne grupos, aparecerán aquí.</p>
+        )}
+        {!loading && !error && insightByAssignment.length > 0 && (
+          <ul className="divide-y divide-rec-border-default border-y border-rec-border-default">
+            {insightByAssignment.map((insight) => (
+              <li key={insight.id} className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-rec-text-primary">{insight.subjectName}</p>
+                  <p className="text-xs text-rec-text-muted">{insight.groupName} · {insight.gradeName}</p>
                 </div>
-              ))}
-            </div>
-          )}
-        </div>
+                <div className="flex gap-3 text-sm font-semibold">
+                  <Link href="/docente/gestion-academica" prefetch={false} className="text-rec-primary">Notas</Link>
+                  <Link href="/docente/materiales" prefetch={false} className="text-rec-text-secondary">Materiales</Link>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
-        <div id="tour-docente-acciones" className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 shadow-sm">
-          <h2 className="text-lg font-bold text-rec-text-primary">Acciones rápidas</h2>
-          <p className="text-sm text-rec-text-subtle">Atajos para tus tareas más frecuentes.</p>
-          <div className="mt-4 space-y-3">
-            <QuickAction
-              href="/docente/materiales/crear"
-              icon={<FiBook className="h-4 w-4" />}
-              title="Crear material"
-              description="Publica PDFs, videos, enlaces y guías prácticas."
-            />
-            <QuickAction
-              href="/docente/temarios"
-              icon={<FiFileText className="h-4 w-4" />}
-              title="Ajustar temarios"
-              description="Activa y alinea contenidos por grupo y periodo."
-            />
-            <QuickAction
-              href="/docente/recuperaciones"
-              icon={<FiActivity className="h-4 w-4" />}
-              title="Gestionar recuperaciones"
-              description="Responde solicitudes y cierra casos pendientes."
-            />
-            <QuickAction
-              href="/docente/gestion-academica"
-              icon={<FiTrendingUp className="h-4 w-4" />}
-              title="Gestión académica"
-              description="Registra notas, avances e inasistencias por estudiante."
-            />
-          </div>
+      <section id="tour-docente-indicadores" className="space-y-3">
+        <div className="flex items-end justify-between gap-3">
+          <h2 className="text-sm font-semibold text-rec-text-primary">Recuperaciones</h2>
+          <Link href="/docente/recuperaciones" prefetch={false} className="text-sm font-semibold text-rec-primary">Gestionar</Link>
         </div>
-      </div>
+        {pendingRecoveries.length === 0 ? (
+          <p className="text-sm text-rec-text-muted">No hay solicitudes pendientes.</p>
+        ) : (
+          <ul className="divide-y divide-rec-border-default border-y border-rec-border-default">
+            {pendingRecoveries.map((item) => (
+              <li key={item.id} className="py-3 text-sm">
+                <p className="font-medium text-rec-text-primary">{item.subject?.nombre || "Materia"} · {item.group?.nombre || `Grupo ${item.groupId}`}</p>
+                <p className="text-xs text-rec-text-muted">{item.status}{item.dueDate ? ` · vence ${new Date(item.dueDate).toLocaleDateString("es-CO")}` : ""}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
-      <DocenteGuideBarPreferenceCard />
+      <section id="tour-docente-agenda" className="space-y-3">
+        <h2 className="text-sm font-semibold text-rec-text-primary">Próximos eventos</h2>
+        {eventosProximos.length === 0 ? (
+          <p className="text-sm text-rec-text-muted">No hay eventos próximos.</p>
+        ) : (
+          <ul className="divide-y divide-rec-border-default border-y border-rec-border-default">
+            {eventosProximos.map((event) => (
+              <li key={event.id} className="py-3 text-sm">
+                <p className="font-medium text-rec-text-primary">{event.title}</p>
+                <p className="text-xs text-rec-text-muted">{new Date(event.startAt).toLocaleString("es-CO")}{event.location ? ` · ${event.location}` : ""}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <nav id="tour-docente-acciones" className="grid gap-2 sm:grid-cols-2" aria-label="Accesos docentes">
+        <Link href="/docente/materiales/crear" prefetch={false} className="min-h-11 rounded-lg border border-rec-border-default px-3 py-2 text-sm font-medium text-rec-text-primary">Crear material</Link>
+        <Link href="/docente/temarios" prefetch={false} className="min-h-11 rounded-lg border border-rec-border-default px-3 py-2 text-sm font-medium text-rec-text-primary">Temarios</Link>
+      </nav>
+
+
+            <DocenteGuideBarPreferenceCard />
     </div>
   );
 }

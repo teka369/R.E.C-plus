@@ -74,13 +74,11 @@ export default function RecoverySchedulePage() {
 
   return (
     <section className="sec-page space-y-5">
-      <div className="sec-hero">
-        <div>
-          <h1 className="sec-title">Horario de Recuperación</h1>
-          <p className="sec-subtitle">Publica y actualiza el archivo oficial para consulta por parte de docentes y estudiantes.</p>
-        </div>
-        <span className="sec-chip">Documento oficial</span>
-      </div>
+      <header className="border-b border-rec-border-default pb-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
+        <h1 className="sec-title mt-1">Horario de recuperación</h1>
+        <p className="sec-subtitle max-w-2xl">Publica el archivo oficial. Docentes y estudiantes lo consultan desde sus paneles. Formatos: PDF, imagen o documento.</p>
+      </header>
 
       {message ? <div className="rounded border border-rec-success-border bg-rec-success-bg p-3 text-sm text-rec-success-text">{message}</div> : null}
       {error ? <div className="rounded border border-rec-danger-border bg-rec-danger-bg p-3 text-sm text-rec-danger-text">{error}</div> : null}

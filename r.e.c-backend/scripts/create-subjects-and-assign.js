@@ -1,7 +1,7 @@
 // Script para crear materias y asignarlas al grupo
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('./create-prisma-client');
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function createSubjectsAndAssign() {
   try {

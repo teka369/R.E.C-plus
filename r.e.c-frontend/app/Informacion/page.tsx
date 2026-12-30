@@ -52,53 +52,24 @@ const modules = [
   },
 ];
 
-const stats = [
-  { value: "3", label: "Roles de usuario", sub: "Docente · Estudiante · Secretaría" },
-  { value: "6+", label: "Módulos activos", sub: "Horarios, materiales, temarios…" },
-  { value: "100%", label: "Web responsivo", sub: "Funciona en móvil y desktop" },
-];
-
 export default function InformacionPage() {
   return (
     <div className="min-h-screen">
       <Navbar />
 
       {/* Hero */}
-      <section
-        className="relative text-rec-text-on-media text-center py-24 overflow-hidden"
-        style={{ background: "linear-gradient(135deg, var(--rec-primary-strong) 0%, var(--rec-primary) 100%)" }}
-      >
-        <div className="absolute inset-0 rec-grid-bg opacity-20" />
-        <div className="relative z-10 max-w-3xl mx-auto px-6">
-          <span
-            className="inline-block mb-4 rounded-full px-4 py-1.5 text-xs font-semibold tracking-widest uppercase"
-            style={{
-              background: "color-mix(in srgb, var(--rec-text-on-media) 15%, transparent)",
-              border: "1px solid color-mix(in srgb, var(--rec-text-on-media) 30%, transparent)",
-            }}
-          >
-            Acerca de R.E.C
-          </span>
-          <h1 className="text-5xl font-extrabold mb-4 drop-shadow-lg">¿Qué es R.E.C?</h1>
-          <p className="text-rec-text-on-media/85 text-lg max-w-xl mx-auto">
-            Refuerzo Educativo Complementario: la plataforma que centraliza toda la gestión académica
-            de tu institución en un solo lugar.
+      <section className="border-b border-rec-border-default bg-rec-bg-base py-16">
+        <div className="mx-auto max-w-3xl px-6">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">
+            La institución
           </p>
-        </div>
-      </section>
-
-      {/* Stats */}
-      <section className="py-12" style={{ background: "var(--rec-soft)" }}>
-        <div className="mx-auto max-w-4xl px-6">
-          <div className="grid grid-cols-3 gap-6 text-center">
-            {stats.map((s) => (
-              <div key={s.label} className="rec-glass rounded-2xl py-7 px-4">
-                <p className="text-4xl font-extrabold mb-1" style={{ color: "var(--rec-primary)" }}>{s.value}</p>
-                <p className="text-sm font-semibold" style={{ color: "var(--rec-title)" }}>{s.label}</p>
-                <p className="text-xs text-rec-text-subtle mt-1">{s.sub}</p>
-              </div>
-            ))}
-          </div>
+          <h1 className="mt-2 text-4xl font-semibold text-rec-text-primary md:text-5xl">¿Qué es REC?</h1>
+          <p className="mt-4 max-w-2xl text-lg text-rec-text-muted">
+            Refuerzo Educativo Complementario. Secretaría, docentes y estudiantes trabajan la jornada del colegio en el mismo producto. Hay también una administración global para crear instituciones.
+          </p>
+          <p className="mt-3 text-sm text-rec-text-muted">
+            Tres roles de jornada, más administración. Horarios, materiales, temarios, recuperaciones, observaciones y notas. No es un censo de clientes.
+          </p>
         </div>
       </section>
 
@@ -187,26 +158,22 @@ export default function InformacionPage() {
       </section>
 
       {/* CTA */}
-      <section
-        className="py-16 text-rec-text-on-media text-center"
-        style={{ background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))" }}
-      >
+      <section className="border-t border-rec-border-default py-16 text-center">
         <div className="mx-auto max-w-xl px-6">
-          <h2 className="text-2xl font-extrabold mb-3">¿Tu institución aún no usa R.E.C?</h2>
-          <p className="text-rec-text-on-media/80 mb-8">Contáctanos para agendar una demostración de la plataforma</p>
-          <div className="flex flex-wrap gap-4 justify-center">
+          <h2 className="mb-3 text-2xl font-semibold text-rec-text-primary">Si el colegio quiere conocerlo</h2>
+          <p className="mb-8 text-rec-text-muted">El manual se puede leer sin cuenta. El contacto no agenda una demo sola.</p>
+          <div className="flex flex-wrap justify-center gap-3">
             <Link
               href="/Contacto"
-              className="rounded-full px-7 py-3 text-sm font-bold bg-rec-bg-elevated transition hover:opacity-90"
-              style={{ color: "var(--rec-primary-strong)" }}
+              className="inline-flex min-h-11 items-center rounded-lg bg-rec-primary px-5 text-sm font-semibold text-rec-text-on-primary"
             >
-              Solicitar información
+              Hablar con el equipo
             </Link>
             <Link
               href="/tutorial"
-              className="rounded-full px-7 py-3 text-sm font-bold border border-rec-text-on-media/50 text-rec-text-on-media transition hover:bg-rec-bg-elevated/10"
+              className="inline-flex min-h-11 items-center rounded-lg border border-rec-border-default px-5 text-sm font-semibold text-rec-text-primary"
             >
-              Ver tutorial
+              Leer el manual
             </Link>
           </div>
         </div>

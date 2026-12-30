@@ -11,7 +11,7 @@ interface CityData {
   deptName: string;
   heroSub: string;
   contextParagraph: string;
-  stats: { value: string; label: string }[];
+  localNote: string;
 }
 
 const CITIES: Record<string, CityData> = {
@@ -20,42 +20,30 @@ const CITIES: Record<string, CityData> = {
     slug: "medellin",
     deptName: "Antioquia",
     heroSub:
-      "La ciudad de la innovación merece herramientas educativas a su altura. Recedu lleva la gestión académica digital a los colegios de Medellín y el Área Metropolitana.",
+      "Un colegio de Medellín o del Valle de Aburrá usa el mismo REC: secretaría arma la estructura, el docente gestiona su día y el estudiante consulta lo suyo.",
     contextParagraph:
-      "Medellín es reconocida como la ciudad más innovadora de Colombia. Con más de 1.200 instituciones educativas, la demanda de herramientas tecnológicas para la gestión escolar es cada vez mayor. Recedu responde a esta necesidad con una plataforma moderna, accesible y adaptada a la normativa colombiana.",
-    stats: [
-      { value: "1.200+", label: "Colegios en la ciudad" },
-      { value: "100%", label: "Digital, sin instalación" },
-      { value: "3 roles", label: "Docente, estudiante, secretaría" },
-    ],
+      "No publicamos un censo de colegios de Medellín ni una lista de clientes en Antioquia. Esta página existe para que una rectoría de la ciudad encuentre el producto, no para simular presencia local.",
+    localNote: "No hay oficina publicada en Medellín. El contacto es el mismo correo, teléfono y WhatsApp del equipo.",
   },
   bogota: {
     name: "Bogotá",
     slug: "bogota",
     deptName: "Cundinamarca",
     heroSub:
-      "La capital del país necesita soluciones escalables. Recedu ofrece gestión académica centralizada para colegios de Bogotá y municipios aledaños.",
+      "En Bogotá el producto no cambia de reglas: cada institución tiene sus usuarios, sus grupos y su secretaría. REC no promete varias sedes si el colegio no las cargó.",
     contextParagraph:
-      "Bogotá concentra la mayor cantidad de instituciones educativas del país. La diversidad de colegios —desde privados de alto rendimiento hasta instituciones públicas con grandes retos— exige una herramienta flexible. Recedu se adapta a cada contexto institucional con roles diferenciados y configuración personalizable.",
-    stats: [
-      { value: "2.800+", label: "Colegios en la ciudad" },
-      { value: "Escalable", label: "De 1 a múltiples sedes" },
-      { value: "Decreto 1290", label: "Cumplimiento normativo" },
-    ],
+      "No contamos colegios de Bogotá ni de Cundinamarca. La capital aparece aquí como lugar de búsqueda, no como un mercado que ya atendemos.",
+    localNote: "No hay sede publicada en Bogotá. Una demostración, si se acuerda, sale del contacto y no de un calendario automático.",
   },
   cali: {
     name: "Cali",
     slug: "cali",
     deptName: "Valle del Cauca",
     heroSub:
-      "Los colegios de Cali merecen herramientas modernas. Recedu digitaliza la gestión académica con enfoque en seguimiento y comunicación.",
+      "Un colegio de Cali entra por el navegador. Notas, recuperaciones, horarios y materiales dependen de lo que secretaría y docentes hayan cargado.",
     contextParagraph:
-      "Cali es la tercera ciudad más grande de Colombia con una comunidad educativa en crecimiento. Muchas instituciones aún dependen de procesos manuales para la gestión de notas, recuperaciones y comunicación. Recedu ofrece una alternativa digital, intuitiva y accesible desde cualquier dispositivo.",
-    stats: [
-      { value: "900+", label: "Colegios en la ciudad" },
-      { value: "Mobile-first", label: "Funciona en cualquier dispositivo" },
-      { value: "Gratuita", label: "Sin costos de licencia" },
-    ],
+      "No afirmamos cuántos colegios hay en Cali ni cuántos siguen en Excel. Esta página no duplica Medellín ni Bogotá: nombra el Valle y deja claro que no hay clientes publicados allí.",
+    localNote: "No hay oficina publicada en Cali. El precio y el plazo de arranque no se anuncian en esta ciudad.",
   },
 };
 
@@ -67,12 +55,13 @@ export function generateStaticParams() {
   return CITY_SLUGS.map((ciudad) => ({ ciudad }));
 }
 
-export function generateMetadata({
+export async function generateMetadata({
   params,
 }: {
-  params: { ciudad: string };
-}): Metadata {
-  const city = CITIES[params.ciudad];
+  params: Promise<{ ciudad: string }>;
+}): Promise<Metadata> {
+  const { ciudad } = await params;
+  const city = CITIES[ciudad];
   if (!city) {
     return { title: "Ciudad no encontrada" };
   }
@@ -129,12 +118,13 @@ const modules = [
 
 /* ── Page ─────────────────────────────────────────────────────────────── */
 
-export default function ColegiosCiudadPage({
+export default async function ColegiosCiudadPage({
   params,
 }: {
-  params: { ciudad: string };
+  params: Promise<{ ciudad: string }>;
 }) {
-  const city = CITIES[params.ciudad];
+  const { ciudad } = await params;
+  const city = CITIES[ciudad];
 
   if (!city) {
     return (
@@ -169,43 +159,29 @@ export default function ColegiosCiudadPage({
     <div className="min-h-screen">
       <Navbar />
 
-      <header
-        className="relative text-rec-text-on-media text-center py-24 overflow-hidden"
-        style={{
-          background:
-            "linear-gradient(135deg, var(--rec-primary-strong) 0%, var(--rec-primary) 100%)",
-        }}
-      >
-        <div className="absolute inset-0 rec-grid-bg opacity-20" />
-        <div className="relative z-10 max-w-3xl mx-auto px-6">
-          <span
-            className="inline-block mb-4 rounded-full px-4 py-1.5 text-xs font-semibold tracking-widest uppercase"
-            style={{
-              background: "color-mix(in srgb, var(--rec-text-on-media) 15%, transparent)",
-              border: "1px solid color-mix(in srgb, var(--rec-text-on-media) 30%, transparent)",
-            }}
-          >
+      <header className="border-b border-rec-border-default bg-rec-bg-base py-16">
+        <div className="mx-auto max-w-3xl px-6">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">
             {city.name}, {city.deptName}
-          </span>
-          <h1 className="text-4xl md:text-5xl font-extrabold mb-4 drop-shadow-lg">
-            Software de Gestión Académica para Colegios en {city.name}
+          </p>
+          <h1 className="mt-2 text-4xl font-semibold text-rec-text-primary md:text-5xl">
+            REC para un colegio en {city.name}
           </h1>
-          <p className="text-rec-text-on-media/85 text-lg max-w-xl mx-auto">
+          <p className="mt-4 max-w-2xl text-lg text-rec-text-muted">
             {city.heroSub}
           </p>
-          <div className="mt-8 flex flex-wrap gap-3 justify-center">
+          <div className="mt-8 flex flex-wrap gap-3">
             <Link
               href="/Contacto"
-              className="rounded-full px-7 py-3 text-sm font-bold bg-rec-bg-elevated transition hover:opacity-90"
-              style={{ color: "var(--rec-primary-strong)" }}
+              className="inline-flex min-h-11 items-center rounded-lg bg-rec-primary px-5 text-sm font-semibold text-rec-text-on-primary"
             >
-              Solicitar demostración
+              Hablar con el equipo
             </Link>
             <Link
               href="/Informacion"
-              className="rounded-full px-7 py-3 text-sm font-bold border border-rec-text-on-media/50 text-rec-text-on-media transition hover:bg-rec-bg-elevated/10"
+              className="inline-flex min-h-11 items-center rounded-lg border border-rec-border-default px-5 text-sm font-semibold text-rec-text-primary"
             >
-              Conocer la plataforma
+              Qué es REC
             </Link>
           </div>
         </div>
@@ -213,26 +189,9 @@ export default function ColegiosCiudadPage({
 
       <main>
         {/* Stats */}
-        <section className="py-12" style={{ background: "var(--rec-soft)" }}>
-          <div className="mx-auto max-w-4xl px-6">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 text-center">
-              {city.stats.map((s) => (
-                <div key={s.label} className="rec-glass rounded-2xl py-7 px-4">
-                  <p
-                    className="text-3xl font-extrabold mb-1"
-                    style={{ color: "var(--rec-primary)" }}
-                  >
-                    {s.value}
-                  </p>
-                  <p
-                    className="text-sm font-semibold"
-                    style={{ color: "var(--rec-title)" }}
-                  >
-                    {s.label}
-                  </p>
-                </div>
-              ))}
-            </div>
+        <section className="border-b border-rec-border-default py-8">
+          <div className="mx-auto max-w-3xl px-6">
+            <p className="text-sm text-rec-text-muted">{city.localNote}</p>
           </div>
         </section>
 
@@ -287,16 +246,16 @@ export default function ColegiosCiudadPage({
                   className="font-bold mb-5 text-sm uppercase tracking-wider"
                   style={{ color: "var(--rec-primary-strong)" }}
                 >
-                  ¿Por qué Recedu en {city.name}?
+                  Qué no cambia en {city.name}
                 </h3>
                 <ul className="space-y-3">
                   {[
-                    "Adaptado a la normativa colombiana (Decreto 1290)",
-                    "Soporte y atención en español",
-                    "Plataforma 100% web, sin instalación",
-                    "Diseño responsivo para zonas con conectividad limitada",
-                    "Roles diferenciados para cada tipo de usuario",
-                    "Gratuita para instituciones educativas",
+                    "Misma plataforma, en el navegador",
+                    "Secretaría, docente y estudiante",
+                    "Notas, recuperaciones, horarios y materiales",
+                    "Sin censo ni clientes publicados en esta ciudad",
+                    "Sin precio ni plazo anunciados aquí",
+                    city.localNote,
                   ].map((feat) => (
                     <li
                       key={feat}
@@ -421,34 +380,26 @@ export default function ColegiosCiudadPage({
         </section>
 
         {/* CTA */}
-        <section
-          className="py-16 text-rec-text-on-media text-center"
-          style={{
-            background:
-              "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))",
-          }}
-        >
+        <section className="border-t border-rec-border-default py-16 text-center">
           <div className="mx-auto max-w-xl px-6">
-            <h2 className="text-2xl font-extrabold mb-3">
-              ¿Tu colegio en {city.name} necesita una mejor herramienta?
+            <h2 className="mb-3 text-2xl font-semibold text-rec-text-primary">
+              Un colegio en {city.name} escribe al mismo equipo.
             </h2>
-            <p className="text-rec-text-on-media/80 mb-8">
-              Agenda una demostración gratuita y descubre lo que Recedu puede
-              hacer por tu institución educativa.
+            <p className="mb-8 text-rec-text-muted">
+              No hay agenda automática ni demostración gratuita prometida en esta página.
             </p>
-            <div className="flex flex-wrap gap-4 justify-center">
+            <div className="flex flex-wrap justify-center gap-3">
               <Link
                 href="/Contacto"
-                className="rounded-full px-7 py-3 text-sm font-bold bg-rec-bg-elevated transition hover:opacity-90"
-                style={{ color: "var(--rec-primary-strong)" }}
+                className="inline-flex min-h-11 items-center rounded-lg bg-rec-primary px-5 text-sm font-semibold text-rec-text-on-primary"
               >
-                Solicitar demostración
+                Hablar con el equipo
               </Link>
               <Link
                 href="/tutorial"
-                className="rounded-full px-7 py-3 text-sm font-bold border border-rec-text-on-media/50 text-rec-text-on-media transition hover:bg-rec-bg-elevated/10"
+                className="inline-flex min-h-11 items-center rounded-lg border border-rec-border-default px-5 text-sm font-semibold text-rec-text-primary"
               >
-                Ver tutorial
+                Leer el manual
               </Link>
             </div>
           </div>

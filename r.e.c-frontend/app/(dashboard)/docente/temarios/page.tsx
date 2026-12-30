@@ -28,12 +28,6 @@ const STATUS_OPTIONS = [
   { value: "ARCHIVADO", label: "Archivado" },
 ] as const;
 
-const STATUS_STYLE: Record<string, string> = {
-  BORRADOR: "bg-rec-warning-bg text-rec-warning-text border-rec-warning-border",
-  ACTIVO: "bg-[color:var(--rec-soft)] text-[color:var(--rec-primary-strong)] border-[color:var(--rec-soft)]",
-  ARCHIVADO: "bg-rec-bg-muted text-rec-text-secondary border-rec-border-default",
-};
-
 type SyllabusSections = {
   objetivos: string;
   contenidos: string;
@@ -168,7 +162,7 @@ export default function TemariosDocentePage() {
   const [filterHasContent, setFilterHasContent] = useState<"all" | "with" | "without">("all");
   const [filterHasDuration, setFilterHasDuration] = useState<"all" | "with" | "without">("all");
   const [sortBy, setSortBy] = useState<"newest" | "oldest" | "title_asc" | "title_desc" | "updated">("newest");
-  const [filtersExpanded, setFiltersExpanded] = useState(true);
+  const [filtersExpanded, setFiltersExpanded] = useState(false);
 
   const [form, setForm] = useState<SyllabusFormInput>({
     groupId: 0,
@@ -430,17 +424,23 @@ export default function TemariosDocentePage() {
 
   return (
     <section className="space-y-4">
-      <div
-        id="tour-tem-header"
-        className="rounded-2xl border p-4 text-rec-text-on-media"
-        style={{
-          borderColor: "var(--rec-soft)",
-          background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))",
-        }}
-      >
-        <h1 className="text-2xl font-bold tracking-tight">Temarios</h1>
-        <p className="text-sm text-rec-text-on-media/90">Gestion completa por grupo y materia, con filtros, edicion y control de contenidos.</p>
-      </div>
+      <header id="tour-tem-header" className="flex flex-col gap-4 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi jornada</p>
+          <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Mis temarios</h1>
+          <p className="mt-1 text-sm text-rec-text-muted">
+            {loading ? "Cargando temarios…" : `${syllabi.length} ${syllabi.length === 1 ? "temario" : "temarios"}. Materia, grupo, título y estado, cuando existen.`}
+          </p>
+        </div>
+        <button
+          id="tour-tem-btn-crear"
+          type="button"
+          onClick={() => setShowCreateModal(true)}
+          className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary sm:w-auto"
+        >
+          Crear temario
+        </button>
+      </header>
 
       {ok && <p className="text-sm rounded-xl px-3 py-2" style={{ color: "var(--rec-primary-strong)", background: "var(--rec-soft)", border: "1px solid var(--rec-soft)" }}>{ok}</p>}
       {error && <p className="text-sm text-rec-danger-text bg-rec-danger-bg border border-rec-danger-border rounded-xl px-3 py-2">{error}</p>}
@@ -455,50 +455,26 @@ export default function TemariosDocentePage() {
 
       {!loading && (
         <>
-          <div
-            id="tour-tem-toolbar"
-            className="bg-rec-bg-elevated rounded-2xl p-4 shadow-sm space-y-3"
-            style={{ border: "1px solid var(--rec-soft)" }}
-          >
-              <div className="flex items-center justify-end">
+          <div id="tour-tem-toolbar" className="space-y-3">
+              <label className="block text-sm text-rec-text-secondary">
+                Buscar
+                <input
+                  className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-default bg-rec-bg-elevated px-3 text-sm text-rec-text-primary"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Título, contenido, grupo, materia, periodo o duración"
+                />
+              </label>
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
-                  id="tour-tem-btn-crear"
                   type="button"
-                  onClick={() => setShowCreateModal(true)}
-                  className="px-4 py-2 rounded-lg text-rec-text-on-media text-sm font-semibold hover:opacity-90"
-                  style={{ background: "var(--rec-primary)" }}
+                  onClick={() => setFiltersExpanded((prev) => !prev)}
+                  className="min-h-11 text-sm font-semibold text-rec-primary"
+                  aria-expanded={filtersExpanded}
                 >
-                  Crear temario
+                  {filtersExpanded ? "Ocultar filtros" : "Mostrar filtros"}{activeFiltersCount ? ` · ${activeFiltersCount}` : ""}
                 </button>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2" style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)" }}>
-                <p className="text-sm font-medium" style={{ color: "var(--rec-title)" }}>Filtros de búsqueda</p>
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setFiltersExpanded((prev) => !prev)}
-                    className="inline-flex items-center gap-1 border rounded-lg px-2.5 py-1.5 text-sm text-rec-text-secondary hover:opacity-90"
-                    style={{ borderColor: "var(--rec-soft)", background: "white" }}
-                    aria-expanded={filtersExpanded}
-                    aria-label={filtersExpanded ? "Ocultar filtros" : "Mostrar filtros"}
-                  >
-                    <span>{filtersExpanded ? "Ocultar" : "Mostrar"}</span>
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      className={`h-4 w-4 transition-transform ${filtersExpanded ? "rotate-180" : "rotate-0"}`}
-                    >
-                      <polyline points="6 9 12 15 18 9" />
-                    </svg>
-                  </button>
-                  <span className="text-xs rounded-full bg-rec-bg-elevated border px-2 py-1 text-rec-text-muted" style={{ borderColor: "var(--rec-soft)" }}>
-                    {activeFiltersCount} activo(s)
-                  </span>
                   <button
                     type="button"
                     onClick={() => {
@@ -512,8 +488,7 @@ export default function TemariosDocentePage() {
                       setSearch("");
                     }}
                     disabled={activeFiltersCount === 0}
-                    className="border rounded-lg px-3 py-1.5 text-sm text-rec-text-secondary hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
-                    style={{ borderColor: "var(--rec-soft)", background: "white" }}
+                    className="min-h-11 text-sm text-rec-text-secondary disabled:opacity-40"
                   >
                     Limpiar filtros
                   </button>
@@ -638,28 +613,18 @@ export default function TemariosDocentePage() {
                   </select>
                 </label>
 
-                <label className="text-xs text-rec-text-muted space-y-1 sm:col-span-2 xl:col-span-2">
-                  <span className="block">Búsqueda rápida</span>
-                  <input
-                    className="w-full border border-rec-border-strong rounded-lg p-2 text-sm"
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Ej: título, contenido, grupo, materia, periodo o duración"
-                  />
-                </label>
               </div>
               )}
 
-              <div className="flex items-center justify-between text-xs text-rec-text-subtle">
-                <p>{visibleSyllabi.length} resultado(s)</p>
-                <p>Usa filtros combinados para encontrar temarios rápido.</p>
-              </div>
+              <p className="text-xs text-rec-text-muted">{visibleSyllabi.length} en esta vista</p>
 
               <div id="tour-tem-lista">
               {visibleSyllabi.length === 0 ? (
-                <p className="text-sm text-rec-text-subtle">No hay temarios con los filtros actuales.</p>
+                <p className="text-sm text-rec-text-muted">
+                  {syllabi.length === 0 ? "Todavía no hay temarios. Crear temario está arriba." : "Ningún temario coincide con la búsqueda o los filtros."}
+                </p>
               ) : (
-                <div className="space-y-2.5">
+                <ul className="divide-y divide-rec-border-default border-y border-rec-border-default">
                   {visibleSyllabi.map((item) => {
                     const own = item.teacherId === teacherId;
                     const expanded = Boolean(expandedIds[item.id]);
@@ -669,58 +634,47 @@ export default function TemariosDocentePage() {
                     const hasStructuredContent = hasStructuredSyllabusContent(item.content);
                     const parsedSections = hasStructuredContent ? parseSyllabusContent(item.content) : { ...EMPTY_SECTIONS };
                     return (
-                      <article key={item.id} className="rounded-xl border border-rec-border-default p-3.5">
+                      <li key={item.id} className="space-y-2 py-3">
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
-                            <p className="text-sm font-semibold text-rec-text-primary truncate">{item.title}</p>
-                            <p className="text-xs text-rec-text-subtle mt-0.5">
-                              {labelMaps.groupLabel.get(item.groupId) ?? `Grupo #${item.groupId}`} | {labelMaps.subjectLabel.get(item.subjectId) ?? `Materia #${item.subjectId}`}
+                            <p className="text-sm font-medium text-rec-text-primary">{item.title}</p>
+                            <p className="text-xs text-rec-text-muted">
+                              {labelMaps.subjectLabel.get(item.subjectId) ?? `Materia #${item.subjectId}`} · {labelMaps.groupLabel.get(item.groupId) ?? `Grupo #${item.groupId}`} · {STATUS_OPTIONS.find((s) => s.value === (item.status ?? "BORRADOR"))?.label ?? "Borrador"}
+                              {item.period ? ` · ${item.period}` : ""}
+                              {item.duration ? ` · ${item.duration}` : ""}
                             </p>
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                              {item.period && <span className="text-[11px] px-1.5 py-0.5 rounded border border-rec-info-border text-rec-info-text">Periodo: {item.period}</span>}
-                              <span className={`text-[11px] px-1.5 py-0.5 rounded border ${STATUS_STYLE[item.status ?? "BORRADOR"]}`}>
-                                {STATUS_OPTIONS.find((s) => s.value === (item.status ?? "BORRADOR"))?.label ?? "Borrador"}
-                              </span>
+                          </div>
+                          <details className="relative shrink-0">
+                            <summary className="flex min-h-11 cursor-pointer list-none items-center rounded-lg border border-rec-border-default px-3 text-sm font-medium">Acciones</summary>
+                            <div className="absolute right-0 z-10 mt-1 min-w-36 rounded-lg border border-rec-border-default bg-rec-bg-elevated p-1 shadow-sm">
+                              <Link href={`/docente/temarios/${item.id}`} className="block rounded-md px-3 py-2 text-sm text-rec-primary">Ver</Link>
+                              {own ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditing({
+                                      id: item.id,
+                                      title: item.title,
+                                      period: item.period ?? "",
+                                      status: item.status ?? "BORRADOR",
+                                      duration: item.duration ?? "",
+                                    });
+                                    setEditingSections(parseSyllabusContent(item.content));
+                                    setEditRawContent(item.content ?? "");
+                                    setEditContentMode("sections");
+                                  }}
+                                  className="block w-full rounded-md px-3 py-2 text-left text-sm"
+                                >
+                                  Editar
+                                </button>
+                              ) : null}
+                              {own ? (
+                                <button type="button" onClick={() => setPendingDelete({ id: item.id, title: item.title })} className="block w-full rounded-md px-3 py-2 text-left text-sm text-rec-danger-text">
+                                  Eliminar
+                                </button>
+                              ) : null}
                             </div>
-                            {item.duration && <p className="text-xs text-rec-info-text mt-1">Duración: {item.duration}</p>}
-                            <p className="text-[11px] text-rec-text-subtle mt-1">Creado: {formatDateTime(item.createdAt)}</p>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <Link
-                              href={`/docente/temarios/${item.id}`}
-                              className="px-2 py-1 rounded text-xs border hover:opacity-90"
-                              style={{ borderColor: "var(--rec-soft)", color: "var(--rec-primary-strong)", background: "var(--rec-soft)" }}
-                            >
-                              Ver temario
-                            </Link>
-                            {own && (
-                              <>
-                              <button
-                                onClick={() => {
-                                  setEditing({
-                                    id: item.id,
-                                    title: item.title,
-                                    period: item.period ?? "",
-                                    status: item.status ?? "BORRADOR",
-                                    duration: item.duration ?? "",
-                                  });
-                                  setEditingSections(parseSyllabusContent(item.content));
-                                  setEditRawContent(item.content ?? "");
-                                  setEditContentMode("sections");
-                                }}
-                                className="px-2 py-1 rounded text-xs border border-rec-border-strong text-rec-text-secondary hover:bg-rec-bg-muted"
-                              >
-                                Editar
-                              </button>
-                              <button
-                                onClick={() => setPendingDelete({ id: item.id, title: item.title })}
-                                className="px-2 py-1 rounded text-xs border border-rec-danger-border text-rec-danger-text hover:bg-rec-danger-bg"
-                              >
-                                Eliminar
-                              </button>
-                              </>
-                            )}
-                          </div>
+                          </details>
                         </div>
                         {hasStructuredContent ? (
                           <div className="mt-2 space-y-1.5">
@@ -755,10 +709,10 @@ export default function TemariosDocentePage() {
                             {expanded ? "▲ Minimizar" : "▼ Extender"}
                           </button>
                         )}
-                      </article>
+                      </li>
                     );
                   })}
-                </div>
+                </ul>
               )}
               </div>
           </div>

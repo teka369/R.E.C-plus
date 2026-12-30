@@ -17,7 +17,9 @@ function isPasswordChangePath(req: Request): boolean {
   const method = (req.method || '').toUpperCase();
   if (
     method === 'POST' &&
-    (path === '/auth/logout' || path === '/auth/refresh')
+    (path === '/auth/logout' ||
+      path === '/auth/logout-access' ||
+      path === '/auth/refresh')
   ) {
     return true;
   }

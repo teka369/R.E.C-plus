@@ -35,6 +35,7 @@ describe('UsersController', () => {
       findOne: jest.fn(),
       findOneByPublicId: jest.fn(),
       update: jest.fn(),
+      updateProfile: jest.fn(),
       updateByPublicId: jest.fn(),
       remove: jest.fn(),
       removeByPublicId: jest.fn(),
@@ -66,14 +67,14 @@ describe('UsersController', () => {
     });
 
     it('throws BadRequestException for empty array', () => {
-      expect(() => controller.bulkCreate([], secretariaReq as any)).toThrow(
+      expect(() => controller.bulkCreate([], secretariaReq)).toThrow(
         'al menos 1 usuario',
       );
     });
 
     it('throws BadRequestException for >200 users', () => {
       const dtos = new Array(201).fill({ nombre: 'A' });
-      expect(() => controller.bulkCreate(dtos, secretariaReq as any)).toThrow(
+      expect(() => controller.bulkCreate(dtos, secretariaReq)).toThrow(
         'Máximo 200',
       );
     });
@@ -81,7 +82,10 @@ describe('UsersController', () => {
 
   describe('findAll', () => {
     it('delegates with pagination and filters', () => {
-      controller.findAll(UserRole.ESTUDIANTE, '1', '2', '10', secretariaReq);
+      controller.findAll(
+        { role: UserRole.ESTUDIANTE, institutionId: 1, page: 2, limit: 10 },
+        secretariaReq,
+      );
       expect(service.findAll).toHaveBeenCalledWith(
         secretariaReq.user,
         UserRole.ESTUDIANTE,
@@ -90,17 +94,12 @@ describe('UsersController', () => {
           page: 2,
           limit: 10,
         },
+        undefined,
       );
     });
 
     it('handles undefined query params', () => {
-      controller.findAll(
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        secretariaReq,
-      );
+      controller.findAll({}, secretariaReq);
       expect(service.findAll).toHaveBeenCalledWith(
         secretariaReq.user,
         undefined,
@@ -109,6 +108,7 @@ describe('UsersController', () => {
           page: undefined,
           limit: undefined,
         },
+        undefined,
       );
     });
   });
@@ -149,10 +149,10 @@ describe('UsersController', () => {
     });
 
     it('throws ForbiddenException when student views another user', async () => {
-      service.findOne.mockResolvedValue({ publicId: 'uuid-5' });
-      await expect(
-        controller.findOne('uuid-99', studentReq as any),
-      ).rejects.toThrow(ForbiddenException);
+      service.findOneByPublicId.mockRejectedValue(new ForbiddenException());
+      await expect(controller.findOne('uuid-99', studentReq)).rejects.toThrow(
+        ForbiddenException,
+      );
     });
 
     it('allows SUPER_ADMIN to view any user by publicId', async () => {
@@ -181,7 +181,10 @@ describe('UsersController', () => {
     it('delegates to service.update with own userId', async () => {
       const dto = { nombre: 'Me' } as any;
       await controller.updateProfile(dto, secretariaReq);
-      expect(service.update).toHaveBeenCalledWith(secretariaReq.user, 1, dto);
+      expect(service.updateProfile).toHaveBeenCalledWith(
+        secretariaReq.user,
+        dto,
+      );
     });
   });
 
@@ -196,54 +199,32 @@ describe('UsersController', () => {
   });
 
   describe('changePassword', () => {
-    it('admin changes password without currentPassword', async () => {
-      service.findOneByPublicId.mockResolvedValue({ publicId: 'uuid-5' });
-      service.changePasswordByPublicId.mockResolvedValue(undefined);
-      const dto = { newPassword: 'new123' } as any;
+    it('delegates actor and credentials to transactional password service', async () => {
+      const dto = { currentPassword: 'old', newPassword: 'new123' };
+      await controller.changePassword('uuid-5', dto, studentReq);
+      expect(service.changePasswordByPublicId).toHaveBeenCalledWith(
+        studentReq.user,
+        'uuid-5',
+        dto,
+      );
+    });
+    it('delegates administrator reset without treating admin self as trusted', async () => {
+      const dto = { newPassword: 'new123' };
       await controller.changePassword('uuid-5', dto, secretariaReq);
       expect(service.changePasswordByPublicId).toHaveBeenCalledWith(
+        secretariaReq.user,
         'uuid-5',
-        'new123',
+        dto,
       );
     });
-
-    it('SUPER_ADMIN can also change password without currentPassword', async () => {
-      service.findOneByPublicId.mockResolvedValue({ publicId: 'uuid-5' });
-      service.changePasswordByPublicId.mockResolvedValue(undefined);
-      const dto = { newPassword: 'new123' } as any;
-      await controller.changePassword('uuid-5', dto, superReq);
-      expect(service.changePasswordByPublicId).toHaveBeenCalledWith(
-        'uuid-5',
-        'new123',
+    it('self-service route uses authenticated actor, no public-ID lookup', async () => {
+      const dto = { currentPassword: 'old', newPassword: 'new123' };
+      await controller.changeMyPassword(dto, superReq);
+      expect(service.changePassword).toHaveBeenCalledWith(
+        superReq.user,
+        superReq.user.userId,
+        dto,
       );
-    });
-
-    it('user changes own password with validation', async () => {
-      service.findOne.mockResolvedValue({ publicId: 'uuid-5' });
-      service.changePasswordWithValidationByPublicId.mockResolvedValue(
-        undefined,
-      );
-      const dto = { currentPassword: 'old', newPassword: 'new123' } as any;
-      await controller.changePassword('uuid-5', dto, studentReq);
-      expect(
-        service.changePasswordWithValidationByPublicId,
-      ).toHaveBeenCalledWith('uuid-5', 'old', 'new123');
-    });
-
-    it('throws ForbiddenException when user changes another users password', async () => {
-      service.findOne.mockResolvedValue({ publicId: 'uuid-5' });
-      const dto = { currentPassword: 'old', newPassword: 'new' } as any;
-      await expect(
-        controller.changePassword('uuid-99', dto, studentReq as any),
-      ).rejects.toThrow(ForbiddenException);
-    });
-
-    it('throws ForbiddenException when own password change lacks currentPassword', async () => {
-      service.findOne.mockResolvedValue({ publicId: 'uuid-5' });
-      const dto = { newPassword: 'new' } as any;
-      await expect(
-        controller.changePassword('uuid-5', dto, studentReq as any),
-      ).rejects.toThrow('La contraseña actual es requerida');
     });
   });
 });

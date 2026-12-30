@@ -1,5 +1,5 @@
-const { PrismaClient } = require('@prisma/client');
-const p = new PrismaClient();
+const { createPrismaClient } = require('./create-prisma-client');
+const p = createPrismaClient();
 
 async function scalar(query) {
   const rows = await p.$queryRawUnsafe(query);

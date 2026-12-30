@@ -174,6 +174,16 @@
 	--role-primary-strong: var(--rec-primary-strong);
 	--role-surface: var(--rec-surface);
 	--role-border: var(--rec-border-default);
+
+	/* ── Escala compartida (design system) ── */
+	--rec-radius-sm: 8px;
+	--rec-radius-md: 12px;
+	--rec-radius-lg: 16px;
+	--rec-space-page: clamp(0.75rem, 2vw, 2rem);
+	--rec-shadow-sm: 0 1px 2px color-mix(in srgb, var(--rec-ink) 6%, transparent);
+	--rec-shadow-md: 0 8px 24px color-mix(in srgb, var(--rec-ink) 8%, transparent);
+	--rec-focus-ring: 0 0 0 3px color-mix(in srgb, var(--rec-primary) 35%, transparent);
+	--rec-motion: 180ms ease;
 }
 
 /* ── Docente (variante verde más profunda; sin azul para armonía con la marca) ── */
@@ -200,26 +210,26 @@
 .dark {
 	color-scheme: dark;
 
-	--rec-primary: #34c98a;
-	--rec-primary-strong: #28b87a;
-	--rec-accent: #34c98a;
-	--rec-earth: #8892aa;
-	--rec-title: #f0f4ff;
-	--rec-cta: #34c98a;
-	--rec-leaf: #34c98a;
+	--rec-primary: #3ecf7a;
+	--rec-primary-strong: #2fb86a;
+	--rec-accent: #f07166;
+	--rec-earth: #e7c2b4;
+	--rec-title: #f6f1ec;
+	--rec-cta: #f07166;
+	--rec-leaf: #3ecf7a;
 
-	--rec-bg-base: #0f1117;
-	--rec-bg-elevated: #161b27;
-	--rec-bg-muted: #1e2535;
-	--rec-bg-subtle: #252d40;
-	--rec-surface: #1e2535;
-	--rec-soft: #2a3348;
+	--rec-bg-base: #121614;
+	--rec-bg-elevated: #1c2320;
+	--rec-bg-muted: #24302a;
+	--rec-bg-subtle: #2c3a33;
+	--rec-surface: #1c2320;
+	--rec-soft: #2a3830;
 
-	--rec-ink: #f0f4ff;
-	--rec-text-primary: #f0f4ff;
-	--rec-text-secondary: #8892aa;
-	--rec-text-muted: #5a6480;
-	--rec-text-subtle: #3d4560;
+	--rec-ink: #f6f1ec;
+	--rec-text-primary: #f6f1ec;
+	--rec-text-secondary: #d5cdc4;
+	--rec-text-muted: #a89b90;
+	--rec-text-subtle: #8c7d72;
 	--rec-text-on-primary: #0a1a12;
 	--rec-text-on-media: #f0f4ff;
 	--rec-text-on-inverse: #0f1117;

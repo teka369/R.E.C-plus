@@ -17,7 +17,7 @@ export default function EstudianteGuideBarPreferenceCard() {
             Barra «Guía estudiante»
           </h2>
           <p className="text-sm text-rec-text-secondary">
-            Actívala para ver la barra al pie en materiales, temarios, horario y el resto: progreso por sección, «Ver guía otra vez» y la visita guiada la primera vez en cada módulo. Si la desactivas, solo desde esta tarjeta (al final del panel) puedes volver a mostrarla.
+            Muestra el progreso de las guías al pie de cada pantalla. Pulsa «Repetir» para recorrer la sección actual; abre el desplegable para ver otras secciones o ajustar la voz. Puedes volver a mostrar la barra desde esta tarjeta.
           </p>
         </div>
         <div className="flex shrink-0 flex-col items-stretch gap-2 sm:items-end">
@@ -41,7 +41,7 @@ export default function EstudianteGuideBarPreferenceCard() {
       </div>
       {!guideBarVisible ? (
         <p className="mt-3 text-xs text-rec-text-subtle">
-          Con la barra oculta no verás chips ni «Ver guía otra vez» en otras pantallas. Esta tarjeta sigue disponible siempre que vuelvas al panel.
+          La barra está oculta y no ocupa espacio. Puedes seguir usando la guía del panel desde esta tarjeta.
         </p>
       ) : null}
     </section>

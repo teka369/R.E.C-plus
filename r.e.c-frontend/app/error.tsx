@@ -15,7 +15,7 @@ export default function Error({
 
   return (
     <main className="rec-auth-shell flex min-h-screen items-center justify-center px-4">
-      <div className="w-full max-w-md rounded-2xl border border-rec-danger-border bg-rec-bg-elevated p-8 text-center shadow-lg">
+      <div className="w-full max-w-md rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-8 text-center">
         <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-rec-danger-bg">
           <svg
             className="h-7 w-7 text-rec-danger-text"
@@ -44,7 +44,7 @@ export default function Error({
         )}
         <button
           onClick={reset}
-          className="mt-6 rounded-xl bg-[color:var(--rec-primary)] px-6 py-3 text-sm font-semibold text-rec-text-on-media transition hover:bg-[color:var(--rec-primary-strong)]"
+          className="mt-6 inline-flex min-h-11 items-center rounded-lg bg-rec-primary px-5 text-sm font-semibold text-rec-text-on-primary"
         >
           Reintentar
         </button>

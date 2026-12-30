@@ -6,8 +6,8 @@
  *   node scripts/seed-active-period.js
  */
 
-const { PrismaClient } = require('@prisma/client');
-const prisma = new PrismaClient();
+const { createPrismaClient } = require('./create-prisma-client');
+const prisma = createPrismaClient();
 
 const CODIGO = process.env.PERIOD_CODE || 'PERIODO-2026-1';
 const NOMBRE = process.env.PERIOD_NAME || 'Periodo Academico 2026 - I';

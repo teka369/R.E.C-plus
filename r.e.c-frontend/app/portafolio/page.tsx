@@ -49,10 +49,8 @@ const teamValues = [
 ];
 
 const stats = [
-  { value: "Full Stack", label: "Perfil del equipo" },
-  { value: "1+", label: "Proyectos entregados" },
-  { value: "12+", label: "Tecnologías dominadas" },
-  { value: "100%", label: "Comprometidos" },
+  { value: "SENA", label: "Formación del equipo" },
+  { value: "REC", label: "Producto que se puede abrir" },
 ];
 
 const collaborators = [
@@ -120,57 +118,23 @@ export default function PortafolioPage() {
       <Navbar />
 
       {/* Hero */}
-      <section
-        className="relative flex items-center justify-center text-center text-rec-text-on-media h-[72vh] overflow-hidden"
-        style={{
-          backgroundImage:
-            "url('https://images.unsplash.com/photo-1517245386807-bb43f82c33c4?ixlib=rb-4.0.3&auto=format&fit=crop&w=2070&q=80')",
-          backgroundSize: "cover",
-          backgroundPosition: "center",
-        }}
-      >
-        <div
-          className="absolute inset-0"
-          style={{
-            background:
-              "linear-gradient(135deg, color-mix(in srgb, var(--rec-primary-strong) 90%, transparent) 0%, color-mix(in srgb, var(--rec-ink) 80%, transparent) 100%)",
-          }}
-        />
-        <div className="relative z-10 max-w-3xl px-6">
-          <span
-            className="inline-block mb-4 rounded-full px-4 py-1.5 text-xs font-semibold tracking-widest uppercase"
-            style={{
-              background: "color-mix(in srgb, var(--rec-text-on-media) 15%, transparent)",
-              border: "1px solid color-mix(in srgb, var(--rec-text-on-media) 30%, transparent)",
-            }}
-          >
-            Portafolio del Equipo
-          </span>
-          <h1 className="text-5xl sm:text-4xl font-extrabold mb-5 leading-tight drop-shadow-lg">
-            Equipo de Desarrollo
-          </h1>
-          <p className="text-lg opacity-85 max-w-xl mx-auto">
-            Transformando ideas en soluciones digitales innovadoras para la
-            educación colombiana
+      <section className="border-b border-rec-border-default bg-rec-bg-base py-16">
+        <div className="mx-auto max-w-3xl px-6">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">
+            Equipo
           </p>
-          <div className="mt-8 flex flex-wrap gap-4 justify-center">
-            <a
-              href="#nosotros"
-              className="rounded-full px-6 py-3 text-sm font-semibold text-rec-text-on-media transition"
-              style={{ background: "var(--rec-cta)" }}
-            >
-              Conócenos
+          <h1 className="mt-2 text-4xl font-semibold text-rec-text-primary">
+            Quienes construyen REC
+          </h1>
+          <p className="mt-4 max-w-2xl text-lg text-rec-text-muted">
+            Aprendices del SENA. El trabajo que se puede abrir es esta plataforma. No hay una galería de clientes ni un conteo de tecnologías dominadas.
+          </p>
+          <div className="mt-8 flex flex-wrap gap-3">
+            <a href="#nosotros" className="inline-flex min-h-11 items-center rounded-lg bg-rec-primary px-5 text-sm font-semibold text-rec-text-on-primary">
+              El equipo
             </a>
-            <a
-              href="#stack"
-              className="rounded-full px-6 py-3 text-sm font-semibold transition"
-              style={{
-                background: "color-mix(in srgb, var(--rec-text-on-media) 15%, transparent)",
-                border: "1px solid color-mix(in srgb, var(--rec-text-on-media) 35%, transparent)",
-                color: "white",
-              }}
-            >
-              Stack tecnológico
+            <a href="#stack" className="inline-flex min-h-11 items-center rounded-lg border border-rec-border-default px-5 text-sm font-semibold text-rec-text-primary">
+              Stack
             </a>
           </div>
         </div>
@@ -182,13 +146,10 @@ export default function PortafolioPage() {
         style={{ borderColor: "var(--rec-soft)" }}
       >
         <div className="mx-auto max-w-4xl px-6">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-6 text-center">
+          <div className="grid grid-cols-1 gap-6 text-left sm:grid-cols-2">
             {stats.map((stat) => (
-              <div key={stat.label} className="py-4">
-                <p
-                  className="text-4xl font-extrabold mb-1"
-                  style={{ color: "var(--rec-primary-strong)" }}
-                >
+              <div key={stat.label} className="border-t border-rec-border-default py-4">
+                <p className="text-lg font-semibold text-rec-text-primary">
                   {stat.value}
                 </p>
                 <p className="text-sm text-rec-text-subtle font-medium">
@@ -540,31 +501,24 @@ export default function PortafolioPage() {
       </section>
 
       {/* CTA Final */}
-      <section
-        className="py-20 text-rec-text-on-media text-center"
-        style={{
-          background:
-            "linear-gradient(135deg, var(--rec-primary-strong) 0%, var(--rec-primary) 100%)",
-        }}
-      >
+      <section className="border-t border-rec-border-default py-16 text-center">
         <div className="mx-auto max-w-2xl px-6">
-          <h2 className="text-3xl font-extrabold mb-4">
-            ¿Listo para conocer más?
+          <h2 className="mb-4 text-3xl font-semibold text-rec-text-primary">
+            Si quieres hablar del producto
           </h2>
-          <p className="text-rec-text-on-media/85 mb-8 text-lg">
-            Si quieres implementar R.E.C en tu institución o tienes dudas técnicas, escríbenos o vuelve al inicio.
+          <p className="mb-8 text-lg text-rec-text-muted">
+            Una duda técnica o una consulta de un colegio sale por contacto. No hay un formulario de implementación aquí.
           </p>
           <div className="flex flex-wrap gap-4 justify-center">
             <Link
               href="/Contacto"
-              className="rounded-full px-7 py-3 text-sm font-bold bg-rec-bg-elevated transition hover:opacity-90"
-              style={{ color: "var(--rec-primary-strong)" }}
+              className="inline-flex min-h-11 items-center rounded-lg bg-rec-primary px-5 text-sm font-semibold text-rec-text-on-primary"
             >
               Contacto
             </Link>
             <Link
               href="/"
-              className="rounded-full px-7 py-3 text-sm font-bold border border-rec-text-on-media/50 text-rec-text-on-media transition hover:bg-rec-bg-elevated/10"
+              className="inline-flex min-h-11 items-center rounded-lg border border-rec-border-default px-5 text-sm font-semibold text-rec-text-primary"
             >
               Volver al inicio
             </Link>

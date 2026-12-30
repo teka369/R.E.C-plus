@@ -8,6 +8,8 @@ import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { UserRole } from '../src/users/dto/user-role.enum';
 import { assertE2eDatabase } from './e2e/assert-e2e-database';
+import { assertPrismaDisposableConnection } from './helpers/assert-prisma-disposable-connection';
+import { verifyDisposableConnections } from './helpers/verify-disposable-connection';
 
 type PerformanceResponseBody = {
   groupId: number;
@@ -73,6 +75,7 @@ function asRecoveryConfigResponseBody(
 describe('AppController (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
+  let cleanupAllowed = false;
   let jwtService: JwtService;
 
   const runId = Date.now();
@@ -105,7 +108,11 @@ describe('AppController (e2e)', () => {
     );
 
   beforeAll(async () => {
-    assertE2eDatabase();
+    const target = assertE2eDatabase();
+    await verifyDisposableConnections(target, [
+      process.env.DATABASE_URL!,
+      process.env.DATABASE_DIRECT_URL!,
+    ]);
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -115,6 +122,8 @@ describe('AppController (e2e)', () => {
     await app.listen(0, '127.0.0.1');
 
     prisma = app.get(PrismaService);
+    await assertPrismaDisposableConnection(prisma, target);
+    cleanupAllowed = true;
     jwtService = new JwtService({ secret: process.env.JWT_SECRET });
 
     const institution = await prisma.institution.create({
@@ -201,47 +210,45 @@ describe('AppController (e2e)', () => {
   });
 
   afterAll(async () => {
-    if (!prisma) {
-      return;
-    }
-
-    await prisma.teacherAssignment.deleteMany({
-      where: { teacherId: profesorId, groupId },
-    });
-
-    if (academicPeriodId) {
-      await prisma.recoveryConfig.deleteMany({
-        where: { academicPeriodId },
+    try {
+      if (!prisma || !cleanupAllowed) return;
+      await assertPrismaDisposableConnection(prisma, assertE2eDatabase());
+      await prisma.teacherAssignment.deleteMany({
+        where: { teacherId: profesorId, groupId },
       });
-      await prisma.recoverySchedule.deleteMany({
-        where: { academicPeriodId },
+
+      if (academicPeriodId) {
+        await prisma.recoveryConfig.deleteMany({
+          where: { academicPeriodId },
+        });
+        await prisma.recoverySchedule.deleteMany({
+          where: { academicPeriodId },
+        });
+      }
+
+      await prisma.group.deleteMany({ where: { id: groupId } });
+      await prisma.subject.deleteMany({ where: { nombre: names.subject } });
+      await prisma.grade.deleteMany({ where: { nombre: names.grade } });
+
+      await prisma.user.deleteMany({
+        where: {
+          id: { in: [secretariaId, profesorId, estudianteId] },
+        },
       });
-    }
 
-    await prisma.group.deleteMany({ where: { id: groupId } });
-    await prisma.subject.deleteMany({ where: { nombre: names.subject } });
-    await prisma.grade.deleteMany({ where: { nombre: names.grade } });
+      if (academicPeriodId) {
+        await prisma.academicPeriod.deleteMany({
+          where: { id: academicPeriodId },
+        });
+      }
 
-    await prisma.user.deleteMany({
-      where: {
-        id: { in: [secretariaId, profesorId, estudianteId] },
-      },
-    });
-
-    if (academicPeriodId) {
-      await prisma.academicPeriod.deleteMany({
-        where: { id: academicPeriodId },
-      });
-    }
-
-    if (institutionId) {
-      await prisma.institution.deleteMany({
-        where: { id: institutionId },
-      });
-    }
-
-    if (app) {
-      await app.close();
+      if (institutionId) {
+        await prisma.institution.deleteMany({
+          where: { id: institutionId },
+        });
+      }
+    } finally {
+      await app?.close();
     }
   });
 

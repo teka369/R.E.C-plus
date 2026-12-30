@@ -77,12 +77,7 @@ describe('PerformanceService', () => {
   it('allows secretaria and returns recomputed row', async () => {
     prisma.group.findFirst.mockResolvedValue({ id: 1, nombre: '10-1' });
     const recomputeSpy = jest
-      .spyOn(
-        service as unknown as {
-          recomputeGroupPerformance: (groupId: number) => Promise<unknown>;
-        },
-        'recomputeGroupPerformance',
-      )
+      .spyOn(service, 'recomputeGroupPerformance')
       .mockResolvedValue({
         id: 1,
         groupId: 1,
@@ -162,12 +157,7 @@ describe('PerformanceService', () => {
     prisma.teacherAssignment.findFirst.mockResolvedValue(null);
 
     const recomputeSpy = jest
-      .spyOn(
-        service as unknown as {
-          recomputeGroupPerformance: (groupId: number) => Promise<unknown>;
-        },
-        'recomputeGroupPerformance',
-      )
+      .spyOn(service, 'recomputeGroupPerformance')
       .mockResolvedValue({});
 
     await expect(

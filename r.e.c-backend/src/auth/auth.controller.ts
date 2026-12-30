@@ -1,6 +1,15 @@
-import { Body, Controller, GoneException, Post, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  GoneException,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import type { Request } from 'express';
 import { AuthService } from './auth.service';
+import { JwtAuthGuard } from './jwt-auth.guard';
+import type { AccessIdentity } from './access-identity.service';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
@@ -31,6 +40,16 @@ export class AuthController {
   async logout(@Body() dto: RefreshTokenDto) {
     await this.auth.logout(dto.refresh_token);
     return { success: true };
+  }
+
+  @Post('logout-access')
+  @UseGuards(JwtAuthGuard)
+  async logoutAccess(@Req() req: Request & { user: AccessIdentity }) {
+    const revoked = await this.auth.logoutAccess(
+      req.user.userId,
+      req.user.sessionFamilyId,
+    );
+    return { success: true, revoked };
   }
 
   @Post('forgot-password')

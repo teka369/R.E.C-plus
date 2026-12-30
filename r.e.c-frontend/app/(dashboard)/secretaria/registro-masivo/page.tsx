@@ -388,32 +388,23 @@ export default function RegistroMasivoPage() {
 
   return (
     <section className="sec-page space-y-6">
-      <div className="sec-hero">
+      <header className="flex flex-col gap-4 border-b border-rec-border-default pb-5 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <h1 className="sec-title">Registro Masivo de Usuarios</h1>
-          <p className="sec-subtitle">Importa archivos, corrige en línea y registra cuentas con validación previa y trazabilidad de resultados.</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
+          <h1 className="sec-title mt-1">Registro masivo</h1>
+          <p className="sec-subtitle max-w-2xl">Importa estudiantes, docentes o secretaría desde CSV, Excel o JSON. El archivo debe traer nombres, apellidos, correo y rol.</p>
         </div>
-        <div className="flex items-center gap-3">
-          <a href={templateCSV} download="plantilla-usuarios.csv" className="underline text-sm">Descargar plantilla CSV</a>
-          {templateXlsxUrl && (
-            <a href={templateXlsxUrl} download="plantilla-usuarios.xlsx" className="underline text-sm">Descargar plantilla Excel</a>
-          )}
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <a href={templateCSV} download="plantilla-usuarios.csv" className="inline-flex min-h-11 items-center text-sm font-semibold text-rec-primary">Plantilla CSV</a>
+          {templateXlsxUrl ? (
+            <a href={templateXlsxUrl} download="plantilla-usuarios.xlsx" className="inline-flex min-h-11 items-center text-sm font-semibold text-rec-primary">Plantilla Excel</a>
+          ) : null}
         </div>
-      </div>
+      </header>
 
-      <div className="sec-toolbar">
-        <div className="sec-flow-nav">
-          <span className="sec-flow-link">1. Subir archivo</span>
-          <span className="sec-flow-link">2. Validar filas</span>
-          <span className="sec-flow-link">3. Corregir en línea</span>
-          <span className="sec-flow-link">4. Registrar</span>
-        </div>
-        <span className="sec-muted">Trabaja con selección por filas para un control más seguro en lotes grandes</span>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="sec-card p-4 space-y-3">
-          <h2 className="font-medium">Subir archivo</h2>
+      <div className="space-y-8">
+        <section className="space-y-3">
+          <h2 className="text-sm font-semibold text-rec-text-primary">1. Archivo</h2>
           <Input type="file" accept=".csv,.json,.xlsx" onChange={(e) => {
             const file = e.target.files?.[0];
             if (file) onFile(file);
@@ -434,10 +425,11 @@ export default function RegistroMasivoPage() {
               })()}
             </Button>
           </div>
-        </div>
+        </section>
 
-        <div className="md:col-span-2 sec-card p-4">
-          <h2 className="font-medium mb-3">Vista previa ({items.length} filas)</h2>
+        <section className="space-y-3">
+          <h2 className="text-sm font-semibold text-rec-text-primary">2. Revisión ({items.length} filas)</h2>
+          <p className="text-xs text-rec-text-muted">Haz clic en un nombre, apellido o correo para corregirlo. El estado dice qué falta.</p>
           {items.length === 0 ? (
             <p className="text-xs text-rec-text-muted">Sube un archivo para ver la vista previa.</p>
           ) : (
@@ -462,8 +454,8 @@ export default function RegistroMasivoPage() {
                 </div>
               )}
 
-              <div className="overflow-x-auto sec-table">
-                <table className="min-w-full text-xs">
+              <div className="overflow-x-auto">
+                <table className="rec-stack-wide min-w-full text-xs">
                   <thead className="bg-rec-bg-muted">
                     <tr>
                       <th className="p-2 text-left" style={{ width: "32px" }}>Sel.</th>
@@ -488,15 +480,16 @@ export default function RegistroMasivoPage() {
                       
                       return (
                         <tr key={displayIdx} className={`border-t border-rec-border-default ${rowClass}`}>
-                          <td className="p-2">
+                          <td className="p-2" data-label="Sel.">
                             <input
                               type="checkbox"
+                              aria-label={`Seleccionar fila ${it._row ?? actualIdx + 1}`}
                               checked={selectedRows.has(actualIdx)}
                               onChange={() => toggleRowSelection(actualIdx)}
                             />
                           </td>
-                          <td className="p-2">{it._row ?? actualIdx + 1}</td>
-                          <td className="p-2">
+                          <td className="p-2" data-label="Fila">{it._row ?? actualIdx + 1}</td>
+                          <td className="p-2" data-label="Nombres">
                             {isEditing && editingRow.field === "nombres" ? (
                               <input
                                 autoFocus
@@ -512,7 +505,7 @@ export default function RegistroMasivoPage() {
                               </span>
                             )}
                           </td>
-                          <td className="p-2">
+                          <td className="p-2" data-label="Apellidos">
                             {isEditing && editingRow.field === "apellidos" ? (
                               <input
                                 autoFocus
@@ -528,7 +521,7 @@ export default function RegistroMasivoPage() {
                               </span>
                             )}
                           </td>
-                          <td className="p-2">
+                          <td className="p-2" data-label="Correo">
                             {isEditing && editingRow.field === "email" ? (
                               <input
                                 autoFocus
@@ -544,8 +537,8 @@ export default function RegistroMasivoPage() {
                               </span>
                             )}
                           </td>
-                          <td className="p-2">{it.role || "ESTUDIANTE"}</td>
-                          <td className="p-2">
+                          <td className="p-2" data-label="Rol">{it.role || "ESTUDIANTE"}</td>
+                          <td className="p-2" data-label="Estado">
                             {errText ? <div className="text-rec-danger-text text-xs">{errText}</div> : <span className="text-rec-success-text text-xs">✓</span>}
                           </td>
                         </tr>
@@ -592,18 +585,18 @@ export default function RegistroMasivoPage() {
               })();
             }}>Descargar errores Excel</Button>
           </div>
-        </div>
+        </section>
       </div>
 
-      <div className="sec-card p-4">
-        <h2 className="font-medium mb-2">Resultado</h2>
+      <section className="space-y-3">
+        <h2 className="text-sm font-semibold text-rec-text-primary">3. Resultado</h2>
         {!result ? (
           <p className="text-xs text-rec-text-muted">Se mostrará el resumen después de registrar.</p>
         ) : (
           <div className="space-y-2">
             <p className="text-sm">Creados: {result.created} · Fallidos: {result.failed}</p>
             <div className="overflow-x-auto">
-              <table className="min-w-full border border-rec-border-default text-xs">
+              <table className="rec-stack-wide min-w-full text-xs">
                 <thead className="bg-rec-bg-muted">
                   <tr>
                     <th className="p-2 text-left">#</th>
@@ -616,11 +609,11 @@ export default function RegistroMasivoPage() {
                 <tbody>
                   {result.results.map((r, idx) => (
                     <tr key={idx} className="border-t border-rec-border-default">
-                      <td className="p-2">{r.index + 1}</td>
-                      <td className="p-2">{r.id ? "OK" : "ERROR"}</td>
-                      <td className="p-2 font-mono">{r.codigo ?? "—"}</td>
-                      <td className="p-2 font-mono">{r.temporaryPassword ?? "—"}</td>
-                      <td className="p-2">{r.id ? `ID ${r.id}` : (r.error || "")}</td>
+                      <td className="p-2" data-label="Fila">{r.index + 1}</td>
+                      <td className="p-2" data-label="Estado">{r.id ? "OK" : "ERROR"}</td>
+                      <td className="break-all p-2 font-mono" data-label="Código">{r.codigo ?? "—"}</td>
+                      <td className="break-all p-2 font-mono" data-label="Contraseña">{r.temporaryPassword ?? "—"}</td>
+                      <td className="p-2" data-label="Detalle">{r.id ? `ID ${r.id}` : (r.error || "")}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -633,7 +626,7 @@ export default function RegistroMasivoPage() {
             )}
           </div>
         )}
-      </div>
+      </section>
     </section>
   );
 }

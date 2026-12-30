@@ -21,6 +21,7 @@ import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
+import { PaginationQuery } from '../common/dto/pagination.dto';
 import { UserRole } from '../users/dto/user-role.enum';
 import { RecoveryService } from './recovery.service';
 import {
@@ -59,14 +60,10 @@ export class RecoveryController {
   @Roles(UserRole.ESTUDIANTE)
   @Get('requests/my')
   listMyRequests(
-    @Query('page') page: string | undefined,
-    @Query('limit') limit: string | undefined,
+    @Query() pagination: PaginationQuery,
     @Req() req: AuthenticatedRequest,
   ) {
-    return this.recovery.listMyRequests(req.user, {
-      page: page ? Number(page) : undefined,
-      limit: limit ? Number(limit) : undefined,
-    });
+    return this.recovery.listMyRequests(req.user, pagination);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -80,14 +77,10 @@ export class RecoveryController {
   @Get('groups/:groupId/requests')
   listGroupRequests(
     @Param('groupId', ParseIntPipe) groupId: number,
-    @Query('page') page: string | undefined,
-    @Query('limit') limit: string | undefined,
+    @Query() pagination: PaginationQuery,
     @Req() req: AuthenticatedRequest,
   ) {
-    return this.recovery.listGroupRequests(req.user, groupId, {
-      page: page ? Number(page) : undefined,
-      limit: limit ? Number(limit) : undefined,
-    });
+    return this.recovery.listGroupRequests(req.user, groupId, pagination);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

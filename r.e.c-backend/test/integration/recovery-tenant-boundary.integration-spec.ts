@@ -4,7 +4,6 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import * as bcrypt from 'bcryptjs';
 import { AppModule } from '../../src/app.module';
-import { cleanTestDb } from '../helpers/db-cleanup';
 import { prismaTestClient as prisma } from '../helpers/prisma-test-client';
 
 const TEST_PASSWORD = 'Test1234!';
@@ -27,10 +26,6 @@ describe('Recovery tenant boundary integration', () => {
       }),
     );
     await app.init();
-  });
-
-  beforeEach(async () => {
-    await cleanTestDb(prisma);
   });
 
   afterAll(async () => {

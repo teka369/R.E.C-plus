@@ -69,12 +69,28 @@ export default function Sidebar({
       if (!desktop) {
         setCollapsed(false);
         setHoveredTooltip(null);
+      } else {
+        setMobileExpanded(false);
       }
     };
     sync();
     media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
   }, []);
+
+  useEffect(() => {
+    if (isDesktop || !mobileExpanded) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileExpanded(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = previous;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [isDesktop, mobileExpanded]);
 
   const isCollapsedDesktop = collapsed && isDesktop;
 
@@ -422,17 +438,30 @@ export default function Sidebar({
     return [...common, ...byRole[role]];
   }, [role]);
 
+  const navItems = useMemo(() => {
+    const rank = (section?: string) => {
+      if (!section) return 0;
+      if (section === "Gestión académica") return 1;
+      if (section === "Operación") return 2;
+      if (section === "Administración") return 3;
+      return 4;
+    };
+    return [...items].sort((a, b) => rank(a.section) - rank(b.section));
+  }, [items]);
+
   const profileHref = profileHrefForRole(role);
-  const displayName =
-    (user?.name ?? "").trim() ||
-    (user?.email ? user.email.split("@")[0] : "") ||
-    "Usuario";
-  const initials = userInitials(user?.name ?? "", user?.email ?? "");
+  const roleLabel =
+    role === "SECRETARIA" ? "Cuenta de secretaría" : role === "PROFESOR" ? "Cuenta docente" : "Cuenta de estudiante";
+  const rawName = (user?.name ?? "").trim();
+  const usableName = rawName && rawName.toLowerCase() !== "usuario" ? rawName : "";
+  const emailLocal = user?.email ? user.email.split("@")[0] : "";
+  const displayName = usableName || emailLocal || roleLabel;
+  const initials = usableName || emailLocal ? userInitials(usableName, user?.email ?? "") : "";
 
   return (
     <aside
-      className={`flex flex-col border-b lg:border-b-0 lg:border-r border-rec-border-default bg-rec-bg-elevated/80 backdrop-blur transition-all w-full lg:sticky lg:top-0 lg:h-screen lg:z-40 ${
-        isCollapsedDesktop ? "lg:w-16" : "lg:w-64"
+      className={`rec-sidebar flex flex-col border-b lg:border-b-0 lg:border-r border-rec-border-default bg-rec-bg-elevated transition-all w-full lg:sticky lg:top-0 lg:h-screen lg:z-40 ${
+        isCollapsedDesktop ? "lg:w-[4.5rem]" : "lg:w-64"
       }`}
     >
       {/* Header: Inicio + Toggle */}
@@ -452,9 +481,10 @@ export default function Sidebar({
         <button
           type="button"
           onClick={() => setMobileExpanded((open) => !open)}
-          className="ml-auto inline-flex lg:hidden items-center justify-center w-9 h-9 rounded-md border border-rec-border-strong text-rec-text-secondary hover:bg-rec-bg-muted"
-          aria-label={mobileExpanded ? "Minimizar navegación" : "Desplegar navegación"}
+          className="ml-auto inline-flex lg:hidden items-center justify-center min-h-11 min-w-11 rounded-md border border-rec-border-strong text-rec-text-secondary hover:bg-rec-bg-muted"
+          aria-label={mobileExpanded ? "Cerrar navegación" : "Abrir navegación"}
           aria-expanded={mobileExpanded}
+          aria-controls="rec-sidebar-panel"
         >
           <svg
             xmlns="http://www.w3.org/2000/svg"
@@ -489,10 +519,19 @@ export default function Sidebar({
         </button>
       </div>
 
+      {!isDesktop && mobileExpanded ? (
+        <button
+          type="button"
+          className="rec-sidebar-scrim"
+          aria-label="Cerrar navegación"
+          onClick={() => setMobileExpanded(false)}
+        />
+      ) : null}
       <div
-        className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out lg:grid-rows-[1fr] lg:opacity-100 ${
-          isDesktop || mobileExpanded ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0"
-        }`}
+        id="rec-sidebar-panel"
+        className={`rec-sidebar-panel lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:opacity-100 ${
+          !isDesktop && mobileExpanded ? "is-open" : ""
+        } ${isDesktop ? "flex min-h-0 flex-1 flex-col opacity-100" : ""}`}
       >
         <div className="min-h-0 overflow-hidden lg:flex lg:min-h-full lg:flex-col lg:overflow-visible">
           <div className="sidebar-scroll lg:max-h-[calc(100vh-8.5rem)] lg:overflow-y-auto lg:overflow-x-visible">
@@ -507,8 +546,8 @@ export default function Sidebar({
                     : undefined
               }
             >
-              {items.map((item, index) => {
-                const previous = items[index - 1];
+              {navItems.map((item, index) => {
+                const previous = navItems[index - 1];
                 const shouldRenderSectionLabel =
                   !isCollapsedDesktop &&
                   item.section &&
@@ -619,8 +658,8 @@ export default function Sidebar({
                 className={`flex min-w-0 w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm text-rec-text-secondary transition hover:bg-rec-bg-muted ${isCollapsedDesktop ? "justify-center px-0" : "justify-start"}`}
                 aria-label={`Ir a perfil (${displayName})`}
               >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rec-primary text-xs font-semibold text-rec-text-on-media">
-                  {initials}
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rec-primary text-xs font-semibold text-rec-text-on-media" aria-hidden>
+                  {initials || "•"}
                 </span>
                 {!isCollapsedDesktop && (
                   <span className="min-w-0 flex-1 overflow-hidden">

@@ -15,6 +15,7 @@ export type E2eFixture = {
   teacherGroupLabel: string;
   subject: string;
   spareSubject: string;
+  catalog: { email: string; grade: string; group: string; subject: string; total: number };
   report: {
     notaFinal: number;
     notaFinalText: string;

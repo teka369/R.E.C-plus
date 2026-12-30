@@ -1,10 +1,18 @@
 import { assertE2eDatabase } from './assert-e2e-database';
+import { verifyDisposableConnections } from '../helpers/verify-disposable-connection';
 
-try {
-  assertE2eDatabase();
-  console.log('Guardia E2E: DATABASE_URL y DATABASE_DIRECT_URL validadas.');
-  process.exit(0);
-} catch (error) {
-  console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
+async function main() {
+  const target = assertE2eDatabase();
+  await verifyDisposableConnections(target, [
+    process.env.DATABASE_URL!,
+    process.env.DATABASE_DIRECT_URL!,
+  ]);
+  console.log('Guardia E2E: URLs y conexión PostgreSQL real verificadas.');
 }
+
+void main().catch((error: unknown) => {
+  console.error(
+    error instanceof Error ? error.message : 'Guardia E2E fallida.',
+  );
+  process.exitCode = 1;
+});

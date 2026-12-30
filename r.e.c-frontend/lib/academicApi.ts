@@ -1,4 +1,5 @@
 import api from "@/lib/axios";
+import { collectCatalogPages, type CatalogPage } from "@/lib/catalog-pagination";
 
 export type Grade = { id: number; nombre: string; groups?: Group[] };
 export type Group = { id: number; nombre: string; gradeId: number; directorId?: number };
@@ -99,11 +100,17 @@ export type TeacherLoadSummary = {
   assignmentCount: number;
 };
 
+async function listCatalog<T extends { id: number }>(path: string, signal?: AbortSignal): Promise<T[]> {
+  return collectCatalogPages<T>(async (page, limit) => {
+    const response = await api.get<CatalogPage<T>>(path, { params: { page, limit }, signal });
+    return response.data;
+  }, signal);
+}
+
 export const academicApi = {
   // Grados
-  async listGrades(): Promise<Grade[]> {
-    const res = await api.get<{ data: Grade[] }>("/academic/grades");
-    return res.data.data;
+  async listGrades(signal?: AbortSignal): Promise<Grade[]> {
+    return listCatalog<Grade>("/academic/grades", signal);
   },
   async createGrade(nombre: string): Promise<Grade> {
     const res = await api.post<Grade>("/academic/grades", { nombre });
@@ -119,9 +126,8 @@ export const academicApi = {
   },
 
   // Grupos
-  async listGroups(): Promise<(Group & { grade?: Grade })[]> {
-    const res = await api.get<{ data: (Group & { grade?: Grade })[] }>("/academic/groups");
-    return res.data.data;
+  async listGroups(signal?: AbortSignal): Promise<(Group & { grade?: Grade })[]> {
+    return listCatalog<Group & { grade?: Grade }>("/academic/groups", signal);
   },
   async createGroup(nombre: string, gradeId: number): Promise<Group> {
     const res = await api.post<Group>("/academic/groups", { nombre, gradeId });
@@ -141,9 +147,8 @@ export const academicApi = {
   },
 
   // Materias
-  async listSubjects(): Promise<Subject[]> {
-    const res = await api.get<{ data: Subject[] }>("/academic/subjects");
-    return res.data.data;
+  async listSubjects(signal?: AbortSignal): Promise<Subject[]> {
+    return listCatalog<Subject>("/academic/subjects", signal);
   },
   async createSubject(nombre: string, codigo?: string): Promise<Subject> {
     const res = await api.post<Subject>("/academic/subjects", { nombre, codigo });
@@ -170,12 +175,12 @@ export const academicApi = {
     const res = await api.get<StudentGroup | null>(`/academic/students/${studentId}/group`);
     return res.data;
   },
-  async assignStudentToGroup(studentId: number, groupId: number): Promise<StudentGroup> {
-    const res = await api.put<StudentGroup>(`/academic/students/${studentId}/group`, { groupId });
+  async assignStudentToGroup(studentId: number, groupId: number, expectedGroupId?: number | null, expectedPeriodId?: number): Promise<StudentGroup> {
+    const res = await api.put<StudentGroup>(`/academic/students/${studentId}/group`, { groupId, expectedGroupId, expectedPeriodId });
     return res.data;
   },
-  async deleteStudentGroup(studentId: number): Promise<{ deleted: true } | StudentGroup> {
-    const res = await api.delete(`/academic/students/${studentId}/group`);
+  async deleteStudentGroup(studentId: number, expectedGroupId?: number, expectedPeriodId?: number): Promise<{ deleted: number }> {
+    const res = await api.delete(`/academic/students/${studentId}/group`, { params: { expectedGroupId, expectedPeriodId } });
     return res.data;
   },
   async listGroupSubjects(groupId: number): Promise<GroupSubject[]> {

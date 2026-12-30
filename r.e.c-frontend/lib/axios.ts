@@ -2,6 +2,8 @@
 import axios from "axios";
 import type { AxiosError, InternalAxiosRequestConfig } from "axios";
 import { API_BASE_URL } from "./constants";
+import { getBoundRevision, markSessionChanged, renewAfterUnauthorized } from "./client-session";
+import { sameSessionRevision, SESSION_CHANGED_MESSAGE, SESSION_REVISION_HEADER } from "./session-revision";
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
@@ -10,20 +12,22 @@ export const api = axios.create({
 
 // ── Interceptor de respuesta: refresh silencioso en 401 ──────────────
 
-let isRefreshing = false;
-let refreshPromise: Promise<boolean> | null = null;
 
 /**
  * Rutas del BFF proxy que no deben disparar un refresh al recibir 401
  * (son rutas de auth que manejan su propio flujo).
  */
-const SKIP_REFRESH_PATHS = ["auth/login", "auth/refresh", "auth/logout"];
+const PUBLIC_API_PATHS = new Set([
+  "auth/login", "auth/refresh", "auth/logout",
+  "auth/forgot-password", "auth/reset-password", "auth/recover-by-code",
+]);
 
 /** Rutas donde no hay sesión esperada: no intentar refresh ni redirigir (evita bucle en /login). */
 const PUBLIC_AUTH_PATH_PREFIXES = [
   "/login",
   "/forgot-password",
   "/reset-password",
+  "/logout",
   "/acceso-secretaria",
 ] as const;
 
@@ -35,29 +39,12 @@ function isPublicAuthPath(): boolean {
 
 function shouldSkipRefresh(config: InternalAxiosRequestConfig | undefined): boolean {
   if (!config?.url) return false;
-  return SKIP_REFRESH_PATHS.some((p) => config.url!.includes(p));
+  return PUBLIC_API_PATHS.has(config.url.replace(/^\/+/, "").split(/[?#]/)[0]);
 }
 
 function isNetworkError(error: AxiosError): boolean {
   // Sin respuesta del servidor (timeout, offline, DNS, etc.)
   return !error.response;
-}
-
-/**
- * Llama al BFF endpoint de refresh (lee rec_refresh de cookies httpOnly,
- * renueva tokens en el backend y actualiza las cookies de sesión).
- * Retorna `true` si el refresh fue exitoso.
- */
-async function doRefresh(): Promise<boolean> {
-  try {
-    const res = await fetch("/api/auth/refresh", {
-      method: "POST",
-      credentials: "include",
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
 }
 
 function postLogoutRedirectPath(): string {
@@ -73,24 +60,58 @@ function postLogoutRedirectPath(): string {
   return "/login";
 }
 
+function isProtectedClientPath(): boolean {
+  if (typeof window === "undefined") return false;
+  const p = window.location.pathname;
+  return (
+    p.startsWith("/secretaria") ||
+    p.startsWith("/docente") ||
+    p.startsWith("/estudiante") ||
+    p.startsWith("/super-admin") ||
+    p.startsWith("/profile") || p.startsWith("/materiales/")
+  );
+}
+
 function redirectToLogin() {
-  const target = postLogoutRedirectPath();
-  const targetPath = target.split("?")[0];
-  fetch("/api/auth/session", { method: "DELETE" })
-    .catch(() => {})
-    .finally(() => {
-      if (typeof window === "undefined") return;
-      // Ya en login / acceso-secretaria: solo limpiar cookies; assign() repetido causa bucle infinito
-      if (window.location.pathname === targetPath) {
-        return;
-      }
-      window.location.assign(target);
-    });
+  // Una página pública no debe ir al login porque un aviso global recibió 401.
+  if (!isProtectedClientPath()) return;
+  // Do not DELETE cookies on a failed refresh: a different tab may have
+  // received a new session. A reauthentication page is explicitly public.
+  const target = new URL(postLogoutRedirectPath(), window.location.origin);
+  target.searchParams.set("reauth", "1");
+  if (window.location.pathname !== target.pathname) {
+    // Full navigation is intentional: discard stale protected page state.
+    window.location.assign(target.href);
+  }
+}
+
+// Capture synchronously when the API call is created, not after the cookie
+// jar may have changed. The original header survives Axios retry/config merge.
+api.interceptors.request.use(config => {
+  if (shouldSkipRefresh(config)) return config;
+  const expected = config.headers.get(SESSION_REVISION_HEADER);
+  const current = getBoundRevision();
+  if (!current || (expected !== undefined && expected !== null &&
+      !sameSessionRevision(String(expected), current))) {
+    throw new axios.CanceledError(SESSION_CHANGED_MESSAGE);
+  }
+  if (!expected) config.headers.set(SESSION_REVISION_HEADER, current);
+  return config;
+}, error => { throw error; }, { synchronous: true });
+
+function requestRevision(config?: InternalAxiosRequestConfig): string | null {
+  const value = config?.headers.get(SESSION_REVISION_HEADER);
+  return typeof value === "string" ? value : null;
 }
 
 api.interceptors.response.use(
-  // Respuestas exitosas pasan sin cambios
-  (response) => response,
+  (response) => {
+    const expected = requestRevision(response.config);
+    if (expected && !sameSessionRevision(expected, getBoundRevision())) {
+      throw new axios.CanceledError(SESSION_CHANGED_MESSAGE);
+    }
+    return response;
+  },
 
   async (error: AxiosError) => {
     // Errores de red (timeout, offline): propagar directamente, no intentar refresh
@@ -101,6 +122,17 @@ api.interceptors.response.use(
     const originalRequest = error.config as InternalAxiosRequestConfig & {
       _retried?: boolean;
     };
+
+    const expected = requestRevision(originalRequest);
+    if (expected && error.response?.status === 409 &&
+        error.response.data && typeof error.response.data === "object" &&
+        "code" in error.response.data && error.response.data.code === "REC_SESSION_CHANGED") {
+      markSessionChanged(expected);
+      return Promise.reject(error);
+    }
+    if (expected && !sameSessionRevision(expected, getBoundRevision())) {
+      return Promise.reject(new axios.CanceledError(SESSION_CHANGED_MESSAGE));
+    }
 
     // Solo interceptar 401 — cualquier otro código pasa tal cual
     if (error.response?.status !== 401) {
@@ -113,25 +145,16 @@ api.interceptors.response.use(
     }
 
     // Evitar loops: no reintentar si la request ya fue reintentada o es una ruta de auth
-    if (originalRequest._retried || shouldSkipRefresh(originalRequest)) {
+    if (!originalRequest || !expected || originalRequest._retried || shouldSkipRefresh(originalRequest)) {
       return Promise.reject(error);
     }
 
     originalRequest._retried = true;
 
-    // Si ya hay un refresh en curso, reutilizar la misma promesa (evitar múltiples refreshes)
-    if (!isRefreshing) {
-      isRefreshing = true;
-      refreshPromise = doRefresh().finally(() => {
-        isRefreshing = false;
-        refreshPromise = null;
-      });
-    }
-
-    const refreshed = await refreshPromise;
-
-    if (!refreshed) {
-      redirectToLogin();
+    const renewal = await renewAfterUnauthorized({ ok: false, revision: expected });
+    if (renewal !== "ready") {
+      if (renewal === "changed") markSessionChanged(expected);
+      if (renewal === "expired" && sameSessionRevision(expected, getBoundRevision())) redirectToLogin();
       return Promise.reject(error);
     }
 

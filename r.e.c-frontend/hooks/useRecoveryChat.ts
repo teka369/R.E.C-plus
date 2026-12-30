@@ -23,10 +23,9 @@ export function useRecoveryChat(requestId: number | null, initialMessages: Recov
   }
 
   useEffect(() => {
-    if (!requestId || !socket) {
+    if (!requestId || !socket || !isConnected) {
       return;
     }
-    joinRecovery(requestId);
     const onMessage = (incoming: RecoveryMessage) => {
       if (incoming.requestId !== requestId) return;
       setMessages((prev) => {
@@ -45,17 +44,18 @@ export function useRecoveryChat(requestId: number | null, initialMessages: Recov
       });
     };
     socket.on("recovery:newMessage", onMessage);
+    joinRecovery(requestId);
 
     return () => {
       socket.off("recovery:newMessage", onMessage);
       leaveRecovery(requestId);
     };
-  }, [requestId, socket, joinRecovery, leaveRecovery]);
+  }, [requestId, socket, isConnected, joinRecovery, leaveRecovery]);
 
   const sendMessage = useCallback(
     (body: string) => {
       const trimmed = body.trim();
-      if (!socket || !requestId || !trimmed) return;
+      if (!socket?.connected || !requestId || !trimmed) return;
 
       const optimistic: RecoveryMessage = {
         id: optimisticIdRef.current--,

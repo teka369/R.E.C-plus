@@ -9,12 +9,15 @@ import { JwtService } from '@nestjs/jwt';
 import { UserRole } from '../../users/dto/user-role.enum';
 import { AppLoggerService } from '../../logger/logger.service';
 import { PrismaService } from '../../prisma/prisma.service';
-import { RedisCacheService } from '../cache/cache.service';
+import type { Request } from 'express';
+import { matchesInstitutionAuthVersion } from '../../auth/institution-auth-version';
+import { extractAccessTokenFromRequest } from '../../auth/jwt-from-request.util';
 
 type Actor = {
   userId: number;
   role: UserRole;
   institutionId?: number | null;
+  institutionAuthVersion?: number;
 };
 
 type RequestWithActor = {
@@ -22,13 +25,10 @@ type RequestWithActor = {
   params?: Record<string, unknown>;
   query?: Record<string, unknown>;
   body?: Record<string, unknown>;
-  headers?: Record<string, unknown>;
+  headers?: Request['headers'];
   url?: string;
   method?: string;
 };
-
-/** TTL de la caché de estado activo de institución (segundos). */
-const INSTITUTION_ACTIVE_CACHE_TTL = 30;
 
 @Injectable()
 export class TenantBoundaryGuard implements CanActivate {
@@ -36,7 +36,6 @@ export class TenantBoundaryGuard implements CanActivate {
     private readonly jwtService: JwtService,
     private readonly logger: AppLoggerService,
     private readonly prisma: PrismaService,
-    private readonly cache: RedisCacheService,
   ) {}
   private parseInstitutionId(value: unknown): number | null {
     if (value === undefined || value === null || value === '') {
@@ -75,41 +74,47 @@ export class TenantBoundaryGuard implements CanActivate {
     // por lo que request.user aún no está poblado. Extraemos el actor
     // directamente del JWT para que el guard funcione como APP_GUARD.
     try {
-      const auth = request.headers?.authorization;
-      if (typeof auth !== 'string') return undefined;
-      const [scheme, token] = auth.split(' ');
-      if (scheme?.toLowerCase() !== 'bearer' || !token) return undefined;
+      // Usar el mismo origen y precedencia que Passport (cookie o Bearer).
+      const token = extractAccessTokenFromRequest({
+        headers: request.headers ?? {},
+      });
+      if (!token) return undefined;
       const payload = this.jwtService.verify<{
         sub: number;
         role: UserRole;
         institutionId?: number | null;
+        institutionAuthVersion?: number;
       }>(token);
       return {
         userId: payload.sub,
         role: payload.role,
         institutionId: payload.institutionId ?? null,
+        institutionAuthVersion: payload.institutionAuthVersion,
       };
     } catch {
       return undefined;
     }
   }
 
-  /**
-   * Verifica si la institución sigue activa, con caché breve
-   * para no golpear la DB en cada request.
-   */
-  private async isInstitutionActive(institutionId: number): Promise<boolean> {
-    const cacheKey = `inst_active:${institutionId}`;
-    const cached = await this.cache.get<boolean>(cacheKey);
-    if (cached !== null) return cached;
-
+  // Fresh primary-key lookup; no cached authorization state.
+  private async assertInstitutionAccess(actor: Actor, institutionId: number) {
     const inst = await this.prisma.institution.findUnique({
       where: { id: institutionId },
-      select: { activa: true },
+      select: { activa: true, authVersion: true },
     });
-    const active = inst?.activa ?? false;
-    await this.cache.set(cacheKey, active, INSTITUTION_ACTIVE_CACHE_TTL);
-    return active;
+    if (!inst?.activa) {
+      throw new UnauthorizedException(
+        'La institución ha sido desactivada. Tu sesión ha finalizado.',
+      );
+    }
+    if (
+      !matchesInstitutionAuthVersion(
+        inst.authVersion,
+        actor.institutionAuthVersion,
+      )
+    ) {
+      throw new UnauthorizedException('Sesión institucional revocada');
+    }
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -122,6 +127,9 @@ export class TenantBoundaryGuard implements CanActivate {
     }
 
     if (actor.role === UserRole.SUPER_ADMIN) {
+      if (actor.institutionId != null) {
+        await this.assertInstitutionAccess(actor, actor.institutionId);
+      }
       return true;
     }
 
@@ -131,13 +139,7 @@ export class TenantBoundaryGuard implements CanActivate {
       );
     }
 
-    // Verificar que la institución siga activa en CADA request
-    const active = await this.isInstitutionActive(actor.institutionId);
-    if (!active) {
-      throw new UnauthorizedException(
-        'La institución ha sido desactivada. Tu sesión ha finalizado.',
-      );
-    }
+    await this.assertInstitutionAccess(actor, actor.institutionId);
 
     const requestedInstitutionIds =
       this.collectRequestedInstitutionIds(request);

@@ -171,12 +171,16 @@ export default function EstudianteSyllabusDetailPage() {
   return (
     <main className="p-4 sm:p-6">
       <div className="mx-auto max-w-4xl space-y-4">
-        <div id="tour-tem-det-header" className="flex items-center justify-between gap-3">
-          <h1 className="text-2xl font-bold text-rec-text-primary">Detalle del temario</h1>
-          <Link href="/estudiante/temarios" className="px-3 py-2 rounded-lg border border-rec-border-strong text-sm text-rec-text-secondary hover:bg-rec-bg-muted">
-            Volver
+        <header id="tour-tem-det-header" className="flex flex-col gap-3 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi aprendizaje</p>
+            <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">{syllabus?.title || (loading ? "Cargando temario…" : "Temario")}</h1>
+            <p className="mt-1 text-sm text-rec-text-muted">{syllabus ? `${subjectName} · ${groupName}` : "Lectura del contenido que publicó tu docente."}</p>
+          </div>
+          <Link href="/estudiante/temarios" className="inline-flex min-h-11 items-center text-sm font-semibold text-rec-primary">
+            Volver al listado
           </Link>
-        </div>
+        </header>
 
         {loading ? (
           <div className="rounded-xl border border-rec-border-default bg-rec-bg-elevated p-4 text-sm text-rec-text-muted">Cargando temario...</div>

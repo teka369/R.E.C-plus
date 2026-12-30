@@ -49,9 +49,11 @@ describe('AcademicService (unit)', () => {
       count: jest.fn(),
       deleteMany: jest.fn(),
       updateMany: jest.fn(),
+      update: jest.fn(),
       createMany: jest.fn(),
     },
-    user: { findUnique: jest.fn() },
+    user: { findUnique: jest.fn(), findFirst: jest.fn() },
+    auditLog: { create: jest.fn() },
     teacherAssignment: {
       upsert: jest.fn(),
       findMany: jest.fn(),
@@ -88,14 +90,11 @@ describe('AcademicService (unit)', () => {
       delete: jest.fn(),
     },
     $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
   };
 
-  const cache = {
-    get: jest.fn().mockResolvedValue(null),
-    set: jest.fn().mockResolvedValue(undefined),
-    del: jest.fn().mockResolvedValue(undefined),
-    delByPattern: jest.fn().mockResolvedValue(undefined),
-  };
+  const gateway = { emitToTenant: jest.fn(), emitToUser: jest.fn() };
+  const firebase = { sendToTokens: jest.fn() };
 
   let service: AcademicService;
 
@@ -126,8 +125,43 @@ describe('AcademicService (unit)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     prisma.studentGroup.updateMany.mockResolvedValue({ count: 0 });
-    service = new AcademicService(prisma as never, cache as never);
+    service = new AcademicService(
+      prisma as never,
+      gateway as never,
+      firebase as never,
+    );
   });
+
+  function mockEnrollmentTransaction() {
+    prisma.$transaction.mockImplementation((fn) => fn(prisma));
+    prisma.$queryRaw.mockImplementation(
+      async (strings: TemplateStringsArray) => {
+        if (strings.join('').includes('"Institution"'))
+          return [{ id: 100, activa: true, authVersion: 0, deletedAt: null }];
+        const student = await prisma.user.findUnique.mock.results.at(-1)?.value;
+        return [
+          {
+            id: 1,
+            role: UserRole.SECRETARIA,
+            institutionId: 100,
+            authVersion: 0,
+            deletedAt: null,
+          },
+          {
+            id: 99,
+            role: UserRole.SUPER_ADMIN,
+            institutionId: null,
+            authVersion: 0,
+            deletedAt: null,
+          },
+          ...(student ? [student] : []),
+        ];
+      },
+    );
+    prisma.studentGroup.findMany.mockResolvedValue([]);
+    prisma.studentGroup.findFirst.mockResolvedValue(null);
+    prisma.auditLog.create.mockResolvedValue({});
+  }
 
   // ─── Grados ────────────────────────────────────────────────────────────
 
@@ -149,7 +183,6 @@ describe('AcademicService (unit)', () => {
           data: { institutionId: 100, nombre: 'Primero' },
         }),
       );
-      expect(cache.delByPattern).toHaveBeenCalledWith('grades:*');
     });
 
     it('lanza ForbiddenException para SUPER_ADMIN (sin institutionId)', async () => {
@@ -160,31 +193,62 @@ describe('AcademicService (unit)', () => {
   });
 
   describe('listGrades', () => {
-    it('retorna datos desde caché si existen', async () => {
-      const cached = { data: [{ id: 1 }], meta: { total: 1 } };
-      cache.get.mockResolvedValue(cached);
+    it('consulta de nuevo la página con alcance y orden estables', async () => {
+      prisma.grade.findMany
+        .mockResolvedValueOnce([{ id: 1, nombre: 'Primero', groups: [] }])
+        .mockResolvedValueOnce([
+          { id: 1, nombre: 'Primero', groups: [{ id: 3 }] },
+        ]);
+      prisma.grade.count.mockResolvedValue(4);
 
-      const result = await service.listGrades(secretariaActor);
-
-      expect(result).toEqual(cached);
-      expect(prisma.grade.findMany).not.toHaveBeenCalled();
+      const first = await service.listGrades(secretariaActor, {
+        page: 2,
+        limit: 2,
+      });
+      const second = await service.listGrades(secretariaActor, {
+        page: 2,
+        limit: 2,
+      });
+      expect(first.data[0]).toEqual({ id: 1, nombre: 'Primero', groups: [] });
+      expect(second.data[0]).toEqual({
+        id: 1,
+        nombre: 'Primero',
+        groups: [{ id: 3 }],
+      });
+      expect(second.meta).toEqual({
+        total: 4,
+        page: 2,
+        limit: 2,
+        totalPages: 2,
+      });
+      expect(prisma.grade.findMany).toHaveBeenCalledTimes(2);
+      expect(prisma.grade.findMany).toHaveBeenLastCalledWith({
+        where: { institutionId: 100 },
+        include: { groups: true },
+        orderBy: { id: 'asc' },
+        skip: 2,
+        take: 2,
+      });
+      expect(prisma.grade.count).toHaveBeenLastCalledWith({
+        where: { institutionId: 100 },
+      });
     });
 
-    it('consulta DB y guarda en caché si no hay caché', async () => {
-      cache.get.mockResolvedValue(null);
-      prisma.grade.findMany.mockResolvedValue([
-        { id: 1, nombre: 'Primero', groups: [] },
-      ]);
+    it('devuelve meta y lista vacía para una página fuera del rango', async () => {
+      prisma.grade.findMany.mockResolvedValue([]);
       prisma.grade.count.mockResolvedValue(1);
 
-      const result = (await service.listGrades(secretariaActor)) as any;
-
-      expect(result.data).toHaveLength(1);
-      expect(cache.set).toHaveBeenCalled();
+      const result = await service.listGrades(secretariaActor, {
+        page: 2,
+        limit: 1,
+      });
+      expect(result).toEqual({
+        data: [],
+        meta: { total: 1, page: 2, limit: 1, totalPages: 1 },
+      });
     });
 
     it('SUPER_ADMIN no filtra por institución', async () => {
-      cache.get.mockResolvedValue(null);
       prisma.grade.findMany.mockResolvedValue([]);
       prisma.grade.count.mockResolvedValue(0);
 
@@ -235,7 +299,6 @@ describe('AcademicService (unit)', () => {
       });
 
       expect(result.nombre).toBe('Primero A');
-      expect(cache.delByPattern).toHaveBeenCalledWith('grades:*');
     });
   });
 
@@ -251,7 +314,6 @@ describe('AcademicService (unit)', () => {
       const result = await service.deleteGrade(secretariaActor, 1);
 
       expect(result.id).toBe(1);
-      expect(cache.delByPattern).toHaveBeenCalledWith('grades:*');
     });
   });
 
@@ -276,7 +338,6 @@ describe('AcademicService (unit)', () => {
       });
 
       expect(result.nombre).toBe('1A');
-      expect(cache.delByPattern).toHaveBeenCalledWith('groups:*');
     });
 
     it('lanza BadRequestException si el grado no existe', async () => {
@@ -290,7 +351,6 @@ describe('AcademicService (unit)', () => {
 
   describe('listGroups', () => {
     it('retorna lista paginada de grupos', async () => {
-      cache.get.mockResolvedValue(null);
       prisma.group.findMany.mockResolvedValue([{ id: 10, nombre: '1A' }]);
       prisma.group.count.mockResolvedValue(1);
 
@@ -298,6 +358,13 @@ describe('AcademicService (unit)', () => {
 
       expect(result.data).toHaveLength(1);
       expect(result.meta.total).toBe(1);
+      expect(prisma.group.findMany).toHaveBeenCalledWith({
+        where: { institutionId: 100 },
+        include: { grade: true, subjects: true },
+        orderBy: { id: 'asc' },
+        skip: 0,
+        take: 20,
+      });
     });
   });
 
@@ -376,19 +443,23 @@ describe('AcademicService (unit)', () => {
       });
 
       expect(result.nombre).toBe('Matemáticas');
-      expect(cache.delByPattern).toHaveBeenCalledWith('subjects:*');
     });
   });
 
   describe('listSubjects', () => {
     it('retorna materias paginadas', async () => {
-      cache.get.mockResolvedValue(null);
       prisma.subject.findMany.mockResolvedValue([{ id: 1, nombre: 'Mat' }]);
       prisma.subject.count.mockResolvedValue(1);
 
       const result = (await service.listSubjects(secretariaActor)) as any;
 
       expect(result.data).toHaveLength(1);
+      expect(prisma.subject.findMany).toHaveBeenCalledWith({
+        where: { institutionId: 100 },
+        orderBy: { id: 'asc' },
+        skip: 0,
+        take: 20,
+      });
     });
   });
 
@@ -470,6 +541,7 @@ describe('AcademicService (unit)', () => {
   // ─── Asignar estudiante a grupo ───────────────────────────────────────
 
   describe('assignStudentToGroup', () => {
+    beforeEach(mockEnrollmentTransaction);
     const studentUser = {
       id: 20,
       role: 'ESTUDIANTE',
@@ -497,7 +569,8 @@ describe('AcademicService (unit)', () => {
       });
 
       expect(result.groupId).toBe(10);
-      expect(prisma.studentGroup.updateMany).toHaveBeenCalled();
+      expect(prisma.studentGroup.updateMany).not.toHaveBeenCalled();
+      expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
     });
 
     it('restaura asignación soft-deleted al mismo grupo sin create (evita P2002)', async () => {
@@ -507,33 +580,32 @@ describe('AcademicService (unit)', () => {
         institutionId: 100,
       });
       prisma.academicPeriod.findFirst.mockResolvedValue({ id: 5 });
-      prisma.studentGroup.findFirst
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({
-          id: 77,
-          studentId: 20,
-          groupId: 10,
-          academicPeriodId: 5,
-        });
-      prisma.studentGroup.updateMany.mockResolvedValue({ count: 1 });
-
+      const previous = {
+        id: 77,
+        studentId: 20,
+        groupId: 10,
+        academicPeriodId: 5,
+        deletedAt: new Date(),
+        status: 'WITHDRAWN',
+        endedAt: new Date(),
+      };
+      prisma.studentGroup.findFirst.mockResolvedValue(previous);
+      prisma.studentGroup.update.mockResolvedValue({
+        ...previous,
+        deletedAt: null,
+        endedAt: null,
+        status: 'ACTIVE',
+      });
       const result = await service.assignStudentToGroup(secretariaActor, {
         studentId: 20,
         groupId: 10,
       });
-
       expect(result.id).toBe(77);
       expect(prisma.studentGroup.create).not.toHaveBeenCalled();
-      expect(prisma.studentGroup.updateMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            studentId: 20,
-            groupId: 10,
-            academicPeriodId: 5,
-            deletedAt: { not: null },
-          }),
-        }),
-      );
+      expect(prisma.studentGroup.update).toHaveBeenCalledWith({
+        where: { id: 77 },
+        data: { deletedAt: null, status: 'ACTIVE', endedAt: null },
+      });
     });
 
     it('retorna asignación existente si el estudiante ya está en el mismo grupo', async () => {
@@ -543,11 +615,9 @@ describe('AcademicService (unit)', () => {
         institutionId: 100,
       });
       prisma.academicPeriod.findFirst.mockResolvedValue({ id: 5 });
-      prisma.studentGroup.findFirst.mockResolvedValue({
-        studentId: 20,
-        groupId: 10,
-      });
-
+      prisma.studentGroup.findMany.mockResolvedValue([
+        { studentId: 20, groupId: 10 },
+      ]);
       const result = await service.assignStudentToGroup(secretariaActor, {
         studentId: 20,
         groupId: 10,
@@ -564,10 +634,9 @@ describe('AcademicService (unit)', () => {
         institutionId: 100,
       });
       prisma.academicPeriod.findFirst.mockResolvedValue({ id: 5 });
-      prisma.studentGroup.findFirst.mockResolvedValue({
-        studentId: 20,
-        groupId: 99,
-      });
+      prisma.studentGroup.findMany.mockResolvedValue([
+        { studentId: 20, groupId: 99 },
+      ]);
 
       await expect(
         service.assignStudentToGroup(secretariaActor, {
@@ -781,7 +850,6 @@ describe('AcademicService (unit)', () => {
       const result = await service.assignGroupDirector(secretariaActor, 10, 5);
 
       expect(result.directorId).toBe(5);
-      expect(cache.delByPattern).toHaveBeenCalledWith('groups:*');
     });
 
     it('rechaza si el usuario no es PROFESOR', async () => {
@@ -905,7 +973,6 @@ describe('AcademicService (unit)', () => {
 
   describe('getActivePeriod', () => {
     it('retorna el período activo', async () => {
-      cache.get.mockResolvedValue(null);
       prisma.academicPeriod.findFirst.mockResolvedValue({
         id: 1,
         nombre: '2026-1',
@@ -915,11 +982,9 @@ describe('AcademicService (unit)', () => {
       const result = (await service.getActivePeriod(secretariaActor)) as any;
 
       expect(result.estado).toBe('ACTIVE');
-      expect(cache.set).toHaveBeenCalled();
     });
 
     it('lanza NotFoundException si no hay período activo', async () => {
-      cache.get.mockResolvedValue(null);
       prisma.academicPeriod.findFirst.mockResolvedValue(null);
 
       await expect(service.getActivePeriod(secretariaActor)).rejects.toThrow(
@@ -927,21 +992,32 @@ describe('AcademicService (unit)', () => {
       );
     });
 
-    it('retorna desde caché si existe', async () => {
-      const cached = { id: 1, estado: 'ACTIVE' };
-      cache.get.mockResolvedValue(cached);
+    it('vuelve a consultar PostgreSQL entre solicitudes', async () => {
+      prisma.academicPeriod.findFirst
+        .mockResolvedValueOnce({ id: 2, estado: 'ACTIVE' })
+        .mockResolvedValueOnce(null);
 
-      const result = await service.getActivePeriod(secretariaActor);
-
-      expect(result).toEqual(cached);
-      expect(prisma.academicPeriod.findFirst).not.toHaveBeenCalled();
+      await expect(service.getActivePeriod(secretariaActor)).resolves.toEqual({
+        id: 2,
+        estado: 'ACTIVE',
+      });
+      await expect(service.getActivePeriod(secretariaActor)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(prisma.academicPeriod.findFirst).toHaveBeenCalledTimes(2);
     });
   });
 
   describe('activateAcademicPeriod', () => {
+    beforeEach(() => {
+      prisma.$transaction.mockImplementation((fn) => fn(prisma));
+      prisma.$queryRaw.mockResolvedValue([{ id: 100 }]);
+    });
+
     it('cierra período anterior y activa el nuevo', async () => {
       prisma.academicPeriod.findFirst.mockResolvedValue({
         id: 2,
+        institutionId: 100,
         estado: 'DRAFT',
       });
       prisma.academicPeriod.updateMany.mockResolvedValue({ count: 1 });
@@ -953,8 +1029,10 @@ describe('AcademicService (unit)', () => {
       const result = await service.activateAcademicPeriod(secretariaActor, 2);
 
       expect(result.estado).toBe('ACTIVE');
-      expect(prisma.academicPeriod.updateMany).toHaveBeenCalled();
-      expect(cache.delByPattern).toHaveBeenCalledWith('activePeriod:*');
+      expect(prisma.academicPeriod.updateMany).toHaveBeenCalledWith({
+        where: { institutionId: 100, estado: 'ACTIVE', id: { not: 2 } },
+        data: { estado: 'CLOSED' },
+      });
     });
   });
 
@@ -972,7 +1050,6 @@ describe('AcademicService (unit)', () => {
       const result = await service.closeAcademicPeriod(secretariaActor, 2);
 
       expect(result.estado).toBe('CLOSED');
-      expect(cache.delByPattern).toHaveBeenCalledWith('activePeriod:*');
     });
   });
 
@@ -1143,27 +1220,49 @@ describe('AcademicService (unit)', () => {
   // ─── deleteStudentGroup ───────────────────────────────────────────────
 
   describe('deleteStudentGroup', () => {
-    it('elimina asignación de estudiante', async () => {
+    beforeEach(mockEnrollmentTransaction);
+    it('retira la matrícula actual sin eliminar la fila', async () => {
       prisma.user.findUnique.mockResolvedValue({
         id: 20,
         institutionId: 100,
+        role: 'ESTUDIANTE',
       });
-      prisma.studentGroup.deleteMany.mockResolvedValue({ count: 1 });
-
+      prisma.academicPeriod.findFirst.mockResolvedValue({ id: 5 });
+      const enrollment = {
+        id: 22,
+        studentId: 20,
+        groupId: 10,
+        academicPeriodId: 5,
+        status: 'ACTIVE',
+      };
+      prisma.studentGroup.findMany.mockResolvedValue([enrollment]);
+      prisma.studentGroup.update.mockResolvedValue({
+        ...enrollment,
+        status: 'WITHDRAWN',
+        endedAt: new Date(),
+        deletedAt: new Date(),
+      });
       const result = await service.deleteStudentGroup(secretariaActor, 20);
-
       expect(result).toEqual({ deleted: 1 });
+      expect(prisma.studentGroup.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.studentGroup.update).toHaveBeenCalledWith({
+        where: { id: 22 },
+        data: {
+          status: 'WITHDRAWN',
+          endedAt: expect.any(Date),
+          deletedAt: expect.any(Date),
+        },
+      });
     });
-
     it('rechaza estudiante de otra institución', async () => {
       prisma.user.findUnique.mockResolvedValue({
         id: 20,
         institutionId: 200,
+        role: 'ESTUDIANTE',
       });
-
       await expect(
         service.deleteStudentGroup(secretariaActor, 20),
-      ).rejects.toThrow(BadRequestException);
+      ).rejects.toThrow(ForbiddenException);
     });
   });
 
@@ -1263,6 +1362,9 @@ describe('AcademicService (unit)', () => {
   // ─── listStudentSubjects ──────────────────────────────────────────────
 
   describe('listStudentSubjects', () => {
+    beforeEach(() =>
+      prisma.user.findFirst.mockResolvedValue({ institutionId: 100 }),
+    );
     it('retorna vacío si el estudiante no tiene grupo', async () => {
       prisma.studentGroup.findFirst.mockResolvedValue(null);
 
@@ -1275,6 +1377,7 @@ describe('AcademicService (unit)', () => {
       prisma.studentGroup.findFirst.mockResolvedValue({
         studentId: 20,
         groupId: 10,
+        group: { institutionId: 100 },
       });
       prisma.groupSubject.findMany.mockResolvedValue([
         { id: 50, subject: { nombre: 'Mat' } },
@@ -1289,6 +1392,9 @@ describe('AcademicService (unit)', () => {
   // ─── getStudentGroup ──────────────────────────────────────────────────
 
   describe('getStudentGroup', () => {
+    beforeEach(() =>
+      prisma.user.findFirst.mockResolvedValue({ institutionId: 100 }),
+    );
     it('retorna grupo del estudiante', async () => {
       prisma.studentGroup.findFirst.mockResolvedValue({
         studentId: 20,
@@ -1360,7 +1466,6 @@ describe('AcademicService (unit)', () => {
       });
 
       expect(result.nombre).toBe('Matemáticas');
-      expect(cache.delByPattern).toHaveBeenCalledWith('subjects:*');
     });
   });
 });

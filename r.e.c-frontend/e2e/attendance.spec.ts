@@ -18,7 +18,7 @@ test.describe('Registro de asistencia (PROFESOR)', () => {
     );
     await page.getByLabel('Período (filtro)').selectOption('1');
     await page.getByRole('button', { name: student }).click();
-    await page.getByRole('button', { name: fixture.subject }).click();
+    await page.getByRole('button', { name: fixture.subject, exact: true }).click();
 
     const justified = page
       .locator('div')
@@ -39,7 +39,7 @@ test.describe('Registro de asistencia (PROFESOR)', () => {
     );
     await page.getByLabel('Período (filtro)').selectOption('1');
     await page.getByRole('button', { name: student }).click();
-    await page.getByRole('button', { name: fixture.subject }).click();
+    await page.getByRole('button', { name: fixture.subject, exact: true }).click();
     await expect(justified).toHaveValue('3');
   });
 });

@@ -8,6 +8,7 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { json, urlencoded } from 'express';
 import { SanitizeInputPipe } from './common/pipes/sanitize-input.pipe';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { sentryV10DataCollection } from './common/sentry-data-collection';
 import { Logger } from 'nestjs-pino';
 import { RecSocketIoAdapter } from './common/socket-io.adapter';
 
@@ -38,6 +39,7 @@ async function bootstrap() {
       dsn: process.env.SENTRY_DSN,
       environment: process.env.NODE_ENV ?? 'development',
       release: process.env.APP_VERSION || 'dev',
+      dataCollection: sentryV10DataCollection,
 
       // Performance monitoring
       tracesSampleRate: process.env.NODE_ENV === 'production' ? 0.1 : 1.0,
@@ -112,6 +114,9 @@ async function bootstrap() {
     new ValidationPipe({
       whitelist: true,
       forbidNonWhitelisted: true,
+      // class-validator 0.15 activa forbidUnknownValues. Se mantiene el
+      // comportamiento anterior: whitelist ya descarta campos extra.
+      forbidUnknownValues: false,
       transform: true,
     }),
   );

@@ -69,12 +69,13 @@ export function generateStaticParams() {
   return ALL_SLUGS.map((slug) => ({ slug }));
 }
 
-export function generateMetadata({
+export async function generateMetadata({
   params,
 }: {
-  params: { slug: string };
-}): Metadata {
-  const post = POSTS[params.slug];
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const { slug } = await params;
+  const post = POSTS[slug];
   if (!post) return { title: "Artículo no encontrado" };
 
   return {
@@ -501,7 +502,7 @@ const FAQ_SCHEMAS: Record<string, object> = {
         name: "¿Recedu cumple con la normativa del Ministerio de Educación Nacional?",
         acceptedAnswer: {
           "@type": "Answer",
-          text: "Sí. Recedu fue diseñada específicamente para facilitar el cumplimiento del Decreto 1290. Incluye gestión de notas por periodo con equivalencia a la escala nacional, un módulo completo de recuperaciones académicas con asignación automática y seguimiento, reportes listos para las comisiones de evaluación y promoción, y canales de feedback docente-estudiante.",
+          text: "REC no certifica cumplimiento del Decreto 1290. Tiene notas por periodo, un módulo de recuperaciones y observaciones entre docente y estudiante. La equivalencia con la escala nacional y los informes de comisión dependen de cómo el colegio use esos datos.",
         },
       },
     ],
@@ -529,12 +530,13 @@ const PLACEHOLDER_TEXT: Record<string, string[]> = {
    Componente de página
    ═══════════════════════════════════════════════════════════════════════ */
 
-export default function BlogPostPage({
+export default async function BlogPostPage({
   params,
 }: {
-  params: { slug: string };
+  params: Promise<{ slug: string }>;
 }) {
-  const post = POSTS[params.slug];
+  const { slug } = await params;
+  const post = POSTS[slug];
 
   if (!post) {
     return (
@@ -578,39 +580,26 @@ export default function BlogPostPage({
       )}
       <Navbar />
 
-      <header
-        className="relative text-rec-text-on-media py-20 overflow-hidden"
-        style={{
-          background:
-            "linear-gradient(135deg, var(--rec-primary-strong) 0%, var(--rec-primary) 100%)",
-        }}
-      >
-        <div className="absolute inset-0 rec-grid-bg opacity-20" />
-        <div className="relative z-10 mx-auto max-w-3xl px-6">
+      <header className="border-b border-rec-border-default bg-rec-bg-base py-16">
+        <div className="mx-auto max-w-3xl px-6">
           <Link
             href="/blog"
-            className="inline-flex items-center gap-1 text-sm text-rec-text-on-media/80 hover:text-rec-text-on-media transition mb-6"
+            className="mb-6 inline-flex min-h-11 items-center text-sm font-semibold text-rec-primary"
           >
-            ← Volver al blog
+            Volver al blog
           </Link>
           <div className="flex flex-wrap items-center gap-3 mb-4">
-            <span
-              className="rounded-full px-3 py-1 text-xs font-semibold"
-              style={{
-                background: "color-mix(in srgb, var(--rec-text-on-media) 15%, transparent)",
-                border: "1px solid color-mix(in srgb, var(--rec-text-on-media) 30%, transparent)",
-              }}
-            >
+            <span className="text-xs font-semibold uppercase tracking-[0.12em] text-rec-earth">
               {post.category}
             </span>
-            <span className="text-sm text-rec-text-on-media/70">
+            <span className="text-sm text-rec-text-muted">
               {formatDate(post.date)}
             </span>
-            <span className="text-sm text-rec-text-on-media/70">
+            <span className="text-sm text-rec-text-muted">
               · {post.readTime} lectura
             </span>
           </div>
-          <h1 className="text-3xl md:text-4xl font-extrabold drop-shadow-lg leading-tight">
+          <h1 className="text-3xl font-semibold leading-tight text-rec-text-primary md:text-4xl">
             {post.title}
           </h1>
         </div>

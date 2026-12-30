@@ -228,7 +228,7 @@ export default function DocenteFeedbackPage() {
           strengths: strengths.length > 0 ? { items: strengths } : undefined,
           improvements: improvements.length > 0 ? { items: improvements } : undefined,
         });
-        setOk("Feedback actualizado correctamente");
+        setOk("Observación actualizada correctamente");
       } else {
         if (!form.studentId) { setError("Selecciona un estudiante"); setSaving(false); return; }
         if (!form.title.trim() || !form.content.trim()) { setError("Completa título y contenido"); setSaving(false); return; }
@@ -244,12 +244,12 @@ export default function DocenteFeedbackPage() {
           improvements: improvements.length > 0 ? { items: improvements } : undefined,
         };
         await communicationApi.createFeedback(payload);
-        setOk("Feedback creado correctamente");
+        setOk("Observación creada correctamente");
       }
       await refreshGroup();
       setModalOpen(false);
     } catch (cause: unknown) {
-      setError(getErrorMessage(cause, "No se pudo guardar el feedback"));
+      setError(getErrorMessage(cause, "No se pudo guardar la observación"));
     } finally {
       setSaving(false);
     }
@@ -263,7 +263,7 @@ export default function DocenteFeedbackPage() {
       await refreshGroup();
       setDeleteConfirm(null);
     } catch (cause: unknown) {
-      setError(getErrorMessage(cause, "No se pudo eliminar el feedback"));
+      setError(getErrorMessage(cause, "No se pudo eliminar la observación"));
     } finally {
       setDeleting(false);
     }
@@ -273,33 +273,22 @@ export default function DocenteFeedbackPage() {
     <>
       {/* Header */}
       <div className="max-w-5xl mx-auto px-3 sm:px-4 lg:px-6 pt-4 sm:pt-6">
-        <div
-          id="tour-fb-header"
-          className="rounded-2xl border p-4 sm:p-6 text-rec-text-on-media"
-          style={{
-            borderColor: "var(--rec-soft)",
-            background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))",
-          }}
-        >
-          <div className="flex items-start justify-between gap-4 flex-wrap">
-            <div>
-              <h1 className="text-2xl font-bold">Feedback &amp; Observaciones</h1>
-              <p className="text-rec-text-on-media/90 mt-1 text-sm">
-                Registra retroalimentación y observaciones para tus estudiantes.
-              </p>
-            </div>
-            {selectedGroupId && (
-              <button
-                onClick={openCreate}
-                className="flex items-center gap-2 px-4 py-2 bg-rec-bg-elevated rounded-lg text-sm font-medium shadow hover:opacity-90 transition-colors"
-                style={{ color: "var(--rec-primary-strong)" }}
-              >
-                <FiPlus className="w-4 h-4" />
-                Nuevo feedback
-              </button>
-            )}
+        <header id="tour-fb-header" className="flex flex-col gap-3 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi jornada</p>
+            <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Observaciones</h1>
+            <p className="mt-1 text-sm text-rec-text-muted">Registra retroalimentación para los estudiantes del grupo seleccionado.</p>
           </div>
-        </div>
+          {selectedGroupId ? (
+            <button
+              onClick={openCreate}
+              className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary"
+            >
+              <FiPlus className="w-4 h-4" />
+              Nueva observación
+            </button>
+          ) : null}
+        </header>
       </div>
 
       <div className="max-w-5xl mx-auto px-3 sm:px-4 lg:px-6 py-4 sm:py-6 space-y-6">
@@ -313,14 +302,15 @@ export default function DocenteFeedbackPage() {
             <p className="text-sm font-semibold" style={{ color: "var(--rec-title)" }}>Control del grupo</p>
             {!loading && (
               <span className="text-xs rounded-full px-2.5 py-1" style={{ background: "var(--rec-soft)", color: "var(--rec-primary-strong)" }}>
-                {feedbackStats.total} feedback total
+                {feedbackStats.total} {feedbackStats.total === 1 ? "observación" : "observaciones"}
               </span>
             )}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3 items-end">
             <div>
-              <label className="block text-xs font-medium text-rec-text-subtle mb-1">Grupo</label>
+              <label htmlFor="feedback-group" className="block text-xs font-medium text-rec-text-subtle mb-1">Grupo</label>
               <select
+                id="feedback-group"
                 className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
                 style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)" }}
                 value={selectedGroupId ?? ""}
@@ -420,7 +410,7 @@ export default function DocenteFeedbackPage() {
           <div className="bg-rec-danger-bg border border-rec-danger-border rounded-xl p-4 text-sm text-rec-danger-text">{error}</div>
         )}
         {ok && !modalOpen && (
-          <div className="rounded-xl p-4 text-sm" style={{ background: "var(--rec-soft)", border: "1px solid var(--rec-soft)", color: "var(--rec-primary-strong)" }}>{ok}</div>
+          <div role="status" className="rounded-xl p-4 text-sm" style={{ background: "var(--rec-soft)", border: "1px solid var(--rec-soft)", color: "var(--rec-primary-strong)" }}>{ok}</div>
         )}
 
         <div id="tour-fb-lista">
@@ -429,8 +419,8 @@ export default function DocenteFeedbackPage() {
         ) : filtered.length === 0 ? (
           <div className="text-center py-12 bg-rec-bg-elevated border border-rec-border-default rounded-xl text-rec-text-subtle text-sm">
             <FiMessageSquare className="w-10 h-10 mx-auto mb-3 text-rec-text-subtle" />
-            <p className="font-medium">Sin feedback registrado</p>
-            <p className="mt-1">Crea el primer feedback para este grupo.</p>
+            <p className="font-medium">{selectedGroupId ? "Sin observaciones registradas" : "No tienes grupos asignados"}</p>
+            <p className="mt-1">{selectedGroupId ? "Crea la primera observación para este grupo." : "Solicita a Secretaría que revise tus asignaciones."}</p>
           </div>
         ) : (
           <div className="space-y-3">
@@ -534,7 +524,7 @@ export default function DocenteFeedbackPage() {
               className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-rec-border-subtle"
             >
               <h2 className="font-semibold text-rec-text-primary">
-                {editingId ? "Editar feedback" : "Nuevo feedback"}
+                {editingId ? "Editar observación" : "Nueva observación"}
               </h2>
               <div className="flex items-center gap-2">
                 <button
@@ -557,8 +547,9 @@ export default function DocenteFeedbackPage() {
               {!editingId && (
                 <div id="tour-fb-modal-alumno" className="grid grid-cols-1 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-rec-text-muted mb-1">Estudiante *</label>
+                    <label htmlFor="feedback-student" className="block text-xs font-medium text-rec-text-muted mb-1">Estudiante *</label>
                     <select
+                      id="feedback-student"
                       required
                       className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
                       style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)" }}
@@ -572,8 +563,9 @@ export default function DocenteFeedbackPage() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-rec-text-muted mb-1">Materia</label>
+                    <label htmlFor="feedback-subject" className="block text-xs font-medium text-rec-text-muted mb-1">Materia</label>
                     <select
+                      id="feedback-subject"
                       className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
                       style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)" }}
                       value={form.subjectId}
@@ -589,8 +581,9 @@ export default function DocenteFeedbackPage() {
               )}
               <div id="tour-fb-modal-clasificacion" className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-rec-text-muted mb-1">Tipo</label>
+                  <label htmlFor="feedback-type" className="block text-xs font-medium text-rec-text-muted mb-1">Tipo</label>
                   <select
+                    id="feedback-type"
                     className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
                     style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)" }}
                     value={form.tipo}
@@ -600,8 +593,9 @@ export default function DocenteFeedbackPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-rec-text-muted mb-1">Estado</label>
+                  <label htmlFor="feedback-state" className="block text-xs font-medium text-rec-text-muted mb-1">Estado</label>
                   <select
+                    id="feedback-state"
                     className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
                     style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)" }}
                     value={form.estado}
@@ -613,8 +607,9 @@ export default function DocenteFeedbackPage() {
               </div>
               <div id="tour-fb-modal-texto" className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-rec-text-muted mb-1">Título *</label>
+                <label htmlFor="feedback-title" className="block text-xs font-medium text-rec-text-muted mb-1">Título *</label>
                 <input
+                  id="feedback-title"
                   required
                   className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
                   style={{ borderColor: "var(--rec-soft)" }}
@@ -624,8 +619,9 @@ export default function DocenteFeedbackPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-rec-text-muted mb-1">Contenido *</label>
+                <label htmlFor="feedback-content" className="block text-xs font-medium text-rec-text-muted mb-1">Contenido *</label>
                 <textarea
+                  id="feedback-content"
                   required
                   rows={4}
                   className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)] resize-none"
@@ -638,8 +634,9 @@ export default function DocenteFeedbackPage() {
               </div>
               <div id="tour-fb-modal-extras" className="space-y-4">
               <div>
-                <label className="block text-xs font-medium text-rec-success-text mb-1">Fortalezas (una por línea)</label>
+                <label htmlFor="feedback-strengths" className="block text-xs font-medium text-rec-success-text mb-1">Fortalezas (una por línea)</label>
                 <textarea
+                  id="feedback-strengths"
                   rows={3}
                   className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)] resize-none"
                   style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)", color: "var(--rec-primary-strong)" }}
@@ -649,8 +646,9 @@ export default function DocenteFeedbackPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-rec-warning-text mb-1">Áreas de mejora (una por línea)</label>
+                <label htmlFor="feedback-improvements" className="block text-xs font-medium text-rec-warning-text mb-1">Áreas de mejora (una por línea)</label>
                 <textarea
+                  id="feedback-improvements"
                   rows={3}
                   className="w-full border border-rec-warning-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rec-warning-border bg-rec-warning-bg resize-none"
                   placeholder={"Mejorar presentación de ejercicios\nMayor atención en clase"}
@@ -676,7 +674,7 @@ export default function DocenteFeedbackPage() {
                 className="px-4 py-2 text-sm text-rec-text-on-media rounded-lg hover:opacity-90 disabled:opacity-50 transition-colors"
                 style={{ background: "var(--rec-primary)" }}
               >
-                {saving ? "Guardando…" : editingId ? "Actualizar" : "Crear feedback"}
+                {saving ? "Guardando…" : editingId ? "Actualizar" : "Crear observación"}
               </button>
             </div>
           </div>
@@ -691,7 +689,7 @@ export default function DocenteFeedbackPage() {
               id="tour-fb-modal-det-header"
               className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-rec-border-subtle"
             >
-              <h2 className="font-semibold text-rec-text-primary">Detalle del feedback</h2>
+              <h2 className="font-semibold text-rec-text-primary">Detalle de la observación</h2>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -765,7 +763,7 @@ export default function DocenteFeedbackPage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-rec-text-primary/50 p-4">
           <div className="bg-rec-bg-elevated rounded-2xl shadow-2xl w-full max-w-sm p-6">
             <div className="flex items-start justify-between gap-2 mb-2">
-              <h2 className="font-semibold text-rec-text-primary">Eliminar feedback</h2>
+              <h2 className="font-semibold text-rec-text-primary">Eliminar observación</h2>
               <button
                 type="button"
                 onClick={() => runHelpTour(FEEDBACK_MODAL_DELETE_TOUR_STEPS)}

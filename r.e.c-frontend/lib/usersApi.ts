@@ -51,8 +51,8 @@ export const usersApi = {
     if (!res.data) throw new Error("User not found");
     return res.data;
   },
-  async list(role?: UserRole): Promise<UserDTO[]> {
-    const res = await api.get<PaginatedResult<UserDTO>>("/users", { params: role ? { role } : undefined });
+  async list(role?: UserRole, signal?: AbortSignal): Promise<UserDTO[]> {
+    const res = await api.get<PaginatedResult<UserDTO>>("/users", { params: role ? { role } : undefined, signal });
     return res.data.data;
   },
   async listPaginated(page = 1, limit = 20, role?: UserRole): Promise<PaginatedResult<UserDTO>> {
@@ -61,8 +61,8 @@ export const usersApi = {
     });
     return res.data;
   },
-  async get(publicId: string): Promise<UserDTO> {
-    const res = await api.get<UserDTO | null>(`/users/${publicId}`);
+  async get(publicId: string, signal?: AbortSignal): Promise<UserDTO> {
+    const res = await api.get<UserDTO | null>(`/users/${publicId}`, { signal });
     if (!res.data) throw new Error("User not found");
     return res.data;
   },
@@ -78,8 +78,7 @@ export const usersApi = {
     await api.patch(`/users/${publicId}/password`, dto);
   },
   async changeMyPassword(dto: ChangePasswordDto): Promise<void> {
-    const me = await api.get<UserDTO>("/users/me");
-    await api.patch(`/users/${me.data.publicId}/password`, dto);
+    await api.patch("/users/me/password", dto);
   },
   async remove(publicId: string): Promise<void> {
     await api.delete(`/users/${publicId}`);

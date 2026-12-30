@@ -1,17 +1,9 @@
 import { PrismaClient } from '@prisma/client';
+import { createPgAdapter } from '../../src/prisma/pg-adapter';
+import { assertIntegrationDatabase } from '../integration/assert-integration-database';
 
-const databaseUrl = process.env.DATABASE_URL_TEST ?? process.env.DATABASE_URL;
-
-if (!databaseUrl) {
-  throw new Error(
-    'DATABASE_URL_TEST or DATABASE_URL must be set for integration tests',
-  );
-}
+assertIntegrationDatabase();
 
 export const prismaTestClient = new PrismaClient({
-  datasources: {
-    db: {
-      url: databaseUrl,
-    },
-  },
+  adapter: createPgAdapter(process.env.DATABASE_URL_TEST!),
 });

@@ -92,43 +92,27 @@ export default function RecuperacionesAcademicasPage() {
     <div className="min-h-screen">
       <Navbar />
 
-      <header
-        className="relative text-rec-text-on-media text-center py-24 overflow-hidden"
-        style={{
-          background:
-            "linear-gradient(135deg, var(--rec-primary-strong) 0%, var(--rec-primary) 100%)",
-        }}
-      >
-        <div className="absolute inset-0 rec-grid-bg opacity-20" />
-        <div className="relative z-10 max-w-3xl mx-auto px-6">
-          <span
-            className="inline-block mb-4 rounded-full px-4 py-1.5 text-xs font-semibold tracking-widest uppercase"
-            style={{
-              background: "color-mix(in srgb, var(--rec-text-on-media) 15%, transparent)",
-              border: "1px solid color-mix(in srgb, var(--rec-text-on-media) 30%, transparent)",
-            }}
-          >
-            Funcionalidad principal
-          </span>
-          <h1 className="text-4xl md:text-5xl font-extrabold mb-4 drop-shadow-lg">
-            Recuperaciones Académicas Automatizadas
-          </h1>
-          <p className="text-rec-text-on-media/85 text-lg max-w-xl mx-auto">
-            Gestiona todo el ciclo de recuperaciones de tu colegio: desde la
-            identificación de estudiantes hasta el cierre del periodo con
-            reportes consolidados.
+      <header className="border-b border-rec-border-default bg-rec-bg-base py-16 text-rec-text-primary">
+        <div className="mx-auto max-w-3xl px-6">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">
+            Recuperaciones
           </p>
-          <div className="mt-8 flex flex-wrap gap-3 justify-center">
+          <h1 className="mb-4 mt-2 text-4xl font-semibold text-rec-text-primary md:text-5xl">
+            Recuperaciones, con el estado a la vista
+          </h1>
+          <p className="max-w-xl text-lg text-rec-text-muted">
+            Secretaría, docentes y estudiantes tienen el módulo. Esta página no promete asignación automática ni cumplimiento certificado del Decreto 1290.
+          </p>
+          <div className="mt-8 flex flex-wrap gap-3">
             <Link
               href="/Contacto"
-              className="rounded-full px-7 py-3 text-sm font-bold bg-rec-bg-elevated transition hover:opacity-90"
-              style={{ color: "var(--rec-primary-strong)" }}
+              className="inline-flex min-h-11 items-center rounded-lg bg-rec-primary px-5 text-sm font-semibold text-rec-text-on-primary"
             >
-              Solicitar demostración
+              Hablar con el equipo
             </Link>
             <Link
               href="/vs/q10"
-              className="rounded-full px-7 py-3 text-sm font-bold border border-rec-text-on-media/50 text-rec-text-on-media transition hover:bg-rec-bg-elevated/10"
+              className="rounded-full border border-rec-border-default px-7 py-3 text-sm font-bold text-rec-text-primary"
             >
               Comparar con Q10
             </Link>
@@ -391,32 +375,24 @@ export default function RecuperacionesAcademicasPage() {
         </section>
 
         {/* CTA */}
-        <section
-          className="py-16 text-rec-text-on-media text-center"
-          style={{
-            background:
-              "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))",
-          }}
-        >
+        <section className="border-t border-rec-border-default py-16 text-center">
           <div className="mx-auto max-w-xl px-6">
-            <h2 className="text-2xl font-extrabold mb-3">
-              ¿Listo para modernizar las recuperaciones de tu colegio?
+            <h2 className="mb-3 text-2xl font-semibold text-rec-text-primary">
+              Las recuperaciones se siguen en el panel.
             </h2>
-            <p className="text-rec-text-on-media/80 mb-8">
-              Agenda una demostración y descubre cómo Recedu transforma el
-              proceso de recuperaciones académicas.
+            <p className="mb-8 text-rec-text-muted">
+              Esta página no agenda una demostración ni promete un proceso automático.
             </p>
-            <div className="flex flex-wrap gap-4 justify-center">
+            <div className="flex flex-wrap justify-center gap-3">
               <Link
                 href="/Contacto"
-                className="rounded-full px-7 py-3 text-sm font-bold bg-rec-bg-elevated transition hover:opacity-90"
-                style={{ color: "var(--rec-primary-strong)" }}
+                className="inline-flex min-h-11 items-center rounded-lg bg-rec-primary px-5 text-sm font-semibold text-rec-text-on-primary"
               >
-                Solicitar demostración
+                Hablar con el equipo
               </Link>
               <Link
                 href="/Informacion"
-                className="rounded-full px-7 py-3 text-sm font-bold border border-rec-text-on-media/50 text-rec-text-on-media transition hover:bg-rec-bg-elevated/10"
+                className="inline-flex min-h-11 items-center rounded-lg border border-rec-border-default px-5 text-sm font-semibold text-rec-text-primary"
               >
                 Conocer la plataforma
               </Link>

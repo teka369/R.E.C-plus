@@ -3,6 +3,7 @@ import Link from "next/link";
 import Navbar from "@/components/layouts/Navbar";
 import Footer from "@/components/layouts/Footer";
 import { FaWhatsapp } from "react-icons/fa";
+import ContactMessage from "@/components/public/ContactMessage";
 import {
   REC_CONTACT_EMAIL,
   REC_CONTACT_MAILTO,
@@ -54,7 +55,7 @@ const contactChannels = [
 const infoItems = [
   { label: "Canal recomendado", value: "Secretaría académica de tu institución" },
   { label: "Horario de atención", value: "Definido por cada institución educativa" },
-  { label: "Tiempo de respuesta", value: "24–48 horas hábiles" },
+  { label: "Tiempo de respuesta", value: "No hay un plazo publicado" },
   { label: "Detalle requerido", value: "Nombre completo, rol y descripción del problema" },
 ];
 
@@ -64,30 +65,27 @@ export default function ContactoPage() {
       <Navbar />
 
       {/* Hero */}
-      <section
-        className="relative text-rec-text-on-media text-center py-24 overflow-hidden"
-        style={{ background: "linear-gradient(135deg, var(--rec-primary-strong) 0%, var(--rec-primary) 100%)" }}
-      >
-        <div className="absolute inset-0 rec-grid-bg opacity-20" />
-        <div className="relative z-10 max-w-3xl mx-auto px-6">
-          <span
-            className="inline-block mb-4 rounded-full px-4 py-1.5 text-xs font-semibold tracking-widest uppercase"
-            style={{
-              background: "color-mix(in srgb, var(--rec-text-on-media) 15%, transparent)",
-              border: "1px solid color-mix(in srgb, var(--rec-text-on-media) 30%, transparent)",
-            }}
-          >
-            Soporte
-          </span>
-          <h1 className="text-5xl font-extrabold mb-4 drop-shadow-lg">Contacto</h1>
-          <p className="text-rec-text-on-media/85 text-lg max-w-xl mx-auto">
-            Estamos para ayudarte. Elige el canal adecuado según tu necesidad
+      <section className="border-b border-rec-border-default bg-rec-bg-base py-16">
+        <div className="mx-auto max-w-3xl px-6">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">
+            Contacto
+          </p>
+          <h1 className="mt-2 text-4xl font-semibold text-rec-text-primary md:text-5xl">Hablar con el equipo</h1>
+          <p className="mt-4 max-w-2xl text-lg text-rec-text-muted">
+            El acceso de una cuenta lo resuelve la secretaría del colegio. Una consulta sobre el producto sale por correo, teléfono o WhatsApp.
           </p>
         </div>
       </section>
 
+      <section className="mx-auto max-w-3xl px-6 py-12">
+        <h2 className="text-2xl font-semibold text-rec-text-primary">Escribir</h2>
+        <div className="mt-4">
+          <ContactMessage />
+        </div>
+      </section>
+
       {/* Canales de contacto */}
-      <section className="mx-auto max-w-5xl px-6 py-20">
+      <section className="mx-auto max-w-5xl px-6 py-12">
         <div className="text-center mb-12">
           <h2 className="text-3xl font-extrabold mb-2" style={{ color: "var(--rec-title)" }}>Canales de atención</h2>
           <div className="h-1 w-14 mx-auto rounded-full" style={{ background: "linear-gradient(90deg, var(--rec-primary), var(--rec-leaf))" }} />
@@ -146,7 +144,7 @@ export default function ContactoPage() {
                   "Para acceso: contacta directamente a secretaría de tu institución.",
                   "Para errores técnicos: incluye capturas de pantalla y describe el paso donde ocurrió el error.",
                   "Indica tu nombre completo, rol (docente/estudiante) e institución.",
-                  "El equipo técnico responderá en 24–48 horas hábiles.",
+                  "No hay un plazo de respuesta publicado. El mensaje sale por el correo o por WhatsApp.",
                 ].map((step, i) => (
                   <li key={i} className="flex items-start gap-3 text-sm">
                     <span
@@ -226,26 +224,22 @@ export default function ContactoPage() {
       </section>
 
       {/* CTA */}
-      <section
-        className="py-16 text-rec-text-on-media text-center"
-        style={{ background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))" }}
-      >
+      <section className="border-t border-rec-border-default py-16 text-center">
         <div className="mx-auto max-w-xl px-6">
-          <h2 className="text-2xl font-extrabold mb-3">¿Listo para usar la plataforma?</h2>
-          <p className="text-rec-text-on-media/80 mb-8">Inicia sesión o consulta el tutorial para comenzar</p>
+          <h2 className="mb-3 text-2xl font-semibold text-rec-text-primary">Si ya tienes cuenta</h2>
+          <p className="mb-8 text-rec-text-muted">Estudiante y docente entran por un acceso. Secretaría, por el suyo.</p>
           <div className="flex flex-wrap gap-4 justify-center">
             <Link
               href="/login"
-              className="rounded-full px-7 py-3 text-sm font-bold bg-rec-bg-elevated transition hover:opacity-90"
-              style={{ color: "var(--rec-primary-strong)" }}
+              className="inline-flex min-h-11 items-center rounded-lg bg-rec-primary px-5 text-sm font-semibold text-rec-text-on-primary"
             >
-              Iniciar sesión
+              Entrar
             </Link>
             <Link
-              href="/tutorial"
-              className="rounded-full px-7 py-3 text-sm font-bold border border-rec-text-on-media/50 text-rec-text-on-media transition hover:bg-rec-bg-elevated/10"
+              href="/acceso-secretaria"
+              className="inline-flex min-h-11 items-center rounded-lg border border-rec-border-default px-5 text-sm font-semibold text-rec-text-primary"
             >
-              Ver tutorial
+              Acceso secretaría
             </Link>
           </div>
         </div>

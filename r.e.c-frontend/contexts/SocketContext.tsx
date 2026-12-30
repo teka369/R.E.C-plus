@@ -11,6 +11,7 @@ import {
 } from "react";
 import { io, type Socket } from "socket.io-client";
 import { useAuth } from "@/hooks/useAuth";
+import { readSession, renewAfterUnauthorized, type SessionState } from "@/lib/client-session";
 
 type SocketContextValue = {
   socket: Socket | null;
@@ -37,12 +38,9 @@ function resolveSocketBaseUrl(): string {
   return "";
 }
 
-async function fetchAccessTokenForSocket(): Promise<string | null> {
-  const res = await fetch("/api/auth/session?socket=1", { credentials: "same-origin" });
-  const data = (await res.json()) as { ok?: boolean; accessToken?: string };
-  if (!data?.ok || typeof data.accessToken !== "string") return null;
-  const jwt = data.accessToken.trim();
-  return jwt.length > 0 ? jwt : null;
+function sameSocketLogin(initial: SessionState, current: SessionState) {
+  return initial.userId === current.userId &&
+    (initial.revision?.split(".")[0] ?? null) === (current.revision?.split(".")[0] ?? null);
 }
 
 export function SocketProvider({ children }: { children: ReactNode }) {
@@ -56,50 +54,62 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     let socket: Socket | null = null;
 
     const socketBaseUrl = resolveSocketBaseUrl();
-    if (!socketBaseUrl) {
-      return () => {
-        cancelled = true;
-      };
-    }
+    if (!token || !socketBaseUrl) return;
 
-    void (async () => {
-      let jwt: string | null = null;
-      if (token && token !== "cookie") {
-        jwt = token;
-      } else {
-        try {
-          jwt = await fetchAccessTokenForSocket();
-        } catch {
-          jwt = null;
-        }
+    let initialSession: SessionState | undefined;
+    let lastSession: SessionState | undefined;
+    let attemptedRecovery = false;
+
+    const s = io(`${socketBaseUrl}/app`, {
+      autoConnect: false,
+      transports: ["websocket", "polling"],
+      withCredentials: true,
+      // Read current browser cookies at every connection, never send JWT in
+      // the URL, and never reconnect this provider under another login.
+      auth: (callback) => {
+        void readSession(true).then(current => {
+          if (cancelled || !current.ok || !current.accessToken ||
+              (initialSession && !sameSocketLogin(initialSession, current))) {
+            callback({});
+            return;
+          }
+          initialSession ??= current;
+          lastSession = current;
+          callback({ token: current.accessToken });
+        }).catch(() => callback({}));
+      },
+    });
+
+    socket = s;
+    socketRef.current = s;
+    s.on("connect", () => {
+      attemptedRecovery = false;
+      setIsConnected(true);
+    });
+    s.on("disconnect", reason => {
+      setIsConnected(false);
+      if (!cancelled && reason === "io server disconnect") {
+        // Socket.IO does not reconnect a server-disconnected namespace.
+        // Re-read the cookie (which may already have been renewed).
+        s.connect();
       }
-
-      if (cancelled || !jwt) {
-        if (!cancelled) setIsConnected(false);
-        return;
-      }
-
-      const s = io(`${socketBaseUrl}/app`, {
-        transports: ["websocket", "polling"],
-        withCredentials: true,
-        auth: { token: jwt },
-        query: { token: jwt },
+    });
+    s.on("connect_error", error => {
+      setIsConnected(false);
+      if (cancelled || attemptedRecovery ||
+          error.message !== "REC_AUTH_REJECTED" || !lastSession) return;
+      attemptedRecovery = true;
+      const rejected = lastSession;
+      void renewAfterUnauthorized(rejected).then(result => {
+        if (!cancelled && result === "ready") s.connect();
       });
-
-      if (cancelled) {
-        s.removeAllListeners();
-        s.disconnect();
-        return;
-      }
-
-      socket = s;
-      socketRef.current = s;
+    });
+    // Keep mounting state outside the synchronous effect body.
+    queueMicrotask(() => {
+      if (cancelled) return;
       setSocket(s);
-
-      s.on("connect", () => setIsConnected(true));
-      s.on("disconnect", () => setIsConnected(false));
-      s.on("connect_error", () => setIsConnected(false));
-    })();
+      s.connect();
+    });
 
     return () => {
       cancelled = true;
@@ -114,12 +124,12 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   }, [token]);
 
   const joinRecovery = useCallback((requestId: number) => {
-    if (!requestId || !socketRef.current) return;
+    if (!requestId || !socketRef.current?.connected) return;
     socketRef.current.emit("joinRecovery", { requestId });
   }, []);
 
   const leaveRecovery = useCallback((requestId: number) => {
-    if (!requestId || !socketRef.current) return;
+    if (!requestId || !socketRef.current?.connected) return;
     socketRef.current.emit("leaveRecovery", { requestId });
   }, []);
 

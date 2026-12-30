@@ -1,14 +1,14 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useCallback } from "react";
 import Link from "next/link";
 import Navbar from "@/components/layouts/Navbar";
 import api from "@/lib/axios";
 import { getErrorMessage } from "@/lib/errors";
+import { newPasswordError } from "@/lib/new-password";
 
 const STORAGE_KEY = "rec_password_reset_token";
 
 export default function ResetPasswordPage() {
-  const [token, setToken] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -16,24 +16,33 @@ export default function ResetPasswordPage() {
   const [done, setDone] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const fromStorage = sessionStorage.getItem(STORAGE_KEY);
-    if (fromStorage) {
-      setToken(fromStorage);
-      sessionStorage.removeItem(STORAGE_KEY);
+  // Hydrate the editable input once on mount without rendering browser storage
+  // into server HTML or keeping the recovery token in two independent states.
+  const restoreToken = useCallback((input: HTMLInputElement | null) => {
+    if (!input) return;
+    try {
+      const stored = sessionStorage.getItem(STORAGE_KEY);
+      if (stored) {
+        if (!input.value) input.value = stored;
+        sessionStorage.removeItem(STORAGE_KEY);
+      }
+    } catch {
+      // Storage may be unavailable; manual token entry must still work.
     }
   }, []);
 
-  const onSubmit = async (e: React.FormEvent) => {
+  const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
+    const token = String(new FormData(e.currentTarget).get("token") ?? "").trim();
 
-    if (!token.trim()) {
+    if (!token) {
       setError("Ingresa el token de recuperación que recibiste por correo o tras verificar tu código.");
       return;
     }
-    if (password.length < 8) {
-      setError("La contraseña debe tener al menos 8 caracteres.");
+    const policyError = newPasswordError(password);
+    if (policyError) {
+      setError(policyError);
       return;
     }
     if (password !== confirm) {
@@ -44,7 +53,7 @@ export default function ResetPasswordPage() {
     setLoading(true);
     try {
       await api.post("/auth/reset-password", {
-        token: token.trim(),
+        token,
         password,
         confirmPassword: confirm,
       });
@@ -61,23 +70,24 @@ export default function ResetPasswordPage() {
       <main className="rec-auth-shell min-h-screen">
         <Navbar />
         <section className="mx-auto max-w-md px-4 py-12">
-          <div className="rounded-3xl border border-[color:var(--rec-soft)] bg-rec-bg-elevated p-6 shadow-[0_22px_55px_-35px_color-mix(in_srgb,var(--rec-primary-strong)_50%,transparent)] md:p-8">
+          <div className="rounded-3xl border border-rec-border-default bg-rec-bg-elevated p-6 md:p-8">
             <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-[color:var(--rec-soft)]">
               <span className="text-xl">✅</span>
             </div>
-            <h1 className="text-2xl font-bold text-[color:var(--rec-title)]">Contraseña actualizada</h1>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Acceso</p>
+            <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Contraseña actualizada</h1>
             <p className="mt-3 text-sm text-rec-text-muted">
               Tu contraseña fue restablecida correctamente. Ya puedes iniciar sesión.
             </p>
             <div className="mt-6 flex flex-col gap-3 sm:flex-row">
               <Link
-                href="/login"
+                href="/login?reauth=1&passwordChanged=1"
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-[color:var(--rec-primary)] px-5 py-3 text-sm font-semibold text-rec-text-on-media transition hover:bg-[color:var(--rec-primary-strong)]"
               >
                 Estudiantes y Docentes
               </Link>
               <Link
-                href="/acceso-secretaria"
+                href="/acceso-secretaria?reauth=1&passwordChanged=1"
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-[color:var(--rec-soft)] bg-rec-bg-elevated px-5 py-3 text-sm font-semibold text-[color:var(--rec-title)] transition hover:bg-rec-bg-base"
               >
                 Secretaría / Admin
@@ -93,8 +103,9 @@ export default function ResetPasswordPage() {
     <main className="rec-auth-shell min-h-screen">
       <Navbar />
       <section className="mx-auto max-w-md px-4 py-12">
-        <div className="rounded-3xl border border-[color:var(--rec-soft)] bg-rec-bg-elevated p-6 shadow-[0_22px_55px_-35px_color-mix(in_srgb,var(--rec-primary-strong)_50%,transparent)] md:p-8">
-          <h1 className="text-2xl font-bold text-[color:var(--rec-title)]">Nueva contraseña</h1>
+        <div className="rounded-3xl border border-rec-border-default bg-rec-bg-elevated p-6 md:p-8">
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Acceso</p>
+          <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Nueva contraseña</h1>
           <p className="mt-2 text-sm text-rec-text-muted">
             Pega el <strong>token de recuperación</strong> del correo (o el que obtuviste al verificar tu código
             institucional). Luego elige una contraseña nueva de al menos 8 caracteres.
@@ -111,8 +122,8 @@ export default function ResetPasswordPage() {
               placeholder="Pega el token completo aquí"
               autoComplete="off"
               spellCheck={false}
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
+              name="token"
+              ref={restoreToken}
               required
             />
 
@@ -154,7 +165,7 @@ export default function ResetPasswordPage() {
             />
 
             {error && (
-              <p className="rounded-xl border border-rec-danger-border bg-rec-danger-bg px-3 py-2 text-sm text-rec-danger-text">
+              <p role="alert" className="rounded-xl border border-rec-danger-border bg-rec-danger-bg px-3 py-2 text-sm text-rec-danger-text">
                 {error}
               </p>
             )}

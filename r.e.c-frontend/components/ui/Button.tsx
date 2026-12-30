@@ -7,10 +7,10 @@ type Props = React.ButtonHTMLAttributes<HTMLButtonElement> & {
 };
 
 export default function Button({ variant = "primary", size = "md", className = "", type = "button", ...props }: Props) {
-  const base = "inline-flex items-center justify-center rounded px-3 py-2 text-sm";
+  const base = "inline-flex items-center justify-center rounded-lg px-3 py-2 text-sm font-medium min-h-11 focus-visible:outline-none disabled:opacity-60";
   const sizes = {
-    sm: "px-2 py-1 text-xs",
-    md: "px-3 py-2 text-sm",
+    sm: "min-h-9 px-2.5 py-1 text-xs",
+    md: "min-h-11 px-3.5 py-2 text-sm",
   } as const;
   const variants = {
     primary: "rec-btn-primary",

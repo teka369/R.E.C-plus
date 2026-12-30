@@ -3,8 +3,8 @@
  * sin academicOfferingId (teacherId=17, grupos 6,7, materias 4,5) y los vincula
  * en TeacherOfferingAssignment.
  */
-const { PrismaClient } = require('@prisma/client');
-const p = new PrismaClient();
+const { createPrismaClient } = require('./create-prisma-client');
+const p = createPrismaClient();
 
 const ACADEMIC_PERIOD_ID = 1; // "Periodo lectivo legado" (ACTIVE)
 const PAIRS = [

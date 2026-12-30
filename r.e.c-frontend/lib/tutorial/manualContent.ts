@@ -15,7 +15,7 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
         type: "list",
         items: [
           "Usa **Panel** en el menú para volver siempre al tablero principal.",
-          "La barra **Guía docente** (si la activaste en el panel) muestra el progreso por sección y permite repetir el tour interactivo en cada pantalla.",
+          "La barra **Guía docente** (si la activaste en el panel) muestra el progreso. Pulsa **Repetir** para recorrer la pantalla actual y abre el desplegable para ver las secciones y ajustar la voz.",
           "Desde el pie del panel tienes atajos a materiales, temarios, gestión académica y recuperaciones.",
         ],
       },
@@ -41,8 +41,8 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
         items: [
           "**Crear material** abre el formulario guiado: título, tipo, archivo o URL, miniatura opcional y asignación.",
           "**Editar** conserva la misma estructura con los datos cargados; útil para corregir enlaces o actualizar la vista previa.",
-          "Filtra por grupo, materia, tipo y texto para localizar rápido un recurso entre muchos.",
-          "Lista y cuadrícula te permiten revisar muchas tarjetas o enfocarte en detalle.",
+          "Busca por título o descripción en todas tus publicaciones y combina los filtros de grupo, materia, tipo y alcance. Usa Anterior y Siguiente para recorrer los resultados.",
+          "Lista y Tarjetas te permiten revisar los materiales; si falla la carga, usa Reintentar sin perder tus filtros.",
         ],
       },
       {
@@ -152,7 +152,7 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
       {
         type: "list",
         items: [
-          "El **periodo** lo controla secretaría: si está cerrado, solo podrás consultar histórico.",
+          "El **periodo** lo controla secretaría: si está cerrado, en Recuperaciones solo podrás consultar el histórico. Para acompañamiento continuo, abre **Observaciones** y registra un seguimiento individual.",
           "Usa la pestaña de **mensajes** para aclarar dudas sin salir del expediente de la solicitud.",
           "Prioriza solicitudes pendientes: el panel suele resaltar el volumen de respuestas pendientes.",
         ],
@@ -190,7 +190,7 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
         type: "list",
         items: [
           "Si tus datos no coinciden con la nómina, pide corrección a secretaría.",
-          "Tras cambiar la clave, evita reutilizar contraseñas de otros servicios.",
+          "Al cambiar la clave se cierran las sesiones anteriores; vuelve a ingresar con tu nueva contraseña. Evita reutilizar contraseñas de otros servicios.",
         ],
       },
     ],
@@ -225,13 +225,15 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
     blocks: [
       {
         type: "p",
-        text: "Gestiona el **padrón de estudiantes**: creación de cuentas, asignación a **grado y grupo**, actualización de datos y estados. Sin grupo correcto, el estudiante no verá materiales ni horarios alineados a su curso.",
+        text: "Consulta el directorio completo de la institución y la matrícula del **período activo**. Los totales incluyen todas las páginas; el grupo actual determina los materiales y horarios del curso.",
       },
       {
         type: "list",
         items: [
-          "Verifica duplicados por documento o correo antes de crear una cuenta nueva.",
-          "Tras mover de grupo, avisa al estudiante para que refresque el panel.",
+          "Busca por nombre, correo, código o grupo; también puedes filtrar por grupo. Verifica el correo antes de registrar otra cuenta.",
+          "Para asignar o cambiar el grupo de una persona, elige el destino y confirma. El cambio conserva el historial y no retira el grupo anterior si falla.",
+          "Para varios estudiantes, selecciona los visibles en esta página y el grupo destino. Revisa el resultado de la operación y reintenta los fallidos.",
+          "Si no hay período académico activo, actívalo antes de matricular. Dar de baja una cuenta no equivale a retirar solamente su grupo.",
         ],
       },
     ],
@@ -290,7 +292,7 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
       {
         type: "list",
         items: [
-          "Prioriza **desactivar** antes de borrar si necesitas conservar histórico.",
+          "Busca por nombre, correo o código en toda la institución. **Dar de baja** revoca el acceso, libera el cupo y conserva el historial académico. Reasigna las responsabilidades del docente antes de la baja.",
           "Documenta internamente cada restablecimiento de contraseña por seguridad.",
         ],
       },
@@ -321,13 +323,14 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
     blocks: [
       {
         type: "p",
-        text: "Secretaría define **cuándo** los estudiantes pueden solicitar recuperaciones y bajo qué **ventanas de tiempo**. Docentes y estudiantes ven el estado en tiempo real según esa configuración.",
+        text: "Secretaría define **cuándo** los estudiantes pueden solicitar recuperaciones y bajo qué **ventanas de tiempo**. Docentes y estudiantes consultan el estado de la ventana; si no se puede verificar, las acciones quedan deshabilitadas.",
       },
       {
         type: "list",
         items: [
           "Antes de abrir el periodo, comunica fechas a la planta docente.",
-          "Revisa subpáginas de **configuración** u **horario oficial** si tu despliegue las incluye para ajustar detalle.",
+          "Usa **Configuración** para ajustar las fechas y **Horario oficial** para publicar el documento del colegio.",
+          "En **Historial y resultados**, selecciona un grupo para consultar los estados y notas registradas, incluso tras el cierre. No reemplaza el acta oficial.",
         ],
       },
     ],
@@ -389,8 +392,8 @@ export const ESTUDIANTE_MANUAL: ManualChapter[] = [
         type: "list",
         items: [
           "**Panel** en el menú lateral te devuelve siempre al resumen.",
-          "La barra **Guía estudiante** (activable al final del panel) muestra el progreso por sección y dispara el tour la primera vez que entras a cada módulo.",
-          "Desde el pie del panel puedes silenciar la voz del tour o repetir la guía de la pantalla actual.",
+          "La barra **Guía estudiante** (activable al final del panel) muestra el progreso por sección. Pulsa **Repetir** para explorar la pantalla actual; abre el desplegable para ver las demás guías y ajustar la voz.",
+          "Si prefieres más espacio, oculta la barra desde la tarjeta de preferencias al final del panel.",
         ],
       },
       {
@@ -414,13 +417,13 @@ export const ESTUDIANTE_MANUAL: ManualChapter[] = [
         type: "list",
         items: [
           "Filtra por **materia**, tipo, visibilidad y texto de búsqueda.",
-          "Alterna vista **lista** o **cuadrícula** según prefieras leer títulos o ver miniaturas.",
-          "Usa la **paginación** si hay muchos archivos.",
+          "Alterna **Lista** o **Tarjetas**, también desde el celular; elige Ver detalles o Abrir recurso.",
+          "Busca también publicaciones anteriores y usa Anterior y Siguiente para recorrer todos los resultados.",
         ],
       },
       {
         type: "note",
-        text: "Si no ves materiales, puede faltar asignación de grupo en secretaría o aún no hay publicaciones para tu curso.",
+        text: "Si no tienes grupo asignado, consulta a secretaría. Si la lista está vacía, limpia los filtros; si falló la conexión, usa Reintentar.",
       },
     ],
   },
@@ -530,7 +533,7 @@ export const ESTUDIANTE_MANUAL: ManualChapter[] = [
       {
         type: "list",
         items: [
-          "Si el periodo está **cerrado**, normalmente solo podrás **consultar** histórico.",
+          "Si el periodo está **cerrado**, puedes **consultar** el histórico de recuperaciones. En **Observaciones** puedes revisar las orientaciones individuales de tus docentes.",
           "Revisa avisos de **plazo** (24 h, 3 días) para no perder la ventana.",
         ],
       },
@@ -560,7 +563,7 @@ export const ESTUDIANTE_MANUAL: ManualChapter[] = [
     blocks: [
       {
         type: "p",
-        text: "Formulario dentro del área estudiante: **contraseña actual**, **nueva** y **confirmación**. Debes cumplir la longitud mínima (por ejemplo 6 caracteres) y las dos últimas deben coincidir.",
+        text: "Formulario dentro del área estudiante: **contraseña actual**, **nueva** y **confirmación**. Debes usar al menos 8 caracteres y las dos últimas deben coincidir. Al guardar se cierran tus sesiones anteriores y vuelves a ingresar.",
       },
       {
         type: "tip",

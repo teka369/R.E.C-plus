@@ -8,56 +8,59 @@ import { getErrorMessage } from "@/lib/errors";
 export default function DeleteUsuarioPage() {
   const router = useRouter();
   const { id } = useParams<{ id: string }>();
-  const [user, setUser] = useState<UserDTO | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  // Never display/confirm the previous account if navigation changes the ID
+  // while the profile request is still pending.
+  const [loaded, setLoaded] = useState<{ id: string; user: UserDTO | null; error?: string } | null>(null);
+  const [action, setAction] = useState<{ id: string; pending: boolean; error?: string } | null>(null);
+  const user = loaded?.id === id ? loaded.user : null;
+  const loading = loaded?.id !== id;
+  const submitting = action?.id === id && action.pending;
+  const error = (action?.id === id ? action.error : undefined) ?? (loaded?.id === id ? loaded.error : undefined);
+  const target = user?.role === "ESTUDIANTE" ? "/secretaria/estudiantes" : user?.role === "PROFESOR" ? "/secretaria/docentes" : "/secretaria/usuarios";
 
   useEffect(() => {
-    usersApi
-      .get(id)
-      .then((u) => setUser(u))
-      .catch((error: unknown) => {
-        setError(getErrorMessage(error, "Error al cargar usuario"));
-      })
-      .finally(() => setLoading(false));
+    const abort = new AbortController();
+    usersApi.get(id, abort.signal).then((account) => {
+      if (!abort.signal.aborted) setLoaded({ id, user: account.publicId === id ? account : null });
+    }).catch((err: unknown) => {
+      if (!abort.signal.aborted) setLoaded({ id, user: null, error: getErrorMessage(err, "Error al cargar usuario") });
+    });
+    return () => abort.abort();
   }, [id]);
 
   const onDelete = async () => {
+    if (submitting || !user || user.publicId !== id) return;
+    setAction({ id, pending: true });
     try {
-      await usersApi.remove(id);
-      const target = user?.role === "ESTUDIANTE" ? "/secretaria/estudiantes" : user?.role === "PROFESOR" ? "/secretaria/docentes" : "/secretaria/secretaria";
+      await usersApi.remove(user.publicId);
       router.push(target);
-    } catch (error: unknown) {
-      setError(getErrorMessage(error, "Error al eliminar usuario"));
+    } catch (err: unknown) {
+      setAction({ id, pending: false, error: getErrorMessage(err, "No se pudo dar de baja la cuenta") });
     }
   };
 
   return (
     <section className="sec-page space-y-5">
-      <div className="sec-hero">
-        <div>
-          <h2 className="sec-title">Eliminar Usuario #{id}</h2>
-          <p className="sec-subtitle">Confirmación segura para evitar eliminaciones accidentales de cuentas institucionales.</p>
-        </div>
-        <span className="sec-chip">Acción crítica</span>
-      </div>
+      <header className="border-b border-rec-border-default pb-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
+        <h1 className="sec-title mt-1">{user ? `Dar de baja a ${user.nombres} ${user.apellidos}` : "Dar de baja cuenta"}</h1>
+        <p className="sec-subtitle max-w-2xl">Se revocará el acceso de la cuenta y se conservarán sus registros académicos. No se restaura desde esta pantalla.</p>
+      </header>
       {loading && <p className="text-sm text-rec-text-muted">Cargando usuario...</p>}
-      {error && <p className="text-sm text-rec-danger-text">{error}</p>}
+      {error && <p role="alert" className="text-sm text-rec-danger-text">{error}</p>}
       {!loading && !error && !user ? (
         <p className="sec-muted">Usuario no encontrado.</p>
       ) : !loading && user ? (
         <div className="sec-card p-4 space-y-3 max-w-xl">
           <p className="text-sm text-rec-text-secondary">
-            ¿Seguro que deseas eliminar a <span className="font-medium">{user.nombres} {user.apellidos}</span> ({user.email})?
+            ¿Confirmas la baja de <span className="font-medium">{user.nombres} {user.apellidos}</span> ({user.email})?
           </p>
-          <div className="flex gap-2">
-            <Button variant="danger" onClick={onDelete}>Eliminar</Button>
+          <div className="flex flex-wrap gap-2">
+            {user.role === "PROFESOR" && <p className="text-sm text-rec-text-muted">Si tiene grupos o materias a cargo, reasígnalos antes de continuar.</p>}
+            <Button variant="danger" disabled={submitting} onClick={onDelete}>{submitting ? "Procesando…" : "Confirmar baja"}</Button>
             <Button
-              variant="secondary"
-              onClick={() => {
-                const target = user?.role === "ESTUDIANTE" ? "/secretaria/estudiantes" : user?.role === "PROFESOR" ? "/secretaria/docentes" : "/secretaria/secretaria";
-                router.push(target);
-              }}
+              variant="secondary" disabled={submitting}
+              onClick={() => router.push(target)}
             >
               Cancelar
             </Button>

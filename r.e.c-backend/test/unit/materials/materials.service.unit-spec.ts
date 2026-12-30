@@ -259,7 +259,11 @@ describe('MaterialsService (unit)', () => {
       prisma.studyMaterial.findUnique.mockResolvedValue({
         id: 1,
         teacherId: profesor.userId,
+        group: { institutionId: 1 },
+        groupId: 5,
+        subjectId: 3,
       });
+      prisma.teacherAssignment.findUnique.mockResolvedValue({ id: 1 });
       prisma.studyMaterial.update.mockResolvedValue({
         id: 1,
         title: 'Editado',
@@ -276,6 +280,9 @@ describe('MaterialsService (unit)', () => {
       prisma.studyMaterial.findUnique.mockResolvedValue({
         id: 1,
         teacherId: 999,
+        group: { institutionId: 1 },
+        groupId: 5,
+        subjectId: 3,
       });
 
       await expect(
@@ -297,8 +304,12 @@ describe('MaterialsService (unit)', () => {
       prisma.studyMaterial.findUnique.mockResolvedValue({
         id: 1,
         teacherId: profesor.userId,
+        group: { institutionId: 1 },
+        groupId: 5,
+        subjectId: 3,
         filePath: null,
       });
+      prisma.teacherAssignment.findUnique.mockResolvedValue({ id: 1 });
       prisma.studyMaterial.delete.mockResolvedValue({});
 
       const result = await service.deleteStudyMaterial(profesor, 1);
@@ -310,8 +321,12 @@ describe('MaterialsService (unit)', () => {
       prisma.studyMaterial.findUnique.mockResolvedValue({
         id: 1,
         teacherId: profesor.userId,
+        group: { institutionId: 1 },
+        groupId: 5,
+        subjectId: 3,
         filePath: 'study-materials/teacher-5/2026-01/file.pdf',
       });
+      prisma.teacherAssignment.findUnique.mockResolvedValue({ id: 1 });
       prisma.studyMaterial.delete.mockResolvedValue({});
 
       const result = await service.deleteStudyMaterial(profesor, 1);
@@ -331,6 +346,9 @@ describe('MaterialsService (unit)', () => {
       prisma.studyMaterial.findUnique.mockResolvedValue({
         id: 1,
         teacherId: 999,
+        group: { institutionId: 1 },
+        groupId: 5,
+        subjectId: 3,
       });
 
       await expect(service.deleteStudyMaterial(profesor, 1)).rejects.toThrow(
@@ -363,9 +381,14 @@ describe('MaterialsService (unit)', () => {
 
     it('retorna materiales visibles para estudiante', async () => {
       prisma.studentGroup.findFirst.mockResolvedValue({
-        groupId: 5,
+        group: {
+          id: 5,
+          gradeId: 2,
+          nombre: 'A',
+          grade: { nombre: 'Quinto' },
+          subjects: [],
+        },
       });
-      prisma.group.findFirst.mockResolvedValue({ id: 5, gradeId: 2 });
       prisma.studyMaterial.findMany.mockResolvedValue([]);
       prisma.studyMaterial.count.mockResolvedValue(0);
 
@@ -689,8 +712,15 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('retorna temarios visibles para estudiante', async () => {
-      prisma.studentGroup.findFirst.mockResolvedValue({ groupId: 5 });
-      prisma.group.findFirst.mockResolvedValue({ id: 5, gradeId: 2 });
+      prisma.studentGroup.findFirst.mockResolvedValue({
+        group: {
+          id: 5,
+          gradeId: 2,
+          nombre: 'A',
+          grade: { nombre: 'Quinto' },
+          subjects: [],
+        },
+      });
       prisma.syllabus.findMany.mockResolvedValue([]);
 
       const result = await service.listSyllabi(estudiante);

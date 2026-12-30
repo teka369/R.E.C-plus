@@ -20,7 +20,7 @@ test.describe('Ingreso de notas (PROFESOR)', () => {
     ).toHaveCount(0);
 
     await page.getByRole('button', { name: student }).click();
-    await page.getByRole('button', { name: fixture.subject }).click();
+    await page.getByRole('button', { name: fixture.subject, exact: true }).click();
     await page.getByRole('button', { name: 'Nueva evaluación' }).click();
     await page.getByPlaceholder('Título de la evaluación').fill('Quiz E2E');
     await page.getByPlaceholder('Nota').fill('4.2');
@@ -35,7 +35,7 @@ test.describe('Ingreso de notas (PROFESOR)', () => {
       { timeout: 20_000 },
     );
     await page.getByRole('button', { name: student }).click();
-    await page.getByRole('button', { name: fixture.subject }).click();
+    await page.getByRole('button', { name: fixture.subject, exact: true }).click();
     await expect(page.getByPlaceholder('Título de la evaluación')).toHaveValue(
       'Quiz E2E',
     );
@@ -70,4 +70,73 @@ test.describe('Ingreso de notas (PROFESOR)', () => {
       expect(denied.status()).toBe(403);
     });
   });
+});
+
+test('P0: docente comparte la ayuda accesible y mantiene controles independientes', async ({
+  page,
+}) => {
+  const fixture = loadE2eFixture();
+  await page.goto('/docente/gestion-academica');
+  await dismissWelcomeIfPresent(page);
+  await expect(page.getByLabel('Grupo activo')).toContainText(
+    fixture.teacherGroupLabel,
+    { timeout: 20_000 },
+  );
+  const groupHelp = page.getByRole('button', {
+    name: 'Información sobre cobertura del grupo',
+  });
+  await groupHelp.focus();
+  await expect(
+    page.locator('[role="tooltip"][data-state="open"]'),
+  ).toContainText('Porcentaje de estudiantes');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[role="tooltip"][data-state="open"]')).toHaveCount(
+    0,
+  );
+  await page
+    .getByRole('button', { name: displayName(fixture.users.nota) })
+    .click();
+  const subject = page.getByRole('button', {
+    name: fixture.subject,
+    exact: true,
+  });
+  await expect(subject).toHaveAttribute('aria-expanded', 'false');
+  await subject.focus();
+  await page.keyboard.press('Enter');
+  await expect(subject).toHaveAttribute('aria-expanded', 'true');
+  await expect(
+    page.getByRole('button', { name: 'Nueva evaluación' }),
+  ).toBeVisible();
+  await expect(page.locator('button button')).toHaveCount(0);
+});
+
+test('P0: docente conserva borrador de nota al cambiar el filtro de período', async ({
+  page,
+}) => {
+  const fixture = loadE2eFixture();
+  await page.goto('/docente/gestion-academica');
+  await dismissWelcomeIfPresent(page);
+  await expect(page.getByLabel('Grupo activo')).toContainText(
+    fixture.teacherGroupLabel,
+    { timeout: 20_000 },
+  );
+  await page
+    .getByRole('button', { name: displayName(fixture.users.nota) })
+    .click();
+  await page
+    .getByRole('button', { name: fixture.subject, exact: true })
+    .click();
+  await page.getByRole('button', { name: 'Nueva evaluación' }).click();
+  await page
+    .getByPlaceholder('Título de la evaluación')
+    .last()
+    .fill('Borrador local QA');
+  await page.getByPlaceholder('Nota').last().fill('4.25');
+  const filter = page.getByLabel('Período (filtro)');
+  await filter.selectOption('2');
+  await filter.selectOption('all');
+  await expect(
+    page.getByPlaceholder('Título de la evaluación').last(),
+  ).toHaveValue('Borrador local QA');
+  await expect(page.getByPlaceholder('Nota').last()).toHaveValue('4.25');
 });

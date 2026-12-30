@@ -9,6 +9,7 @@ import EmailWithDomain from "@/components/ui/EmailWithDomain";
 import { UserRole } from "@/types/user";
 import { usersApi } from "@/lib/usersApi";
 import { getErrorMessage } from "@/lib/errors";
+import { newPasswordError } from "@/lib/new-password";
 
 function CrearUsuarioContent() {
   const router = useRouter();
@@ -51,12 +52,16 @@ function CrearUsuarioContent() {
       setError("La contraseña es obligatoria para secretaría");
       return;
     }
+    if (password && newPasswordError(password)) {
+      setError(newPasswordError(password));
+      return;
+    }
     try {
       const res = await usersApi.create({
         nombres: nombres.trim(),
         apellidos: apellidos.trim(),
         email: email.trim(),
-        password: password.trim() || undefined,
+        password: password || undefined,
         role,
       });
       setCreatedUser({
@@ -76,7 +81,7 @@ function CrearUsuarioContent() {
   };
 
   if (createdUser) {
-    const usedPassword = password.trim() || createdUser.temporaryPassword || "";
+    const usedPassword = password || createdUser.temporaryPassword || "";
     return (
       <section className="sec-page space-y-5">
         <div className="sec-hero">
@@ -107,13 +112,13 @@ function CrearUsuarioContent() {
 
   return (
     <section className="sec-page space-y-5">
-      <div className="sec-hero">
-        <div>
-          <h2 className="sec-title">Crear Usuario</h2>
-          <p className="sec-subtitle">Registra usuarios con validaciones por rol para mantener consistencia institucional.</p>
-        </div>
-        <span className="sec-chip">Alta de usuario</span>
-      </div>
+      <header className="border-b border-rec-border-default pb-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
+        <h1 className="sec-title mt-1">
+          {role === "ESTUDIANTE" ? "Registrar estudiante" : role === "PROFESOR" ? "Registrar docente" : role === "SECRETARIA" ? "Registrar secretaría" : "Crear usuario"}
+        </h1>
+        <p className="sec-subtitle max-w-2xl">La contraseña, si se genera, es distinta del código y se muestra una sola vez al guardar.</p>
+      </header>
       <form onSubmit={onSubmit} className="sec-card p-4 space-y-3 max-w-xl">
         <Input label="Nombres" value={nombres} onChange={(e) => setNombres(e.target.value)} />
         <Input label="Apellidos" value={apellidos} onChange={(e) => setApellidos(e.target.value)} />
@@ -138,7 +143,7 @@ function CrearUsuarioContent() {
           />
         )}
         {role === "SECRETARIA" && (
-          <Input label="Contraseña" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <Input label="Contraseña (mínimo 8 caracteres)" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
         )}
         {error ? <p className="text-sm text-rec-danger-text">{error}</p> : null}
         <div className="flex gap-2">

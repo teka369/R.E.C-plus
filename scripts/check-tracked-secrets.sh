@@ -37,6 +37,10 @@ while IFS= read -r path; do
       echo "BLOCK tracked user upload: $path"
       fail=1
       ;;
+    playwright-report/*|*/playwright-report/*|test-results/*|*/test-results/*|r.e.c-frontend/e2e/.auth/*|*.tsbuildinfo)
+      echo "BLOCK tracked generated test artifact or compiler cache: $path"
+      fail=1
+      ;;
   esac
 done < "$list"
 

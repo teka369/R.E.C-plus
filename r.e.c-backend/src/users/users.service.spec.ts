@@ -18,7 +18,10 @@ function makePrisma() {
     institution: {
       findUnique: jest.fn(),
     },
+    authSession: { updateMany: jest.fn(), findFirst: jest.fn() },
+    passwordResetToken: { updateMany: jest.fn() },
     $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
   };
 }
 
@@ -39,6 +42,7 @@ describe('UsersService', () => {
 
   beforeEach(async () => {
     prisma = makePrisma();
+    prisma.$transaction.mockImplementation((fn) => fn(prisma));
     const module: TestingModule = await Test.createTestingModule({
       providers: [UsersService, { provide: PrismaService, useValue: prisma }],
     }).compile();
@@ -52,7 +56,11 @@ describe('UsersService', () => {
   // ─── create ─────────────────────────────────────────────────────────────────
   describe('create', () => {
     beforeEach(() => {
-      prisma.institution.findUnique.mockResolvedValue({ maxUsers: 100 });
+      prisma.$queryRaw.mockResolvedValue([{ id: 10, maxUsers: 100 }]);
+      prisma.institution.findUnique.mockResolvedValue({
+        maxUsers: 100,
+        _count: { users: 5 },
+      });
       prisma.user.count.mockResolvedValue(5);
       prisma.user.create.mockResolvedValue({
         id: 20,
@@ -113,7 +121,7 @@ describe('UsersService', () => {
     });
 
     it('lanza BadRequestException si se alcanza el límite de usuarios', async () => {
-      prisma.institution.findUnique.mockResolvedValue({ maxUsers: 5 });
+      prisma.$queryRaw.mockResolvedValue([{ id: 10, maxUsers: 5 }]);
       prisma.user.count.mockResolvedValue(5);
       await expect(
         service.create(secretariaActor, {
@@ -130,7 +138,7 @@ describe('UsersService', () => {
         nombres: 'Juan',
         apellidos: 'P',
         email: '  JUAN@TEST.EDU  ',
-        password: 'pw',
+        password: 'password123',
         role: UserRole.ESTUDIANTE,
       });
       expect(prisma.user.create).toHaveBeenCalledWith(
@@ -158,7 +166,9 @@ describe('UsersService', () => {
   // ─── update ─────────────────────────────────────────────────────────────────
   describe('update', () => {
     beforeEach(() => {
-      prisma.user.findUnique.mockResolvedValue({ id: 5, institutionId: 10 });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 5, institutionId: 10, role: UserRole.ESTUDIANTE },
+      ]);
       prisma.user.update.mockResolvedValue({
         id: 5,
         institutionId: 10,
@@ -176,7 +186,10 @@ describe('UsersService', () => {
     });
 
     it('lanza BadRequestException si el usuario está en otra institución', async () => {
-      prisma.user.findUnique.mockResolvedValue({ id: 5, institutionId: 99 });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, institutionId: 10, role: UserRole.SECRETARIA, authVersion: 0 },
+        { id: 5, institutionId: 99, role: UserRole.ESTUDIANTE, authVersion: 0 },
+      ]);
       await expect(service.update(secretariaActor, 5, {})).rejects.toThrow(
         BadRequestException,
       );
@@ -189,7 +202,20 @@ describe('UsersService', () => {
     });
 
     it('SUPER_ADMIN puede actualizar sin restricción de institución', async () => {
-      prisma.user.findUnique.mockResolvedValue({ id: 5, institutionId: 999 });
+      prisma.$queryRaw.mockResolvedValue([
+        {
+          id: 2,
+          institutionId: null,
+          role: UserRole.SUPER_ADMIN,
+          authVersion: 0,
+        },
+        {
+          id: 5,
+          institutionId: 999,
+          role: UserRole.ESTUDIANTE,
+          authVersion: 0,
+        },
+      ]);
       const r = await service.update(superAdminActor, 5, { nombres: 'Nuevo' });
       expect(r).toBeTruthy();
     });
@@ -198,55 +224,83 @@ describe('UsersService', () => {
   // ─── remove ─────────────────────────────────────────────────────────────────
   describe('remove', () => {
     it('lanza si el usuario es de otra institución', async () => {
-      prisma.user.findUnique.mockResolvedValue({ id: 7, institutionId: 99 });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, institutionId: 10, role: UserRole.SECRETARIA, authVersion: 0 },
+        { id: 7, institutionId: 99, role: UserRole.ESTUDIANTE, authVersion: 0 },
+      ]);
       await expect(service.remove(secretariaActor, 7)).rejects.toThrow(
         BadRequestException,
       );
     });
 
     it('elimina cuando el usuario está en la misma institución', async () => {
-      prisma.user.findUnique.mockResolvedValue({ id: 7, institutionId: 10 });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, institutionId: 10, role: UserRole.SECRETARIA, authVersion: 0 },
+        { id: 7, institutionId: 10, role: UserRole.ESTUDIANTE, authVersion: 0 },
+      ]);
       prisma.user.delete.mockResolvedValue({ id: 7 });
       await service.remove(secretariaActor, 7);
-      expect(prisma.user.delete).toHaveBeenCalledWith({ where: { id: 7 } });
+      expect(prisma.user.delete).toHaveBeenCalledWith({
+        where: { id: 7 },
+        select: { id: true, publicId: true },
+      });
     });
   });
 
   // ─── changePasswordWithValidation ──────────────────────────────────────────
   describe('changePasswordWithValidation', () => {
     const hashed = bcrypt.hashSync('currentPass', 10);
-
+    const actor = secretariaActor;
+    const current = {
+      id: 1,
+      role: UserRole.SECRETARIA,
+      institutionId: 10,
+      authVersion: 0,
+      password: hashed,
+      codigo: 'code',
+      email: 'a@test.edu',
+    };
     it('lanza si el usuario no existe', async () => {
       prisma.user.findUnique.mockResolvedValue(null);
       await expect(
-        service.changePasswordWithValidation(1, 'currentPass', 'newPass'),
+        service.changePassword(actor, 1, {
+          currentPassword: 'currentPass',
+          newPassword: 'newPass123',
+        }),
       ).rejects.toThrow(BadRequestException);
     });
-
     it('lanza si la contraseña actual es incorrecta', async () => {
-      prisma.user.findUnique.mockResolvedValue({ id: 1, password: hashed });
+      prisma.user.findUnique.mockResolvedValue(current);
       await expect(
-        service.changePasswordWithValidation(1, 'wrongPass', 'newPass'),
+        service.changePassword(actor, 1, {
+          currentPassword: 'wrongPass',
+          newPassword: 'newPass123',
+        }),
       ).rejects.toThrow(BadRequestException);
     });
-
-    it('actualiza la contraseña cuando la actual es correcta', async () => {
-      prisma.user.findUnique.mockResolvedValue({ id: 1, password: hashed });
+    it('actualiza la contraseña y revoca credenciales cuando la actual es correcta', async () => {
+      prisma.user.findUnique.mockResolvedValue(current);
+      prisma.$queryRaw.mockResolvedValue([current]);
       prisma.user.update.mockResolvedValue({ id: 1 });
-      await service.changePasswordWithValidation(1, 'currentPass', 'newPass');
+      await service.changePassword(actor, 1, {
+        currentPassword: 'currentPass',
+        newPassword: 'newPass123',
+      });
       expect(prisma.user.update).toHaveBeenCalledTimes(1);
       const newHashed = prisma.user.update.mock.calls[0][0].data.password;
-      expect(newHashed).not.toBe('newPass');
-      expect(await bcrypt.compare('newPass', newHashed)).toBe(true);
+      expect(await bcrypt.compare('newPass123', newHashed)).toBe(true);
+      expect(prisma.authSession.updateMany).toHaveBeenCalled();
     });
-
-    it('lanza si la contraseña almacenada no está hasheada (no empieza con $2)', async () => {
+    it('lanza si la contraseña almacenada no está hasheada', async () => {
       prisma.user.findUnique.mockResolvedValue({
-        id: 1,
+        ...current,
         password: 'plaintext',
       });
       await expect(
-        service.changePasswordWithValidation(1, 'plaintext', 'newPass'),
+        service.changePassword(actor, 1, {
+          currentPassword: 'plaintext',
+          newPassword: 'newPass123',
+        }),
       ).rejects.toThrow(BadRequestException);
     });
   });

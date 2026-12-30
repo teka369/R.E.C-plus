@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { sameSessionRevision, SESSION_CHANGED_MESSAGE, SESSION_REVISION_HEADER } from "@/lib/session-revision";
 import { getUpstreamBaseUrl } from "@/lib/server/upstream";
 import {
   applyRateLimitVisitorCookie,
@@ -25,7 +26,20 @@ async function proxyRequest(req: NextRequest, pathSegments: string[] | undefined
   const omitBearer =
     pathJoined === "auth/login" ||
     pathJoined === "auth/refresh" ||
-    pathJoined === "auth/logout";
+    pathJoined === "auth/logout" ||
+    pathJoined === "auth/forgot-password" ||
+    pathJoined === "auth/reset-password" ||
+    pathJoined === "auth/recover-by-code";
+
+  // Reject a request from a UI bound to another login before reading its
+  // body or forwarding it. Legacy non-Axios consumers (file links and API
+  // clients) remain compatible; this is not a replacement for backend RBAC.
+  const expected = req.headers.get(SESSION_REVISION_HEADER);
+  if (!omitBearer && expected !== null &&
+      !sameSessionRevision(expected, store.get("rec_session_rev")?.value)) {
+    return NextResponse.json({ message: SESSION_CHANGED_MESSAGE, code: "REC_SESSION_CHANGED" },
+      { status: 409, headers: { "Cache-Control": "no-store" } });
+  }
 
   const headers = new Headers();
   if (token && !omitBearer) {

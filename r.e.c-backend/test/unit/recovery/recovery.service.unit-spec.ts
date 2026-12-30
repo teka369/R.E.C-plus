@@ -90,6 +90,7 @@ describe('RecoveryService (unit)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prisma.recoveryRequest.findUnique.mockResolvedValue(mockRequest);
     service = new RecoveryService(prisma as never);
   });
 
@@ -385,6 +386,7 @@ describe('RecoveryService (unit)', () => {
       prisma.recoveryActivity.findUnique.mockResolvedValue({
         id: 1,
         teacherId: profesor.userId,
+        requestId: 1,
         request: mockRequest,
       });
       prisma.recoveryActivity.update.mockResolvedValue({
@@ -404,6 +406,7 @@ describe('RecoveryService (unit)', () => {
       prisma.recoveryActivity.findUnique.mockResolvedValue({
         id: 1,
         teacherId: profesor.userId,
+        requestId: 1,
         request: mockRequest,
       });
 
@@ -580,9 +583,7 @@ describe('RecoveryService (unit)', () => {
     });
 
     it('profesor ve stats de estudiante vinculado', async () => {
-      prisma.recoveryRequest.count
-        .mockResolvedValueOnce(1) // linked check
-        .mockResolvedValueOnce(1); // total query
+      prisma.recoveryRequest.count.mockResolvedValue(1);
       prisma.recoveryRequest.groupBy.mockResolvedValue([]);
       prisma.recoveryRequest.aggregate.mockResolvedValue({
         _avg: { finalScore: null },
@@ -595,6 +596,10 @@ describe('RecoveryService (unit)', () => {
 
     it('rechaza profesor sin vinculación', async () => {
       prisma.recoveryRequest.count.mockResolvedValue(0);
+      prisma.recoveryRequest.groupBy.mockResolvedValue([]);
+      prisma.recoveryRequest.aggregate.mockResolvedValue({
+        _avg: { finalScore: null },
+      });
 
       await expect(service.statsByStudent(profesor, 30)).rejects.toThrow(
         ForbiddenException,

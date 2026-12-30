@@ -1,17 +1,17 @@
 import { assertE2eDatabase } from '../e2e/assert-e2e-database';
+import { DESTINATION_ENV_OVERRIDES } from '../helpers/disposable-database';
 
 describe('assertE2eDatabase', () => {
-  const previousFlag = process.env.E2E_DATABASE;
-  const previousUrl = process.env.DATABASE_URL;
-  const previousDirect = process.env.DATABASE_DIRECT_URL;
-
+  const previousEnv = process.env;
+  beforeEach(() => {
+    process.env = { ...previousEnv };
+    for (const key of DESTINATION_ENV_OVERRIDES) delete process.env[key];
+    delete process.env.REDIS_URL;
+    delete process.env.REDIS_TEST;
+    delete process.env.SOCKET_REDIS_TEST;
+  });
   afterEach(() => {
-    if (previousFlag === undefined) delete process.env.E2E_DATABASE;
-    else process.env.E2E_DATABASE = previousFlag;
-    if (previousUrl === undefined) delete process.env.DATABASE_URL;
-    else process.env.DATABASE_URL = previousUrl;
-    if (previousDirect === undefined) delete process.env.DATABASE_DIRECT_URL;
-    else process.env.DATABASE_DIRECT_URL = previousDirect;
+    process.env = previousEnv;
   });
 
   const localRuntime =
@@ -23,7 +23,9 @@ describe('assertE2eDatabase', () => {
     process.env.E2E_DATABASE = '1';
     const remote =
       'postgresql://postgres:postgres@ep-cool.neon.tech/recedu_e2e';
-    expect(() => assertE2eDatabase(remote)).toThrow(/proveedor remoto/);
+    expect(() => assertE2eDatabase(remote, localDirect)).toThrow(
+      /proveedor remoto/,
+    );
   });
 
   it('rechaza una URL directa remota aunque la runtime sea local', () => {
@@ -45,12 +47,14 @@ describe('assertE2eDatabase', () => {
   it('rechaza un host que no es loopback', () => {
     process.env.E2E_DATABASE = '1';
     const url = 'postgresql://postgres:postgres@db.internal/recedu_e2e';
-    expect(() => assertE2eDatabase(url)).toThrow(/no es loopback/);
+    expect(() => assertE2eDatabase(url, localDirect)).toThrow(/no es loopback/);
   });
 
   it('rechaza una URL malformada', () => {
     process.env.E2E_DATABASE = '1';
-    expect(() => assertE2eDatabase('no-es-url')).toThrow(/no es válida/);
+    expect(() => assertE2eDatabase('no-es-url', localDirect)).toThrow(
+      /no es válida/,
+    );
   });
 
   it('rechaza la base correcta si falta el flag', () => {

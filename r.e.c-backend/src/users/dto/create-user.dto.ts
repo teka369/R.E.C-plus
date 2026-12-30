@@ -24,7 +24,7 @@ export class CreateUserDto {
   // Password es opcional en creación (se auto-genera si no se proporciona)
   @IsOptional()
   @IsString()
-  @Length(6, 50)
+  @Length(8, 72)
   password?: string;
 
   @IsOptional()

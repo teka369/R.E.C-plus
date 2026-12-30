@@ -8,11 +8,14 @@ type Props = React.SelectHTMLAttributes<HTMLSelectElement> & {
   options: Option[];
 };
 
-export default function Select({ label, options, className = "", ...props }: Props) {
+export default function Select({ label, options, className = "", id, ...props }: Props) {
+  const generatedId = React.useId();
+  const selectId = id ?? generatedId;
   return (
     <div className="flex flex-col gap-1">
-      {label ? <label className="text-sm text-rec-text-secondary">{label}</label> : null}
+      {label ? <label htmlFor={selectId} className="text-sm text-rec-text-secondary">{label}</label> : null}
       <select
+        id={selectId}
         className={[
           "rounded border border-rec-border-strong bg-rec-bg-elevated px-3 py-2 text-sm text-rec-text-primary",
           "focus:outline-none focus:ring-2 focus:ring-rec-primary",

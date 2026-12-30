@@ -326,25 +326,13 @@ export default function RecoveryConfigPage() {
 
   return (
     <section className="sec-page space-y-6">
-      <div className="sec-hero">
-        <div>
-          <h1 className="sec-title">Configuración de Recuperaciones</h1>
-          <p className="sec-subtitle">
-            Gestiona el periodo oficial: fechas, activacion y estado en tiempo real.
-          </p>
-        </div>
-        {!loading && config && (
-          <span className={`rounded-full border px-3 py-1 text-sm font-semibold ${statusColor}`}>
-            {statusLabel === "Activo"
-              ? "● Activo"
-              : statusLabel === "Sin configurar"
-                ? "○ Sin configurar"
-                : statusLabel === "Proximo"
-                  ? "◷ Próximo"
-                  : "○ Finalizado"}
-          </span>
-        )}
-      </div>
+      <header className="border-b border-rec-border-default pb-5">
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
+        <h1 className="sec-title mt-1">Configurar periodo</h1>
+        <p className={`sec-subtitle max-w-2xl ${statusColor}`}>
+          {loading ? "Cargando el periodo…" : statusLabel || "Define fechas, activa o extiende el periodo oficial."}
+        </p>
+      </header>
 
       {!loading && config && !config.active && (
         <div

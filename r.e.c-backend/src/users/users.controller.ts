@@ -14,7 +14,8 @@ import {
 } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
-import { UpdateUserDto } from './dto/update-user.dto';
+import { UpdateUserDto, UpdateProfileDto } from './dto/update-user.dto';
+import type { Actor } from '../common/tenant';
 import { UserRole } from './dto/user-role.enum';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
@@ -22,16 +23,9 @@ import { Roles } from '../auth/roles.decorator';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { SavePushTokenDto } from './dto/push-token.dto';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { PaginationQuery } from '../common/dto/pagination.dto';
+import { ListUsersQuery } from './dto/list-users.dto';
 
-type AuthenticatedRequest = {
-  user: {
-    userId: number;
-    role: UserRole;
-    email: string;
-    institutionId?: number | null;
-  };
-};
+type AuthenticatedRequest = { user: Actor & { email: string } };
 
 @Controller('users')
 @ApiTags('Users')
@@ -50,7 +44,7 @@ export class UsersController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
   @Post('bulk')
-  bulkCreate(@Body() dtos: CreateUserDto[], @Req() req: AuthenticatedRequest) {
+  bulkCreate(@Body() dtos: unknown[], @Req() req: AuthenticatedRequest) {
     if (!Array.isArray(dtos) || dtos.length === 0) {
       throw new BadRequestException(
         'Se requiere un arreglo con al menos 1 usuario',
@@ -65,22 +59,14 @@ export class UsersController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
   @Get()
-  findAll(
-    @Query('role') role: UserRole | undefined,
-    @Query('institutionId') institutionId: string | undefined,
-    @Query('page') page: string | undefined,
-    @Query('limit') limit: string | undefined,
-    @Req() req: AuthenticatedRequest,
-  ) {
-    const pagination: PaginationQuery = {
-      page: page ? Number(page) : undefined,
-      limit: limit ? Number(limit) : undefined,
-    };
+  findAll(@Query() query: ListUsersQuery, @Req() req: AuthenticatedRequest) {
+    const { role, institutionId, page, limit, q } = query;
     return this.usersService.findAll(
       req.user,
       role,
-      institutionId ? Number(institutionId) : undefined,
-      pagination,
+      institutionId,
+      { page, limit },
+      q,
     );
   }
 
@@ -100,29 +86,33 @@ export class UsersController {
     @Body() dto: SavePushTokenDto,
     @Req() req: AuthenticatedRequest,
   ) {
-    await this.usersService.savePushToken(
-      req.user.userId,
-      dto.token,
-      dto.platform,
-    );
+    await this.usersService.savePushToken(req.user, dto.token, dto.platform);
     return { saved: true };
   }
 
   @UseGuards(JwtAuthGuard)
   @Get(':id')
   async findOne(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
-    const actor = req.user;
-    // If non-admin user, verify they are looking up their own profile
-    if (
-      actor.role !== UserRole.SECRETARIA &&
-      actor.role !== UserRole.SUPER_ADMIN
-    ) {
-      const self = await this.usersService.findOne(actor, actor.userId);
-      if (!self || self.publicId !== id) {
-        throw new ForbiddenException('No autorizado');
-      }
-    }
-    return this.usersService.findOneByPublicId(actor, id);
+    return this.usersService.findOneByPublicId(req.user, id);
+  }
+
+  // Static self-service routes must precede /:id routes.
+  @UseGuards(JwtAuthGuard)
+  @Patch('me')
+  updateProfile(
+    @Body() dto: UpdateProfileDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.usersService.updateProfile(req.user, dto);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch('me/password')
+  changeMyPassword(
+    @Body() dto: ChangePasswordDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.usersService.changePassword(req.user, req.user.userId, dto);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -136,16 +126,6 @@ export class UsersController {
     return this.usersService.updateByPublicId(req.user, id, dto);
   }
 
-  // Actualizar perfil del usuario actual (DEBE estar antes de cambiar contraseña de otros)
-  @UseGuards(JwtAuthGuard)
-  @Patch('me')
-  async updateProfile(
-    @Body() dto: UpdateUserDto,
-    @Req() req: AuthenticatedRequest,
-  ) {
-    return this.usersService.update(req.user, req.user.userId, dto);
-  }
-
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
   @Delete(':id')
@@ -153,41 +133,15 @@ export class UsersController {
     return this.usersService.removeByPublicId(req.user, id);
   }
 
-  // Cambiar contraseña: permitido para el propio usuario (requiere currentPassword)
-  // SECRETARIA puede cambiar contraseña de cualquier usuario sin currentPassword
+  // Legacy public-ID route: service resolves self vs administrative reset,
+  // verifies current password for every self change and rechecks tenant atomically.
   @UseGuards(JwtAuthGuard)
   @Patch(':id/password')
-  async changePassword(
+  changePassword(
     @Param('id') id: string,
     @Body() dto: ChangePasswordDto,
     @Req() req: AuthenticatedRequest,
   ) {
-    const actor = req.user;
-
-    if (
-      (actor.role === UserRole.SECRETARIA ||
-        actor.role === UserRole.SUPER_ADMIN) &&
-      dto.newPassword
-    ) {
-      // Cambio administrativo sin requerir currentPassword
-      await this.usersService.findOneByPublicId(actor, id);
-      return this.usersService.changePasswordByPublicId(id, dto.newPassword);
-    }
-
-    // Verify the publicId belongs to the current user
-    const self = await this.usersService.findOne(actor, actor.userId);
-    if (!self || self.publicId !== id) {
-      throw new ForbiddenException('No autorizado');
-    }
-
-    if (!dto.currentPassword) {
-      throw new ForbiddenException('La contraseña actual es requerida');
-    }
-
-    return this.usersService.changePasswordWithValidationByPublicId(
-      id,
-      dto.currentPassword,
-      dto.newPassword,
-    );
+    return this.usersService.changePasswordByPublicId(req.user, id, dto);
   }
 }

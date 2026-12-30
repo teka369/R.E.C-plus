@@ -1,0 +1,2437 @@
+# REC — preparación final 2026–2027
+
+## Propósito y límites
+
+Trabajo incremental en la rama `work/rec-final-2027`, derivada del rediseño
+`avance/auditoria-ui-redesign-2026-12-01` (0f92c45df653280adb187e6be17cb047a2a75abc).
+Main al inicio: 3319d7bdb79add0dcc304a3772beaa035d2151fa. No merge ni
+despliegue, sin datos de instituciones reales; nunca ejecutar migraciones,
+seeds o E2E contra una base remota. Conservar los guardas E2E y usar
+exclusivamente base desechable local. Registrar cada ciclo con pruebas,
+SHA, resultados y pendientes; no confundir compilación con prueba funcional.
+
+## Ciclo 1 — 2026-12-29 (hora Colombia)
+
+### Reproducción del estado de partida
+
+- Checkout exacto de la rama original. Node v26.15.1 y pnpm v12.25.1
+  instalados en un directorio temporal; no se cambió el lockfile.
+- `pnpm install --frozen-lockfile`: 1374 paquetes, exit 0. Se resolvió
+  el bloqueo del entorno de pnpm al proporcionar `XDG_RUNTIME_DIR`
+  escribible junto con HOME y las rutas de caché temporales. Hubo
+  reintentos de red, y pnpm informó scripts pendientes de aprobación de
+  dotenv y skills; no se autorizaron arbitrariamente. Prisma advirtió
+  durante preinstalación acerca de Node, pero su CLI generó el cliente
+  y validó el esquema con Node 26; no se cambió su versión.
+- Prisma generate con URL desechable de loopback: exit 0.
+- Backend: 38 suites / 592 de 592 unitarias, exit 0. Lint: **22 errores**,
+  0 avisos (nuevo hallazgo frente a informe previo). Frontend: 41 errores
+  y 55 avisos, TypeScript exit 0.
+
+### Cambios verificados
+
+1. Commit `8212f18105cd5432378e3a50aa48a7c324f63306`: se corrigieron
+   los 22 errores del linter del backend sin desactivar reglas:
+   formato, assertions innecesarias, import sin uso e inicializaciones
+   redundantes de health; se añadieron pruebas para estado ready,
+   degradado por latencia y HTTP 503 al caer la base. No cambia la
+   política de autenticación ni de acceso.
+2. Commit `cd5c455e9513cbdd55afadb5f2ae8663129202d0`: se reprodujo
+   el problema del distintivo «Aquí estás» fuera de su tarjeta de lectura
+   en /tutorial. Se colocó en el flujo normal de una fila flexible con
+   el icono. Nuevo test de Playwright en 320/390/768/1024/1440 px:
+   antes 0/5, después 5/5, incluida la comprobación de desborde horizontal.
+   Se probó la ruta pública real en Next dev, no un mock de la página.
+
+### Resultados posteriores
+
+| Verificación | Resultado |
+| --- | --- |
+| Instalación congelada | exit 0 |
+| Prisma generate / validate | exit 0 ambos |
+| Backend lint (`pnpm --filter r.e.c-backend run lint`) | exit 0 |
+| Backend unitarias (`pnpm --filter r.e.c-backend run test:unit --runInBand`) | 595/595, 38/38 suites, exit 0 |
+| Backend build (`pnpm --filter r.e.c-backend run build`) | exit 0 |
+| Frontend TypeScript (`pnpm --filter r.e.c-frontend exec tsc --noEmit`) | exit 0 |
+| Frontend build (`pnpm --filter r.e.c-frontend run build`) | exit 0; compilación 15.2 s, TypeScript 16.1 s, 73/73 páginas |
+| Lint de manual y nuevo spec | exit 0 |
+| Frontend lint completo | exit 1, 41 errores / 55 avisos sin cambios |
+| Playwright nuevo spec tutorial responsive | 5/5, exit 0 |
+
+Playwright oficial no se pudo descargar (HTTP 403 del CDN) y Chromium del
+sistema carece del binario. Para esta prueba se usó localmente
+`@sparticuz/chromium` 158.0.1 (binario Chromium 158.0.8127.0) fuera del
+repo, configuración temporal con un worker y vídeo desactivado solo por
+falta de ffmpeg de Playwright; trazas y capturas disponibles en el entorno
+de ejecución. No se modificó el config oficial ni se omitieron assertions.
+No se corrieron integración ni suite E2E completa: no había Docker,
+PostgreSQL o Redis instalados localmente, ni fixture generado. La
+base en URLs de prueba no fue contactada durante las unitarias sin DB.
+No se incluyeron en commits artefactos generados del build.
+
+### Backlog ordenado para próximos ciclos
+
+- P0: CI remoto y establecer entorno de Postgres/Redis desechable;
+  ejecutar guard, migraciones, unidad con cobertura, integración y
+  `scripts/run-disposable-e2e.sh` (fixture oficial), y conciliar los
+  resultados locales con HEAD exacto de la PR. El CI actual bloquea
+  otros jobs por lint; considerar separar evidencia de build/pruebas
+  de la puerta de lint sin relajar ni ignorar ningún control obligatorio.
+- P0: resolver frontend lint de forma incremental: 37 efectos de carga,
+  3 cálculos temporales y 1 memo del informe previo; verificar distribución
+  actual, evitar refactor de efectos sin prueba de datos/carrera y no
+  silenciar reglas globalmente. Limpiar avisos reales por módulo.
+- P0: datos sintéticos de dos instituciones, todos los roles; CRUD;
+  aislamiento de tenant y casos negativos; tutoriales con anchors,
+  foco/teclado, carga, errores/vacío y responsive 320 a 1440.
+  DataTable tiene filas clicables sin equivalente de teclado; comprobar
+  dónde se utiliza antes de cambiar componente genérico.
+- P0: medir rendimiento sobre build reproducible con dispositivos lentos;
+  evitar peticiones repetidas, estudiar bundle, LCP/INP/CLS y consultas.
+- P1: investigar SIEE/PEI públicos reales. Evaluar configuración de
+  estrategias por colegio, apoyo continuo y ventanas formales, recuperación
+  docente/estudiante, horarios, materiales, temarios, notas y ligas
+  (clasificación agregada de grupos; evaluar progreso/alertas en lugar de
+  competencia obligatoria). No eliminar módulos/datos sin una decisión bien
+  fundamentada. Fuentes iniciales: [MEN SIEE](https://www.mineducacion.gov.co/1780/w3-article-397381.html),
+  [SIEE Celestín Freinet](https://iecelestinfreinetitagui.edu.co/siee/),
+  [SIEE José María Carbonell](https://josemariacarbonell.edu.co/wp-content/uploads/2026/08/SIEE-2026.pdf),
+  [WCAG 2.2](https://www.w3.org/TR/WCAG22/).
+- P2: documentación y preparación de staging/producción sin desplegar,
+  backups y recuperación, observabilidad y checklist de salida.
+
+El veredicto actual es **NO-GO para producción** hasta completar
+integración, E2E, lint, regresiones de flujos con datos, seguridad,
+accesibilidad y revisión de despliegue. Los resultados de este ciclo
+no representan una validación de toda la aplicación.
+
+## Ciclo 2 — 2026-12-29, 10:48–10:53 COT
+
+- Base del ciclo: `900a897a9f69f776282ae60f24189000553064a5`.
+- Cambio funcional publicado: `d26cec3b8816217c46893e618a6ce91e74530d7b`, PR #4.
+- El CI #100 ([run](https://github.com/teka369/R.E.C-plus/actions/runs/52542179720))
+  falló en los dos guards de secretos, y por eso no inició lint ni tests.
+  Reproducción local de ambos: exit 1, rutas `src/prisma/pg-adapter.ts`
+  (placeholder de test con contraseña literal) y `scripts/setup.ps1`
+  (regex y URL dinámica). No eran credenciales reales; no se cambió ninguna
+  regla, exclusión ni umbral de seguridad.
+- Prisma: fallback sin contraseña, loopback y nombre desechable; sólo para
+  `NODE_ENV=test`, en desarrollo/producción sin URL continúa fallando cerrado.
+  Setup usa `UriBuilder` y codifica/decodifica contraseña correctamente.
+  Reproducción con contraseña sintética que contiene separadores URI: el
+  setup anterior falla al parsear; el nuevo pasa y recupera la contraseña
+  al regenerar el env Docker. La prueba usa un directorio temporal,
+  comprueba setup limpio, idempotencia, URLs, JWT alineado y round-trip.
+  Se añade a CI junto con las pruebas existentes de reglas.
+
+| Verificación | Resultado |
+|---|---|
+| Instalación Node 26.15.1 / pnpm 12.25.1 congelada | exit 0 |
+| Ambos guards sobre árbol exacto del cambio | exit 0 (antes 1) |
+| Ambos guards ante URL sintética con contraseña, repo temporal | exit 1 esperado |
+| `node scripts/tracked-secret-rules.test.mjs` | exit 0 |
+| `pwsh -NoProfile -File scripts/setup.test.ps1` (7.4.11) | exit 0 (antes 1 con setup original) |
+| `pnpm --filter r.e.c-backend exec prisma generate` | exit 0 |
+| `pnpm --filter r.e.c-backend run test:unit --runInBand` | 599/599, 39 suites, exit 0 |
+| `pnpm --filter r.e.c-backend run lint` | exit 0 |
+| `pnpm --filter r.e.c-backend run test:cov --runInBand` | 599/599, exit 0; líneas 69.70%, ramas 58.45%, funciones 69.76%, statements 68.73% |
+| CI remoto #101 | **ambos guards verdes**, incluso nueva prueba setup; lint todavía en cola |
+
+CI exacto del cambio: [run #101](https://github.com/teka369/R.E.C-plus/actions/runs/52557026246).
+No se corrieron integración, E2E ni pruebas de browser este ciclo; siguen
+pendientes. El entorno se reprovisionó vacío, por lo que hubo que clonar
+y reinstalar. PowerShell se usó desde su distribución oficial temporal,
+no desde repositorio ni en producción. `main` se verificó sin cambios.
+Siguiente paso: revisar CI #101 y el de este log; resolver lint frontend
+por grupos pequeños con regresiones, habilitar Postgres/Redis locales
+reproducibles y ejecutar integración/E2E sin relajar guardas. **NO-GO**
+hasta completar la validación de producción.
+
+## Ciclo 3 — 2026-12-29, 12:19–12:24 COT
+
+Base: `9de382c720a31f62f395b7f7e9addb4aee0a6463`.
+
+1. CI #102: confirmó ambos guards verdes y lint backend verde, pero la
+   falla de lint frontend (41 errores / 55 avisos) cancelaba el build backend
+   y omitía unitarias, integración y E2E. Cambio `88087f143c4b187c4e7811d9e955aa6793199d78`:
+   ambos guards son requisito de lint, unitarias y E2E; integración sigue
+   dependiendo de unitarias. Matriz sin fail-fast, build se ejecuta después
+   de un linter ejecutado incluso cuando falla. Ningún `continue-on-error`,
+   omisión de prueba, ajuste de umbral ni cambio a protección de rama.
+   El workflow sigue rojo ante cualquier fallo. Validado con actionlint
+   v1.7.7 (exit 0) y [CI #103](https://github.com/teka369/R.E.C-plus/actions/runs/52573487253):
+   ambos guards y backend lint/build y unitarias verdes; frontend lint
+   rojo, su build sí ejecutó y pasó; integración inició, E2E corrió.
+2. P0 de autenticación UX: reset-password fallaba completamente si el
+   navegador bloqueaba `sessionStorage` (SecurityError, error boundary).
+   Cambio `9859675bafb108726dfbe133eb3940e73ed5f031`: token editable
+   inicializado una vez en el input, conserva entrada manual, consume el
+   token de sesión fuera del render, tolera storage bloqueado, valida y
+   envía el token recortado, y anuncia errores de formulario. Sin cambiar
+   API, expiración ni autorización. Nuevas regresiones Playwright.
+3. P0 backend arranque: CI #103 ejecutó migraciones/seed y Nest E2E 4/4,
+   pero al lanzar `dist/main.js` falló `Cannot find module 'express'`.
+   `main.ts` importa `json` y `urlencoded`, Express estaba sólo transitiva.
+   Reproducción local: `require.resolve('express')` antes MODULE_NOT_FOUND.
+   Cambio `6cc84a6fd09695fb3ad302ee7238c542060975e8`: declarar directamente
+   Express 5.3.0, misma versión ya resuelta por Nest, lockfile sólo añade
+   3 líneas al importer, sin actualizar otras dependencias. Instalación
+   congelada offline, build y prueba de exports correctos. Arranque real
+   local con env de test desechable y sin DB: Nest inició y escuchó el
+   puerto (timeout intencional de 10s); no se verificó readiness con DB.
+
+| Verificación | Resultado |
+|---|---|
+| Instalar lockfile Node 26.15.1/pnpm 12.25.1 | exit 0 (reintentos de red) |
+| `actionlint` CI | exit 0 |
+| Lint focalizado reset y Playwright / `tsc --noEmit` | exit 0 |
+| Lint frontend completo | 40 errores, 55 avisos (antes 41/55) |
+| Playwright caso storage bloqueado, código original | 1 falla esperada, SecurityError |
+| Playwright recuperación (6 casos, 2 nuevos) | 6/6, exit 0 |
+| `pnpm install --frozen-lockfile --offline` después de Express | exit 0 |
+| `pnpm --filter r.e.c-backend run build` | exit 0 |
+| `require('express')` + json/urlencoded | exit 0 |
+| Ejecutar backend compilado | Nest escuchando puerto, timeout intencional; sin DB/Redis ni prueba de readiness |
+
+Playwright contra Next dev real, APIs simuladas en tests públicos; Chromium
+158 local y config temporal sin vídeo por falta de ffmpeg; no se tocaron
+config oficial ni assertions (se acotó el selector de alerta al formulario
+porque Next tiene otro anunciante). No se incluyeron artefactos. CI #103
+E2E rojo por dependencia faltante, integración aún ejecutándose al cerrar.
+Siguiente: comprobar CI nuevo, corregir cualquier fallo real de integración
+/E2E y seguir lint frontend. La validación de seguridad y funcionamiento
+se mantiene como requisito, **NO-GO** para producción.
+
+## Ciclo 4 — 2026-12-29, 13:53–13:59 COT
+
+Base: `9be39ff79e1b604bdbcb499668ad2959abeb0d6d`. Cambio funcional:
+`e9ec7418d7700c871b76f44187e6035b5bc1f0b8`.
+
+[CI #104](https://github.com/teka369/R.E.C-plus/actions/runs/52574390560)
+confirma ambos guards, build backend, unitarias, **integración 135/135 (10
+suites)**, Nest E2E 4/4, fixture generado y backend listo. Playwright
+**41/43**: los dos errores concretos eran localizadores del rediseño
+(Nueva observación vs Nuevo feedback; asignación ahora en lista combinada,
+no celdas). No se descartaron pruebas; se corrigieron incoherencias de UI
+y se verificaron las mismas mutaciones y persistencia real.
+
+- Docente/observaciones: se unificó el texto de botones, modal, mensajes,
+  estados vacíos y tutorial (texto y voz). Se asociaron etiquetas a campos
+  para lectores de pantalla y selectores semánticos; mensajes de éxito
+  anunciados con `role=status`. Sin cambios a API ni reglas académicas.
+- Secretaría/docentes: lista accesible nombrada, quitar con nombre de
+  materia y grupo, `aria-expanded`, etiquetas Select asociadas mediante
+  `useId`. Se eliminó el setLoading síncrono redundante en el efecto de
+  carga inicial (estado inicial ya true). El caso E2E comprueba que la
+  relación única persiste tras recarga, también en tarjeta móvil con
+  viewport 390x844 y sin scroll horizontal de toda la página.
+- Hallazgo nuevo del log remoto: en gestión académica del estudiante
+  `StudentSubjectCard` anida el botón de `InfoTooltip` dentro del botón
+  expansor; React emite error de HTML/hidratación. Priorizar siguiente
+  ciclo: separar controles semánticos con test de teclado, tooltip y
+  expansión independiente; luego seguir lint y estados de carga/carrera.
+
+### Entorno local reproducible (sólo datos sintéticos)
+
+Se consiguió PostgreSQL **15.20 real** sin Docker ni permisos de sistema.
+En directorio temporal fuera del proyecto se instaló con npm
+`@embedded-postgres/linux-x64@15.20.0-beta.19` (`--ignore-scripts`), se revisó
+el script incluido `scripts/hydrate-symlinks.js` y se ejecutó sólo para
+recrear enlaces nativos. El binario reporta 15.20. `initdb` en un directorio
+nuevo por ejecución con usuario/password sintético, `--auth=scram-sha-256`,
+`--no-locale -E UTF8`. `LD_LIBRARY_PATH` apunta sólo a `native/lib` para
+los binarios PG. Iniciar `native/bin/postgres` en segundo plano **dentro
+de la misma sesión** con `-h 127.0.0.1 -p 55432 -c unix_socket_directories='' -c dynamic_shared_memory_type=mmap`;
+crear `recedu_e2e` con `pg` conectado al servidor local, usar guard E2E
+con ambas URLs loopback al mismo nombre/puerto y `E2E_DATABASE=1`. Antes
+fallaba unix socket y un proceso daemon entre llamadas desaparecía;
+se solucionó con TCP loopback únicamente y directorio nuevo, no se tocó
+la guarda. Ejecutar `pnpm exec ts-node --project test/e2e/tsconfig.seed.json test/e2e/run-e2e-guard.ts`,
+`pnpm exec prisma generate`, `pnpm exec prisma migrate deploy`, `pnpm run seed:e2e`,
+`pnpm run build`, `NODE_ENV=test node dist/main.js`, `curl -sf .../health/ready`
+y Playwright en esa misma sesión; trap termina ambos procesos. Este ciclo
+local usó fallback en memoria de Redis (sin REDIS_URL), no reproduce
+Redis; CI sí ejecuta Redis 7 real. Chromium 158 de `@sparticuz/chromium`
+con config temporal que conserva proyectos/fixtures/assertions oficiales,
+un worker y vídeo off por falta de ffmpeg. No se altera config oficial,
+ni se suben los envs, binarios o artefactos.
+
+| Verificación | Resultado |
+|---|---|
+| Instalación congelada | exit 0 |
+| Lint archivos tocados (incluyendo docentes) | exit 0 |
+| `tsc --noEmit` frontend | exit 0 |
+| Lint frontend completo | 39 errores, 55 avisos (antes 40/55) |
+| Guard E2E local, migraciones, fixture, build Nest | exit 0 |
+| `/health/ready` local primera ejecución | HTTP 200, ready=true, DB 26 ms |
+| Playwright focalizado con fixture y backend reales, sin mocks | 5/5 (3 logins y 2 flujos), 43s |
+| Repetición focalizada con árbol final y DB nueva | 5/5, 41.8s; readiness 200, DB 32 ms |
+
+Suite completa remota del nuevo HEAD pendiente, no declarar 43/43 hasta
+que finalice. **NO-GO** por lint y revisión de flujos/producción pendiente.
+
+## Ciclo 5 — 2026-12-29, 15:18–15:23 COT
+
+Base: `196f995a3539404c5d145623557e58961c1b5146`. Cambio funcional:
+`123b709fe13811f724119a7b93371f2e68b9abd8`.
+
+[CI #105](https://github.com/teka369/R.E.C-plus/actions/runs/52591391071)
+confirma **43/43 Playwright**, 4/4 Nest E2E, 135/135 integración, 599/599
+unitarias, ambos guards y builds correctos; único job rojo: lint frontend
+39 errores/55 avisos. Se acumularon prioridades nuevas del propietario:
+P0 API/Prisma/PostgreSQL, escalabilidad e **inventario/uso de Redis**;
+P1 valor funcional, UI/UX y tutoriales video/texto/dinámico; P1 medio-alto
+imágenes, logo manzana e introducción 3D; P2 preparación de producción.
+
+### Inventario inicial Redis (código actual)
+
+| Consumidor real | Propósito / hallazgo y acción siguiente |
+|---|---|
+| `AuthModule`, `LoginAttemptsService` | Contador compartido por IP de fallos (900 s, AuthService limita 5). Antes caía a 0 con error Redis y podía quedar sin TTL. Corregido en este ciclo. |
+| `AppModule`, `ThrottlerStorageRedisService` | Limitador global Redis con probe de arranque y fallback memoria. Revisar configuración de reintentos, comportamiento durante caída/reconexión y escalado con dos procesos. |
+| `RedisCacheModule` + `RedisCacheService` | Caché Nest para catálogos `grades/groups/subjects`, periodo activo y estado de institución. Revisar compatibilidad cache-manager 7/Keyv vs store legacy, invalidación `delByPattern`/`keys`, ámbito tenant, races y fallback memoria. Estado de institución cacheado 30 s afecta seguridad: estudiar revocación inmediata después de desactivar. |
+| `RecSocketIoAdapter` | Pub/sub multiinstancia: dos clientes por servidor, sin cierre explícito observado. Probar reconexión/teardown y emisión en dos instancias. |
+
+No se observó uso Redis en auth-session persistida (PostgreSQL mediante
+Prisma), ni se identificó una cola de trabajo Redis en este relevamiento;
+confirmar búsqueda exhaustiva antes de añadir otra infraestructura.
+
+### Corrección P0 del contador de inicio de sesión
+
+Reproducción con Redis 7.4.7 y código original: llave sintética con 5
+fallos sin expiración, `getCount` reporta TTL 0 pero Redis devuelve -1;
+desconectar cliente devuelve `{count:0,ttl:0}`, omitiendo el bloqueo
+compartido. Cambio: scripts Lua atómicos, una sola ida/vuelta tanto para
+lectura como incremento, reparan TTL histórico sin renovar una ventana
+existente. Redis configurado pero inaccesible devuelve 503 en login nuevo
+(fail-closed, no conceder intentos extra por pasar a caché local); si no hay
+Redis configurado se conserva memoria existente. Respuestas inválidas
+también se rechazan. Login de usuario depende de la disponibilidad del
+contador configurado; renovación/sesiones ya emitidas no usan ese contador,
+pero otros consumidores Redis deben auditarse por separado. No modifica
+límite de 5 fallos, duración 900 s ni tracker actual. Cliente con límites de
+conexión/comando de 2500 ms, sin offline queue ni reenvío ambiguo y cierre
+sin bloqueo. Logs no llevan credenciales, tracker o stack de Redis.
+
+Pruebas Redis reales independientes en CI: `REDIS_TEST=1`, URL desechable
+loopback y llaves UUID únicas (sin FLUSHDB/FLUSHALL). `jest-redis.json` más
+paso obligatorio de CI usando mismo Redis 7 del job de integración. Se
+probó atomicidad con 20 incrementos concurrentes en dos clientes, TTL fijo,
+reset, reparación de clave histórica y desconexión con 503 en un cliente
+mientras el otro conserva estado. **No es** prueba de dos procesos Nest,
+reinicio real del servidor o garantía de sólo cinco requests paralelas:
+`AuthService` todavía lee antes de bcrypt e incrementa después; evaluar
+control de concurrencia/anti-bruteforce sin penalizar logins legítimos.
+
+| Verificación | Resultado |
+|---|---|
+| Instalación congelada | exit 0 |
+| Prisma generate y build backend | exit 0 |
+| Lint backend | exit 0 |
+| Unitarias backend | 606/606, 39 suites, exit 0 (7 nuevas) |
+| Redis real 7.4.7, `--experimental-vm-modules`, `--detectOpenHandles` | 2/2, exit 0, sin handles reportados |
+
+Microbenchmark local **sólo contador**, no latencia API ni de producción:
+500 muestras secuenciales por ronda, lectura + incremento con TTL vigente,
+50 calentamiento. Antes 4 comandos TCP / después 2, TTL inicial antes
+5 / después 2; dos rondas en orden alternado. p50/p95/p99 en ms: anterior
+0.2485/0.8012/3.3976, nuevo 0.0987/0.2099/0.4579; segunda ronda anterior
+0.2106/0.3391/0.6107, nuevo 0.1090/0.2677/0.5405. Resultados sintéticos
+variables, no extrapolar a colegios. Se compiló Redis desde el tarball
+oficial `https://download.redis.io/releases/redis-7.4.7.tar.gz` en /tmp,
+`make -j4 MALLOC=libc OPT=-O2 redis-server redis-cli`. Servidor temporal
+`--bind 127.0.0.1 --port 16379 --save '' --appendonly no --protected-mode yes`
+con directorio nuevo, ejecutado junto a pruebas en misma sesión, trap para
+terminar y limpieza sólo de llaves sintéticas. Sin servicios externos.
+
+Siguiente: confirmar nuevo CI, corregir caché/invalidation con pruebas
+Redis y PostgreSQL reales, especialmente estado activo y ámbito tenant;
+retomar botón anidado en gestión académica de estudiante y lint. **NO-GO**
+para producción: faltan revisión de integridad/arquitectura, rendimiento
+bajo carga realista, UX y restantes verificaciones; no se despliega ni
+mergea.
+
+## Ciclo 6 — 29 dic 2026, 16:53 COT — P0 coherencia y autorización
+
+Base exacta `ee72c2816ad12c9d8d1653dd0f63476df913d3c1`. CI #106
+([run](https://github.com/teka369/R.E.C-plus/actions/runs/52606305343)):
+6/7 jobs exitosos; 135/135 integración, 2/2 Redis real, Nest E2E 4/4,
+Playwright 43/43, unitarias y guards verdes; build frontend verde,
+lint frontend sigue rojo. Esta iteración no lo oculta.
+
+### Redis/caché legacy: reproducción ejecutada (no hipótesis)
+
+Con Node 26, Nest cache-manager 12.0.5, cache-manager 7.2.8 y Redis
+7.4.7 desechable en loopback 6379, se ejecutó la misma fábrica real
+`createCacheManager().useFactory({store: await redisStore({url}), ttl:300000})`
+dos veces. La URL sintética apuntaba a 16379; el cliente legado
+conectó a 6379 (opción `url` ignorada). Al escribir una llave UUID
+en caché A: A devuelve valor, caché B devuelve miss, Redis EXISTS=0;
+`stores[0].store.constructor.name` = Map, `typeof stores[0].keys` =
+undefined. Al ejecutar los dos `onApplicationShutdown`, cliente legacy
+sigue ready; se desconectó explícitamente en el probe. Esto confirma
+que la supuesta caché compartida en realidad es memoria, que
+`delByPattern` no invalida, y que se abre una conexión inútil con host/port
+potencialmente erróneos. No se usó ningún servicio externo.
+Fuente: [documentación oficial NestJS de caché](https://docs.nestjs.com/techniques/caching)
+y código exacto instalado en `cache.providers.js` (usa `options.stores`,
+no `options.store`). No basta cambiar el nombre a stores: Keyv no
+acepta automáticamente la interfaz legacy y no resuelve invalidación,
+consistencia ni cierre.
+
+### Dos estados críticos salen de caché; cookie y Bearer alineados
+
+Reproducción HTTP contra Nest y PostgreSQL 15.20 reales, dos
+instituciones/usuarios sintéticos, ambas URLs guardadas en loopback,
+47 migraciones aplicadas desde cero. Se añadieron 3 regresiones y se
+ejecutaron ANTES del cambio: 3 fallaron, 13 restantes pasaron:
+- Token aceptado de A, institución desactivada desde otro cliente,
+  siguiente /users/me devolvió 200 en vez de 401. Es el fallo
+  independiente del guard: en producción JwtStrategy además revisa
+  institución contra DB; en NODE_ENV=test esa validación está omitida
+  (deuda de cobertura), no afirmar que todo endpoint prod permitió acceso.
+- Cookie válida de A con header de institución B devolvió 200, en lugar
+  de 403: el guard global sólo extraía Bearer mientras Passport extrae
+  cookie primero; con ambos podía verificar un actor distinto.
+- Período activo leído, nombre modificado por otro cliente, la siguiente
+  consulta devolvió el nombre antiguo (TTL nominal 300s); debe devolver
+  nuevo nombre, y 404 al cerrar. Otra institución no obtiene el período.
+
+Se retira únicamente la caché de estado activo institucional y período
+activo; PostgreSQL es fuente de verdad para estos flujos. Ya no se
+dependen de invalidaciones tras escritura o de Redis disponible; no
+se elimina el cache de catálogos aún. Se conserva la revocación de
+sesiones existente, la consulta de estado por PK y el scope académico.
+Guard consume la misma función de extracción que JwtStrategy,
+incluida precedencia cookie > Bearer. No se cambia política de roles,
+ni se debilita autenticación ni se migran datos. Pendiente comprobar
+revalidación de JWT en entorno equivalente a producción, y reducir la
+consulta de institución duplicada por el guard y JwtStrategy de manera
+segura (sin reintroducir TTL). La activación concurrente de períodos
+también requiere auditoría aparte: AcademicService cierra/abre con dos
+operaciones no atómicas y el scope de SUPER_ADMIN puede ser global;
+InstitutionsService tiene otra implementación y createPeriod crea
+ACTIVE directamente; revisar la invariante y reglas de períodos por
+tipo antes de proponer constraint o migración.
+
+**Coste explícito:** antes un hit de memoria evitaba consultas; ahora
+una lectura PostgreSQL por comprobación de estado y período. Medición
+sintética con 1000 instituciones y 5000 períodos (un activo por
+institución), índices existentes de la migración, ANALYZE y consultas
+lectura EXPLAIN (ANALYZE, BUFFERS). 1000 consultas por caso, 50
+calentamiento, concurrencia 8, PrismaPg local, sin HTTP:
+- Institución: Index Scan Institution_pkey, filtro deletedAt, 3
+  buffers hit, ejecución SQL 0.016ms en una muestra. Prisma p50/p95/p99
+  3.33/7.77/8.47ms, 2141 consultas/s.
+- Período: Index Scan AcademicPeriod_institutionId_estado_idx, sort de
+  una fila, 3 buffers hit, ejecución SQL 0.028ms. Prisma p50/p95/p99
+  5.10/11.11/16.43ms, 1355 consultas/s.
+No es latencia de API ni de producción; no se añade índice a ciegas.
+Referencia [PostgreSQL 15 EXPLAIN](https://www.postgresql.org/docs/15/sql-explain.html).
+
+Siguiente P0 Redis: reemplazar/remover con evidencia caché restante de
+catálogos. `grades` incluye groups, `groups` incluye grade y
+GroupSubject; cambios en uno no invalidan otros, ni todas las rutas de
+asignación invalidan. También hay caché global de SUPER_ADMIN,
+paginación sin orderBy y TTL 600s. No introducir KEYS ni caché de
+autorizaciones; comparar coste de consultas reales, coherencia con dos
+instancias y fallos, elegir si hace falta cache compartida, remover
+dependencia legacy y sus handles si resulta innecesaria. Revisar
+throttler y Socket.IO luego; intercalar lint/UX y flujos.
+
+Verificación local final con la misma PostgreSQL desechable y guard:
+`pnpm run test:integration` 138/138, 10 suites, exit 0 (las tres
+regresiones HTTP pasan); `pnpm run test:unit --runInBand` 606/606,
+39 suites, exit 0; `pnpm run lint` backend exit 0 con max-warnings=0;
+`pnpm run build` backend Prisma generate + Nest exit 0. Instalación
+frozen lockfile exit 0; no cambios de dependencias o migración. No
+se repitió Playwright completo local en esta iteración backend; el
+siguiente CI de PR verificará E2E/Redis. Pendiente lint frontend
+(39 errores en el último baseline), y restantes tareas P0/P1/P2.
+**NO-GO** por ahora; rama aislada, sin merge ni despliegue.
+
+## Ciclo 7 — 29 dic 2026, 18:23 COT — P0 catálogos / Redis
+
+Base `feafc70ebcce5ec9a1e9a1720d9ab5ef6e92b6a7`. CI #107
+([run](https://github.com/teka369/R.E.C-plus/actions/runs/52622919564))
+confirmó 606/606 unitarias, 138/138 integración, 2/2 Redis real,
+4/4 Nest E2E y 43/43 Playwright, ambos guards, lint y build backend,
+build frontend. Sólo lint frontend sigue fallando.
+
+### Reproducciones y decisión de arquitectura
+
+En el ciclo 6 se comprobó que la caché supuestamente Redis es Map
+local, la invalidación no tiene implementación funcional y el cliente
+legacy abre una conexión innecesaria. Ahora, tres nuevas regresiones
+HTTP de negocio en PostgreSQL y Nest reales (antes de modificar
+código, **3/3 fallaron**):
+- Secretaría crea grupo después de consultar grados; el listado de
+  grados seguía con groups vacío.
+- Docente lee grupos, secretaría renombra su grado y la siguiente
+  lectura docente seguía con nombre anterior.
+- Secretaría consulta página 1 de materias, crea otra y el conteo
+  seguía 1 en vez de 2; la regresión cubre también página 2,
+  soft-delete y exclusión de materia de otra institución.
+
+Se elimina **sólo** la caché académica legacy restante de grades,
+groups y subjects, no Redis de autenticación/throttling/pub-sub.
+Catálogos se consultan por institución (SUPER_ADMIN conserva su
+scope), mismo contrato paginado e includes, orden explícito id ASC
+para páginas deterministas ante datos estables. No usar un cache
+compartido mal invalidado: estas relaciones son mutables y se
+escriben por múltiples rutas. Se quitan el módulo/servicio sin
+consumidores, 3 dependencias directas deprecated/compatibilidad y
+sus transitivas exclusivamente usadas; ioredis 6.1.0 se conserva,
+se elimina la segunda versión ioredis 5.11.1 arrastrada por el store
+legacy. Sin cambio de schema o endpoint, sin usar SCAN/KEYS ni
+operaciones sobre Redis externo. No afirmar que esto mejora la
+latencia de un cache hit: cada consulta fresca paga el trabajo
+PostgreSQL que antes se evitaba al servir información obsoleta.
+
+### Medición reproducida local (no tráfico real)
+
+PostgreSQL 15.20 desechable (guard obligatorio, 47 migraciones),
+100 instituciones, 1200 grados, 3600 grupos, 3000 materias y
+36000 relaciones, ANALYZE de las tablas. Por catálogo, 300 muestras
+con 8 concurrentes, 20 calentamiento, página de 20 filas,
+PrismaPg, mismos includes + count en paralelo. Original miss
+sin orderBy vs consulta nueva ordenada, ms p50/p95/p99 y
+operaciones/s:
+| Catálogo | Miss anterior (ms; op/s) | Nueva fresca (ms; op/s) |
+|---|---|---|
+| Grados | 8.65/18.76/47.49; 797 | 7.02/12.98/17.32; 1017 |
+| Grupos | 13.39/20.93/24.94; 556 | 13.30/22.36/24.95; 545 |
+| Materias | 3.52/8.16/10.65; 1885 | 3.49/6.69/8.05; 2038 |
+
+Resultados de una ronda, locales, sin HTTP ni sobrecarga de auth;
+no conclusiones de mejora absoluta, no comparan cache hit.
+El orden no introduce penalización importante observable en esta
+muestra, aunque se incrementa carga por hits eliminados. Primero
+medir carga representativa, revisar número de requests y volumen de
+respuestas antes de reintroducir caché; para estos catálogos priorizar
+consistencia y optimizar consulta/uso frontend. Paginación offset
+no promete snapshot de cambios concurrentes entre páginas.
+
+Hallazgo P1 adicional **verificado en código**, pendiente prueba y
+corrección siguiente: `r.e.c-frontend/lib/academicApi.ts` en
+listGrades/listGroups/listSubjects descarta meta y no pide página ni
+limit (backend default 20). Secretarías docentes y estudiantes
+pueden no ver el grupo/materia #21, especialmente horarios,
+asignaciones y materiales. Asegurar acceso a todo el catálogo con
+paginación real, no romper selects ni contar sólo primera página;
+probar con >20 y >100 registros, medir carga y evitar fetching
+descontrolado. Intercalar con lint y UX. Redis pendiente:
+throttler global y Socket.IO multiinstancia; el contador de login
+con Lua se mantiene. Se conservan todas las prioridades de diseño,
+flujos, tutoriales y arquitectura.
+
+### Verificación final local
+
+- Instalación inicial tuvo interrupción transitoria de red; segundo
+  intento con network-concurrency=8 completó lock congelado.
+  `pnpm --filter r.e.c-backend remove @nestjs/cache-manager cache-manager cache-manager-ioredis-yet --prefer-offline --lockfile-only`
+  generó diff de lockfile exclusivamente de eliminación; instalación
+  congelada posterior offline exit 0. `pnpm why ioredis`: sólo 6.1.0;
+  `pnpm why cache-manager`: sin consumidor.
+- Integración con DB real: **141/141**, 10 suites, exit 0: las tres
+  regresiones nuevas pasan sin cambiar permisos, guardas o fixtures.
+- Unitarias oficiales **596/596**, 37 suites, exit 0; 10 tests menos
+  porque se retiraron exclusivamente los dos archivos de tests del
+  módulo y servicio que ya no existen. Las pruebas de negocio se
+  conservan; expectativas de caché se sustituyen por lectura fresca,
+  orden y alcance, no se ocultan fallos.
+- Adicionalmente el spec académico legacy de src, fuera de testMatch
+  oficial, ejecutado explícitamente: 19/19, exit 0.
+- Redis real 7.4.7 (sólo loopback, REDIS_TEST=1): 2/2, exit 0,
+  detectOpenHandles sin pendientes. El rate limit de login conserva
+  su comportamiento tras retirar dependencias legacy.
+- Build Prisma + Nest exit 0; lint backend exit 0 tras ajustar formato.
+  No se repitió Playwright local; se verificará en CI. NO-GO para
+  producción hasta resolver los demás bloques; no merge/despliegue.
+
+## Ciclo 8 — 29 dic 2026, 19:23 COT — P0 frontend / catálogos
+
+Base `66bd5193a84f71d4fa0bedd7004585a0f0e713fa`. [CI #108](https://github.com/teka369/R.E.C-plus/actions/runs/52637218162):
+596/596 unit, 141/141 integración, 2/2 Redis, 4/4 Nest E2E,
+43/43 Playwright; guards, lint/build backend y build frontend
+verdes; lint frontend sigue rojo.
+
+### Defecto visible y corrección
+
+La API ya paginaba correctamente, pero las tres funciones
+`listGrades/listGroups/listSubjects` devolvían sólo `data` de
+la página por defecto (20), sin leer meta. Antes del cambio:
+una institución sintética separada de fixtures anteriores con
+105 grupos y 105 materias, en navegador Chromium real y
+PostgreSQL/Nest/BFF reales, mostraba **1 grado, 20 grupos,
+20 materias**. La prueba falló esperando 105, con error-context
+y captura. El colegio no podía seleccionar los 85 restantes.
+
+Nueva función compartida `collectCatalogPages` y adaptador
+`listCatalog`, reutilizados en los tres métodos. Conserva
+contrato de array para todos los consumidores (no duplicar
+la lógica en 20+ llamadas de pantalla), pide hasta 100 filas
+por solicitud (máximo API), secuencialmente y acotado al
+total de páginas inicial, valida metadatos/longitud/IDs
+duplicados, interrumpe ante fallo o cambio de total; no
+entrega datos parciales. No se aumentan límites de API ni
+permisos. Paginación offset no es snapshot, y cambios
+concurrentes con igual conteo podrían no ser detectables:
+considerar búsqueda/paginación de servidor para catálogos
+muy grandes. En Secretaría/Grupos y estructura se espera el
+resultado completo, se muestra carga, error y reintento
+en vez de una estructura vacía/parcial. AbortController
+cancela peticiones previas cuando se desmonta o se reintenta.
+El método de usuarios acepta signal sin modificar todavía
+su paginación. Gramática de contadores en singular.
+
+Medición de peticiones: 105 filas se recuperan en **2**
+peticiones por catálogo (100 + 5, verificadas en navegador
+para grupos/materias); de usar páginas de 20 serían 6.
+Antes sólo una petición incompleta; no comparar su coste
+como si entregara igual funcionalidad. Para 0, 20, 21, 100
+filas, una solicitud; pruebas incluyen 105, duplicados,
+cambios concurrentes de conteo, fallo de próxima página y
+cancelación. No afirmar mejora de latencia/LCP aún.
+En prueba real se selecciona grupo y materia #105,
+se verifica habilitación de asignación e inexistencia de
+nombres de otra institución; a 390 px sin overflow horizontal.
+Otra prueba falla página 2 HTTP 503, comprueba que no
+se renderiza formulario parcial y reintenta con éxito.
+10/10 pruebas nuevas (2 browser reales y 8 recolector,
+sin mockear caso principal). Seed aparte, guard E2E
+y PostgreSQL desechable recedu_e2e; nunca datos reales.
+Chromium local alternativo 158.0.1, config temporal sólo
+ejecutable y vídeo desactivado por herramientas no
+disponibles; CI mantiene configuración oficial.
+
+### Inventario inicial de actualización razonada (P0)
+
+Consultado 29 dic por `npm view <paquete> dist-tags.latest`
+(registro npm oficial), lock congelado actual y
+[índice oficial de Node](https://nodejs.org/dist/index.json).
+No aplicar versiones sólo por número mayor:
+| Herramienta | Actual instalado/lock | Latest observado / decisión inicial |
+|---|---|---|
+| Node | 26.15.1 Lithium LTS | latest 27.0.0-alpha.0.5.0; mantener LTS (es último LTS en índice) |
+| npm | 11.21.3 incluido en Node LTS | 12.2.3, no cambiar a ciegas: proyecto usa pnpm |
+| pnpm | 12.25.1 | 12.31.0, candidato con validación de lock/CI |
+| Prisma CLI/client/adapter-pg | 7.10.1 los tres | CLI 8.0.1; client/adapter latest 7.10.1 y solicitar 8.0.1 devuelve E404; mantener alineados 7.10.1 |
+| pg | 8.23.1 | 8.23.1, mantener |
+| Next | 16.4.6 | 16.5.3, candidato junto a eslint-config-next |
+| React/React DOM | 19.3.1 | 19.3.1, mantener |
+| Nest common/core | 12.6.3 | 12.8.0, evaluar familia de paquetes y peers |
+| TypeScript | 6.0.3 | 7.1.2; parser/typescript-eslint lock exige <6.1.0; no actualizar sin compatibilidad |
+| ioredis | 6.1.0 | 6.2.0, evaluar integración Redis |
+| axios | 1.21.1 | 1.23.0, candidato: revisar changelog/advisories y BFF/auth |
+
+Esto es inventario, no auditoría de CVEs completa. npm
+registry muestra versiones disparejas Prisma; no inferir
+compatibilidad ni migrar CLI sola. Next 16.5.3 declara Node
+>=20.9 y peer React 19 compatible; revisar notas de release,
+otros peers, vulnerabilidades y baseline antes de actualizar.
+No se modificaron dependencias en este ciclo. Próxima
+unidad razonable: revisar advisories, pin/update un grupo
+compatible (pnpm/axios/Next/etc), sin mezclar refactors y
+upgrades mayores.
+
+Hallazgo relacionado aún pendiente: `usersApi.list` también
+descarta meta; afecta conteos de dashboard, estudiantes,
+docentes y registro masivo. Evaluar paginación real y listas
+de selección/búsqueda, orden estable de backend; evitar
+descargar todos los usuarios para contar. Continuar lint
+frontend, arquitectura, Redis y prioridades acumuladas.
+
+Verificación local: instalación frozen lock exit 0; guard,
+Prisma generate, 47 migrations, seed y build backend exit 0;
+10/10 Playwright/regresiones en 26.6s, TypeScript frontend
+exit 0, lint de archivos tocados (API, helper, page, usuarios,
+fixture y test) exit 0, build frontend exit 0. Lint completo
+frontend sigue **39 errores / 55 avisos**, sin errores nuevos
+en archivos modificados. El CI de la nueva revisión verificará
+los restantes E2E/roles. NO-GO; sin merge ni despliegue.
+
+## Ciclo 9 — 29 dic 2026, 20:23 COT — P0 plano de control y períodos
+
+Base: `de68ee76d2152943af8c2a9bc915020d6ba6e352`.
+CI #109 de esa base: 596 unitarias, 141 integración, 2
+Redis, 4 Nest E2E y 53 Playwright verdes, ambos guards,
+backend lint/build y frontend build verdes; lint frontend
+sigue rojo (39 errores conocidos).
+
+### Hallazgos comprobados y correcciones
+
+El controlador `/institutions` sí exige SUPER_ADMIN; el
+rol Secretaría no accede (403), una pareja colegio/período
+incompatible devuelve 404 y Docente no activa (403).
+No confundir eso con aislamiento completo: la API académica
+permitía al SUPER_ADMIN ejecutar `updateMany` con alcance
+global. Reproducción HTTP con dos colegios en PostgreSQL
+real 15.20: al activar un período de A, B perdió su activo.
+Crear período activo desde la API de plataforma dejaba el
+anterior activo. Ocho activaciones concurrentes alternadas
+entre las dos APIs dejaron 2 períodos activos donde debe
+haber sólo 1. Baseline dirigido: 3 fallos, 1 control pasó.
+
+Unifiqué ambas activaciones en
+`common/academic-period-activation.ts`. El alcance sale
+del colegio propietario del período autorizado, jamás de
+un scope global. Cada transición usa transacción Read
+Committed con bloqueo de fila de Institution por ID
+(`FOR NO KEY UPDATE` parametrizado, no tabla global).
+Se comprueba pertenencia dentro de la transacción, se
+cierran únicamente otros activos del mismo colegio y se
+activa el destino; también se usa el bloqueo al crear
+un período activo desde plataforma. Se conserva el contrato
+explícito de UI "Crear periodo activo", sin cambiar DRAFT
+de Secretaría. Se informa en la UI que el anterior se
+cierra; fechaCierre conserva su semántica previa.
+El lock serializa también cuando no hay período activo;
+a diferencia de un lock de períodos, existe una fila
+estable por institución. No se vende como aceleración:
+añade una consulta/bloqueo en escritura administrativa
+poco frecuente para preservar integridad, no en lecturas.
+No se desplaza esta responsabilidad a Redis. Fuentes:
+[PostgreSQL 15: row locks](https://www.postgresql.org/docs/15/explicit-locking.html),
+[Read Committed](https://www.postgresql.org/docs/15/transaction-iso.html),
+[OWASP: Multi-Tenant Security](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
+
+### Verificación
+
+- Guard E2E, Prisma generate y 47 migraciones desde cero
+  en recedu_e2e desechable: exit 0. Nunca datos reales.
+- Antes: 3/4 pruebas HTTP nuevas fallaron (efectos anteriores).
+  Después: 4/4 iniciales pasaron (7.573 s), incluyendo
+  ocho activaciones concurrentes con 200 y un solo activo.
+  Quinto caso verifica creación contra activación concurrente
+  y rollback al fallar creación por enum inválido; las cinco
+  están incluidas en la suite completa: **146/146 integración,
+  10/10 suites, 203.774 s**, exit 0. Otro colegio no alterado.
+- **596/596 unitarias, 37 suites**, exit 0. Tres tests del
+  guard dependían implícitamente de DATABASE_DIRECT_URL
+  externa; ahora pasan localDirect explícita, sin relajar
+  validación ni alterar guard productivo. Lint backend exit 0,
+  build exit 0, TypeScript frontend exit 0; el archivo de
+  superadmin aún tiene 2 errores de efecto/paginación
+  preexistentes (líneas 301 y 306 sin modificar). No se
+  ejecutó navegador en este ciclo; CI verificará los E2E.
+- No migración: la garantía cubre las rutas de aplicación
+  auditadas, no escrituras directas ni scripts externos;
+  evaluar índice único parcial en PostgreSQL tras inventario
+  de duplicados históricos y plan de saneamiento reversible,
+  sin cerrar/borrar datos reales automáticamente. No cambiar
+  política existente de período activo singular por tipo
+  sin investigación adicional de necesidades escolares.
+
+### Siguiente trabajo P0
+
+El superadmin aún requiere auditoría de mínimo privilegio:
+`/academic` contiene otras lecturas/escrituras globales
+para SUPER_ADMIN; revisar uso real antes de dividir plano
+de control y académico. Hallazgo estático adicional:
+`UsersService.create` comprueba maxUsers mediante count
+antes de bcrypt y create sin transacción/lock; probable
+carrera concurrente, reproducir antes de corregir. Revisar
+también alta masiva/cambios de rol, límites, suspensión
+(`InstitutionsService.update` separa estado y revocación
+de sesiones, consulta IDs), reactivación, eliminación,
+auditoría y UI superadmin. La eliminación actual incluye
+cascadas manuales y búsqueda de ofertas después de borrarlas;
+no ejecutar en datos reales. No declarar integración
+completa del rol todavía. PR #4 sigue borrador, NO-GO.
+
+## Ciclo 10 — 29 dic 2026, 21:23 COT — P0 capacidad de usuarios por colegio
+
+Base `5245b2a4651ca24a7963dc0c6a46921db4e56fd6`.
+[CI #110](https://github.com/teka369/R.E.C-plus/actions/runs/52654392458)
+de esa base confirmó 146 integración, 596 unitarias,
+2 Redis, 53 Playwright, 4 Nest E2E, ambos guards, lint
+backend y builds verdes. Único job rojo: lint frontend
+con los mismos 39 errores y 55 avisos de #109.
+
+### Reproducción y corrección
+
+La cuota maxUsers definida por el superadmin excluye
+SECRETARIA (regla existente, coherente con usersCount
+en InstitutionsService). No era un límite fiable:
+- 5 altas individuales concurrentes con 1 cupo: 2 HTTP
+  201, 3 HTTP 400. Se excedía el límite.
+- Alta masiva no consultaba la cuota en absoluto: 3/3
+  filas aceptadas, aunque sólo cabía una de las dos
+  contables (una secretaria está exenta).
+- Convertir una secretaria a docente con colegio lleno
+  devolvía 200: la edición tampoco validaba capacidad.
+- Alta individual contra lote concurrente: 3 nuevos
+  registros contables para 1 cupo.
+
+4/4 regresiones HTTP fallaron con la base. Unifiqué
+`bulkCreate` en `create`: elimina duplicación de generación
+de credencial, normalización, hash, roles y escritura;
+mantiene respuesta por fila, éxito parcial y clave
+temporal sólo cuando corresponde. Reutilizo bloqueo de
+fila de Institution del ciclo 9, extraído a
+`common/institution-lock.ts`, para serializar consumo de
+cupos. Conteo y alta/escritura se hacen dentro de una
+transacción Read Committed, con lock por colegio, no
+global. Una edición que pasa de exenta a contable o
+traslada usuario contable a otro colegio valida destino;
+bloqueo de fila User antes de leer rol/tenant evita
+editar sobre estado obsoleto. Edición de nombre/rol ya
+contable en el mismo colegio no consume cupo. El
+provisionamiento de secretarías conserva su exención.
+
+El hash bcrypt se hace fuera del lock. Para evitar CPU
+innecesaria al alcanzar cuota (lotes de hasta 200), se
+añade precheck de lectura de límite y conteo relacional
+antes del hash; el test unitario constata cero hashes
+ni transacciones cuando ya está lleno. Un precheck
+positivo jamás autoriza la escritura sin comprobación
+atómica. Coste: una lectura adicional en altas exitosas
+para permitir rechazo rápido y mantener locks breves.
+En fixture local de 3 filas una solicitud bulk tardó
+1097 ms antes (aceptaba 3 erróneamente), 1273 ms en la
+primera solución y 783 ms con precheck (2 aceptadas,
+1 rechazada); lote concurrente 1118/1111/632 ms.
+Muestras únicas/no comparables por trabajo diferente;
+no afirmar p95 ni mejora general. El mérito es integridad
+y evitar bcrypt innecesario, no acelerar hash.
+No se altera schema, niveles de permisos ni política
+de facturación; una reducción administrativa por debajo
+del uso existente no borra usuarios, sólo impide nuevas
+altas contables. Escrituras externas/directas no cubiertas.
+
+### Evidencia de verificación
+
+- Instalación frozen lock; guard E2E y 47 migraciones
+  desde cero en dos PostgreSQL 15.20 desechables,
+  sin acceder a datos reales.
+- Dirigidas finales: **6/6 HTTP** (16.036 s).
+  Cinco solicitudes individuales compiten por un cupo,
+  sólo una 201; alta masiva con exenta y error parcial;
+  cambio de rol/traslado a lleno rechazado; dos cambios
+  concurrentes disputan un cupo, sólo uno 200; alta
+  fallida por duplicado no consume cupo y liberar uno
+  permite alta; lote contra alta individual. Segundo
+  colegio permanece aislado o cambia sólo por traslado
+  autorizado explícito. No es prueba de dos instancias
+  separadas, aunque el lock se aplica en PostgreSQL.
+- Suite completa final: **152/152 integración, 10 suites**,
+  177.985 s, exit 0. La primera solución también pasó
+  la suite completa (152/152); se repitió desde cero
+  después del precheck para verificar la versión exacta.
+- **597/597 unitarias, 37 suites**, y 17/17 del spec
+  histórico users.service ejecutado aparte; lint y
+  build backend exit 0. No se modificó frontend.
+
+### Siguiente trabajo
+
+P0 superadmin: auditoría de suspensión/revocación;
+`InstitutionsService.update` cambia activa y revoca en
+pasos distintos. JwtStrategy sólo compara institución
+si user.institutionId truthy (hipótesis de token obsoleto
+al quedar null, probar comportamiento normal fuera de
+bypass de test); revisar rotación concurrente de refresh
+y sesiones anteriores tras reactivar. Mover cuentas con
+vínculos académicos puede dejar relaciones del colegio
+anterior: verificar y definir transición que no mezcle
+datos, no permitir purga automática. Revisar validación
+por fila del DTO en bulk y alcance de PATCH /users/me
+(orden ruta/roles), no asumir vulnerabilidades sin pruebas.
+P1 frontend: después de esta auditoría, enfocar los
+listados Materiales Docente/Estudiante: 10 de 39 errores,
+duplican inicialización URL/localStorage, persistencia,
+reset/clamp página y vista. Reproducir precedencia de URL
+vs almacenamiento y preservar filtro de grupo docente;
+refactor compartido específico, con pruebas de navegación.
+Fuentes técnicas para lock: PostgreSQL 15
+[explicit locking](https://www.postgresql.org/docs/15/explicit-locking.html)
+y [Read Committed](https://www.postgresql.org/docs/15/transaction-iso.html).
+
+## Ciclo 11 — 29 dic 2026, 22:23 COT — P0 suspensión y sesiones
+
+Base `ac076e3ad5beacee4cdc6f30343fde56bf7955d4`.
+[CI #111](https://github.com/teka369/R.E.C-plus/actions/runs/52663208581):
+597 unitarias, 152 integración, 2 Redis, 53 Playwright,
+4 Nest E2E y guards/backend verdes. Lint frontend único
+job rojo, 39 errores y 55 avisos.
+
+### Reproducción
+
+Con HTTP real sobre PostgreSQL 15.20 desechable:
+1. Cuatro refresh concurrentes con el MISMO token:
+   3 HTTP 201, 1 HTTP 401. Se creaban sucesores múltiples.
+2. Trigger temporal de QA en AuthSession provocó un error
+   de escritura durante suspensión. Respuesta de error,
+   pero el colegio quedó inactivo (estado y revocación
+   no atómicos).
+3. Repetir suspensión de colegio ya inactivo con una
+   sesión pendiente (simula suspensión anterior parcial):
+   dejó 1 sesión activa. Tras reactivación podía renovarse.
+4. Login/refresh simultáneos con suspensión: quedaron 2
+   sesiones activas a pesar de la suspensión exitosa.
+4/4 regresiones fallaron antes del cambio. No se usó
+ningún colegio real ni token real.
+
+### Corrección
+
+La emisión de sesión (login y refresh) prepara hash y
+firmas fuera de la transacción, luego bloquea la fila
+del usuario y revalida rol, institución, email, hash
+actual, cambio de contraseña y borrado lógico. Reutiliza
+lock de colegio con modalidad **FOR SHARE** para permitir
+emisiones de diferentes usuarios en paralelo mientras
+excluye modificación de estado. El superadmin de
+plataforma sin institución no espera por un colegio; un
+SUPER_ADMIN indebidamente asociado a colegio inactivo no
+puede iniciar sesión (antes login/refresh y JwtStrategy
+eran inconsistentes; pruebas distinguen rol global).
+Login preserva mustChangePassword de la cuenta real.
+
+Refresh crea un sucesor y consume condicionalmente
+la sesión anterior no revocada/no vencida en la misma
+transacción. Si falla la condición, rollback elimina el
+sucesor; no devolver tokens de sesiones huérfanas. No se
+introduce grace period ni se devuelve el sucesor a
+quien reusa el token. Evitar afirmar cumplimiento OAuth
+completo: REC tiene autenticación propia; las referencias
+[RFC 9700 §4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)
+y [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
+orientan uso único y revocación efectiva.
+
+Suspender/inactivar ahora cambia estado y revoca sesiones
+en una transacción, con lock exclusivo por colegio
+compatible con la política de cuotas/períodos. Si falla
+revocación, se revierte estado. Revocar aun si ya está
+inactivo (idempotencia y reparación); updateMany filtra
+por relación User.institutionId, no materializa IDs.
+Antes: lectura colegio + conteo + update + lista IDs +
+updateMany + conteo (6 operaciones Prisma). Ahora: lock,
+update, updateMany, conteo (4, más control transaccional).
+No es medición de latencia/throughput. Login/refresh
+añaden dos lecturas acotadas para integridad; bcrypt
+permanece fuera del lock. No migraciones ni infra.
+
+### Verificación
+
+Guard E2E, Prisma generate, 47 migrations exit 0.
+4/4 regresiones iniciales pasaron tras corrección
+(8.967 s). Trigger de fallo se retiró en finally.
+Añadido quinto control: suspensión de A no revoca
+sesiones de B ni administrador global. La suite completa
+verificó también el lock compartido final: **157/157
+integración, 10 suites, 233.542 s**, exit 0.
+597/597 unitarias, 37 suites, backend lint/build exit 0.
+18/18 del spec histórico de auth separado, actualizado
+mock de ConfigService y contrato de transacciones.
+Sin cambio frontend ni navegador este ciclo.
+
+### Riesgos P0 antes de producción / siguiente paso
+
+- **No confundir revocación de refresh con access JWT.**
+  Los access tokens ya emitidos tienen vigencia propia;
+  el guard de institución bloquea durante inactivación,
+  pero reactivación antes de expiración puede hacer
+  válido uno antiguo. Reproducir y diseñar invalidación
+  de sesión/generación sin romper refresh ni multi-tab;
+  JwtStrategy compara tenant sólo si actual truthy.
+- La rotación de un solo uso expone una carrera existente
+  en BFF: tanto `/api/auth/refresh` como GET
+  `/api/auth/session` intentan refresh y borran cookies
+  al fallar; Axios single-flight sólo dentro de un tab.
+  Un loser concurrente podría borrar cookies nuevas del
+  ganador. Priorizar ahora regresión real multi-tab,
+  manejo de respuesta 401/502 y coordinación robusta
+  sin permitir reuso del token ni caché de secretos en
+  Redis; no declarar release-ready mientras siga.
+- Logout en paralelo con rotación, WebSockets existentes,
+  estado de sesión después de cambio de rol/tenant,
+  familia de tokens y replay, auditoría, validación JWT
+  en producción vs bypass test, siguen pendientes.
+- Riesgo de herramientas: integration setup actual usa
+  DATABASE_URL_TEST o DATABASE_URL sin el guard E2E
+  antes de TRUNCATE. Nuestra ejecución sí validó ambas
+  URLs loopback y flag. Endurecer guard para integración
+  y CI recedu_test antes de futuras migraciones/tests.
+- Tras cerrar estos P0, atacar Materiales (10 lint)
+  y usuarios paginados, además de prioridades de UI,
+  investigación funcional, logo y 3D. NO-GO; PR borrador.
+
+## Ciclo 12 — 29 dic 2026, 23:23 COT — P0 renovación en navegador/BFF
+
+Base `be333fafe0a8eacfa452b85396d348d1f3af6ff0`.
+[CI #112](https://github.com/teka369/R.E.C-plus/actions/runs/52672064838)
+confirmó 157 integración, 597 unitarias, 2 Redis,
+53 Playwright, 4 Nest E2E, guards/backend/builds verdes.
+Sólo lint frontend rojo: mismos 39 errores/55 avisos.
+
+### Reproducción real
+
+Chromium, Next BFF, Nest y PostgreSQL 15.20 local
+con fixture oficial y guard E2E (47 migrations, seed):
+3/3 regresiones fallaron antes del cambio.
+- Dos POST de refresh con las mismas cookies: 200/401
+  (backend ya garantiza uso único), pero la respuesta 401
+  ordenaba borrar cuatro cookies y podía destruir la
+  sesión ganadora, según el orden de llegada.
+- GET /api/auth/session?socket=1 sin access cookie
+  consumía refresh, devolvía ok:true y modificaba cookies.
+- Dos pestañas con la misma sesión y access cookie
+  ausente, al montar AuthProvider, perdieron sesión:
+  consulta no volvió a ok en 20s. Se observó el efecto
+  completo en navegador, no sólo un mock.
+
+### Corrección y diseño
+
+- GET session ahora es consulta no mutante (no-store);
+  responde si requiere renovación y si hay refresh cookie.
+  Sólo POST /refresh rota. Elimina toda la segunda
+  implementación server-side de renovación; AuthContext,
+  SocketContext y Axios comparten `lib/client-session.ts`.
+- Web Locks por origen (HTTPS/loopback), exclusión para
+  mutaciones de login, refresh y logout local, y
+  single-flight dentro de cada tab. Se reconsulta el estado
+  después de adquirir el lock: si otra pestaña renovó, se
+  usa cookie actual, no se emite otro refresh.
+  [W3C Web Locks](https://www.w3.org/TR/web-locks/)
+  permite coordinar pestañas de un mismo origen y libera el
+  lock al terminar. No dependencia nueva. Fallback sin
+  Web Locks: cola por tab, verificación acotada de si otra
+  ganó y sin borrar cookies en un error. No afirmar
+  exclusión cross-tab absoluta en navegadores sin soporte.
+- Cookie httpOnly de revisión aleatoria (familia de login
+  + versión de rotación), NO es credencial ni se deriva de
+  tokens. Sirve sólo para detectar cambio de sesión;
+  ningún secreto en localStorage, BroadcastChannel o Redis,
+  ni caché server-side de tokens ganadores. No se devuelve
+  un sucesor de refresh a solicitudes perdedoras. El
+  backend conserva su garantía de consumo único.
+- `session-cookies.ts` centraliza escritura y limpieza,
+  conserva SameSite y Secure. Login sin refresh elimina
+  refresh anterior para no heredar otra cuenta.
+- Error de renovación NO envía Set-Cookie que limpie la
+  sesión, ni en 401, ni 429, ni 502. 429 conserva
+  Retry-After, error temporal no manda al login. Rechazo
+  definitivo permite volver a autenticarse mediante
+  `?reauth=1` sin borrar cookies que otra pestaña pudo
+  renovar. El proxy sólo permite mostrar el formulario
+  público, no autoriza el acceso a datos. Login explícito
+  reemplaza cookies. Límite de espera de peticiones y lock;
+  abort controller compatible con navegador sin
+  AbortSignal.timeout.
+- La sesión de aplicación puede incluir un access token
+  aún vigente cuando API 401 indica cambio de permisos;
+  Axios exige refresh en ese caso si la revisión no cambió,
+  reintenta solicitud original una sola vez y no reintenta
+  si detecta cambio de familia de login.
+
+Medición: escenario de 2 pestañas, versión final
+**1 POST de renovación** (antes dos GET intentaban
+renovar con efecto destructivo). No prometer latencia
+p95; inspección adicional en 401/expiración y ahorro
+de duplicación de rotaciones/fallos. GET normal no llama
+al backend para renovar. Código de errores/BFF centralizado.
+
+### Verificación
+
+Tres pruebas iniciales corregidas, 3/3 (21.4 s).
+11/11 matriz de rutas/roles local (55.5 s).
+Suite dirigida ampliada 7/7 (34.5 s), con pruebas
+adicionales de red 502 simulada (sin logout), rechazo
+401 simulado (formulario permite volver a ingresar),
+navegador Web Locks deshabilitado (conserva sesión),
+login sin refresh no hereda anterior.
+Casos principales con Nest y base real; 502/401 de
+interceptor son simulaciones explícitas de red, no afirmar
+que hubo outage real. No se accedió a datos reales.
+TypeScript y build final del frontend exit 0; lint de
+archivos tocados exit 0 sin avisos. Lint completo conserva
+39 errores / 55 avisos previos, sin ocultar reglas. No se
+modificó backend ni se afirma repetir sus suites este ciclo.
+Chromium local alternativo y vídeo off únicamente para
+QA local; configuración CI intacta.
+Suite Playwright completa versión final: **60/60**
+(incluye 7 nuevas, 3.1 min), exit 0. Se confirma el
+aviso preexistente de hidratación por botón anidado en
+StudentSubjectCard/InfoTooltip, aún pendiente (P0 UI).
+
+### Siguiente P0
+
+Reproducir access JWT anterior válido tras reactivación y
+tenant actual null vs JWT antiguo; evaluar generación de
+autorización por institución con migración aditiva
+y compatibilidad de tokens preexistentes, reclamos
+validados en JWT HTTP y WebSocket. No usar updatedAt
+para revocar al editar nombre/cupo, no depender de Redis
+ni UI. Revisar estrategia de revocación de usuario,
+logout backend y socket, expiración y refresh malformado
+(actual verifyAsync puede producir 500, reproducir);
+backend revocación en logout todavía no es llamada por
+DELETE de cookies. Guard integration antes de TRUNCATE
+sigue P0. Cambio de login de otra pestaña entre envío de
+mutación y retry requiere auditoría adicional; revisión
+sólo mitiga cambio observado, no es barrera de seguridad.
+Probar más navegadores/dispositivos reales más adelante.
+Después, Materiales con duplicación/lint y UI funcional.
+Sin merge ni deploy. NO-GO.
+
+## 2026-12-30 00:23 COT — Ciclo 13, P0 revocación HTTP por institución
+
+Base: 40f0ce015da497471702de615bf642d7d9bd059d; main
+3319d7bdb79add0dcc304a3772beaa035d2151fa intacta. CI #113
+del ciclo previo: guards, backend lint, unitarias, integración y
+E2E exitosos (60 Playwright, 4 Nest E2E); lint frontend sigue
+pendiente, no es release verde.
+
+### Evidencia y decisión
+
+Tres regresiones HTTP nuevas, ejecutadas con PostgreSQL 15
+desechable y JWT real; en GET /users/me se activa explícitamente
+la rama de validación de JWT usada fuera de NODE_ENV=test.
+Antes: 3/3 fallaban: token anterior de colegio suspendido y
+reactivado devolvía 200, JWT legacy sin versión también 200;
+usuario desvinculado (institutionId null) llegaba al servicio
+y devolvía 400 en lugar de rechazo de identidad 401. No afirmar
+que ese último caso permitió leer datos. Después: 3/3 verdes.
+Verificación adicional: cookies y Bearer, edición nombre/cupo sin
+revocación, otra institución y administrador global no afectados,
+nuevo login después de reactivación válido.
+
+- `Institution.authVersion` entero monotónico, inicialmente 0.
+  Suspender incrementa la versión en la misma transacción que
+  cambia activa y revoca refresh, por el lock institucional
+  existente; reactivar no reinicia el contador. Repetir suspensión
+  también lo aumenta (reparación segura). No depender de
+  updatedAt, caché, Redis ni del reloj/segundo de emisión.
+- Auth firma versión del snapshot y comprueba de nuevo bajo lock
+  compartido, incluso si suspendieron y reactivaron mientras se
+  calculaba el hash. La versión no cambia el contrato de user.
+- Guard global y Passport comparten comparación estricta;
+  agregan una columna al lookup existente, sin nuevo round trip.
+  Passport compara tenant incluso null. SUPER_ADMIN global
+  conserva acceso a administración; si tiene colegio asociado,
+  está sujeto a estado/versión de ese colegio.
+- Compatibility: claim ausente se acepta sólo con versión 0;
+  no coerce strings/null. Tokens legacy de colegios que estaban
+  activos al migrar se conservan hasta expirar o suspender. No
+  hay historial suficiente para detectar una suspensión/reactivación
+  anterior a la migración de un colegio actualmente activo.
+- Migración aditiva, 47→48; comprobada en PostgreSQL local desde
+  esquema previo poblado: escuela activa conservó datos/estado,
+  versión 0; escuela inactiva conservó datos/estado, versión 1;
+  migraciones desde cero también exitosas (48). Guard E2E con
+  ambas URLs locales y flag antes de migrar. No tocar producción.
+  No revertir el esquema mientras el código nuevo use la columna.
+  En caso de fallo, preferir corrección hacia adelante; volver al
+  backend antiguo elimina la barrera de versión, requiere plan de
+  revocación/expiración de JWT antes de restaurar servicio.
+  Para instalaciones múltiples, aplicar migración primero y
+  evitar backend antiguo sirviendo tráfico durante la transición.
+- Sin medida de p95 ni claim de revocación absoluta: sockets
+  abiertos o nuevas conexiones por gateways todavía sólo verifican
+  firma y no authVersion; peticiones HTTP ya autorizadas en curso
+  no se cancelan retroactivamente. Test bypass de Passport para
+  fixtures históricos sigue pendiente de eliminar con ajuste
+  de fixtures, no se ha ampliado.
+
+### Investigación funcional diaria 30 dic — Secretaría y plataforma
+
+Fuentes primarias consultadas:
+- Colegio Parroquial Juan Pablo II:
+  https://coljuanpabloii.edu.co/secretaria-academica/
+  — funciones de registros reglamentarios, matrícula, notas,
+  recuperaciones, asistencia, listas, certificados, reportes.
+- Colegio del Santo Ángel Bogotá:
+  https://www.colegiodelsantoangel.edu.co/secretaria-academica/
+  — trámites de matrícula, constancias, certificados y SIMAT;
+  proceso particular del colegio, no regla universal de pagos.
+- Ministerio de Educación, SIMAT:
+  https://www.modernizacionsecretarias.gov.co/index.php/componentes/procesos/22-sistemas-de-informacion/69-matriculas?tmpl=component
+  — registro, actualización, traslado e informes para matrícula
+  oficial; REC no debe presentarse como sustituto ni afirmar
+  integración oficial sin verificar autorización/interfaz.
+- Ley 115 de 1994, art. 95:
+  https://www.mineducacion.gov.co/1621/articles-85906_archivo_pdf.pdf
+  — matrícula formaliza vínculo; pueden establecerse renovaciones.
+
+Contraste real: rutas Secretaría estudiantes, docentes, masivo,
+promociones, académico y recuperaciones; registro masivo descarga
+errores CSV/XLSX, académico cierra matrícula anterior y crea nueva
+en promoción. No hay controlador de certificados ni ruta dedicada
+de Secretaría encontrada, `/vs/q10` ya comunica que boletines y
+certificados no están activos. No inventar certificación ni
+prometer SIMAT. **P1 alta**: conservar y corregir inscripción,
+promoción/historial y listas; evaluar exportaciones autorizadas
+con campos mínimos, y un flujo de solicitud/expedición de
+constancias y certificados auditados, con identidad/rol y reglas
+configurables de institución, sin acceso a datos de menores desde
+plataforma. Antes de implementarlo, comprobar datos faltantes,
+validación documental, firma/aprobación institucional y volumen;
+no asumir pago obligatorio. Priorizar flujo de secretaría y
+reportes operativos sobre ligas/adorno por evidencia de uso.
+No agregar funcionalidad de certificados hasta diseñar el flujo,
+validar datos y probar trazabilidad. Mantener superadmin para
+estado, cupos, soporte y salud de colegio, no gestión académica.
+
+### Verificación y próximos riesgos
+
+- 599/599 unitarias (37 suites, 11.9 s; +2: carrera de
+  snapshot de login y epoch de guard). Spec histórico auth 18/18.
+- 160/160 integración real (10 suites, 317.9 s; +3 regresiones).
+  Preparación local con `E2E_DATABASE=1` y guardia de ambas URLs;
+  test HTTP real con validación de Passport fuera del bypass.
+- Lint backend sin errores/avisos (0), build Nest/Prisma exit 0
+  después de retirar configuración temporal usada sólo para
+  reproducir migración anterior; ningún cambio de config de build.
+- 60/60 Playwright locales, fixture oficial sobre base recién
+  migrada, Chromium alternativo y vídeo off sólo local, 3.2 min.
+  Permanece aviso de hidratación botón dentro de botón en
+  StudentSubjectCard/InfoTooltip. CI frontend previo 39 errores,
+  55 avisos, sin alterar lint. Sin merge/despliegue. NO-GO.
+
+Siguiente P0: reproducir sockets /app y /recovery con JWT antiguo,
+conexión ya abierta tras suspensión/reactivación, exp/role/tenant
+y emisiones entrantes/salientes. Validar identidad con fuente
+PostgreSQL y diseñar revocación multiinstancia sin depender de
+Redis caído ni polling costoso; medir y distinguir protección
+handshake vs sesiones abiertas. También guard antes de TRUNCATE
+integración y logout BFF/backend, refresh malformado; intercalar
+refactor frontend Materiales y aviso de botón anidado.
+
+## 2026-12-30 01:23 COT — Ciclo 14, P0 autorización WebSocket y resiliencia Redis
+
+Base 0f734373511ce4bc40585eebfd828532993fbcc4; main
+3319d7bdb79add0dcc304a3772beaa035d2151fa. CI #114 confirmado:
+599 unitarias, 160 integración, 2 Redis, 4 Nest E2E y 60
+Playwright verdes; guards y lint backend verdes. Único job rojo
+lint frontend, 39 errores/55 avisos heredados.
+
+### Reproducción y decisión
+
+Los gateways /app y /recovery verificaban firma solamente al
+conectar; no issuer/audience, ni DB/epoch ni expiración en mensajes
+posteriores. Prueba de transporte real con Nest, PostgreSQL local,
+socket.io-client 4.8.4 (misma resolución ya existente en frontend,
+sólo nuevo devDependency backend; instalación frozen-lockfile y
+política de supply-chain verdes). **5/5 fallaban antes**:
+- JWT de colegio suspendido/reactivado aceptado en ambos namespaces.
+- JWT firmado con issuer incorrecto aceptado.
+- Usuario ya conectado recibió notificaciones privadas e
+  institucionales después de suspensión/reactivación.
+- Dos mensajes de recuperación de sesiones revocadas persistieron
+  realmente en la base (2 en vez de 0).
+- Una notificación llegó a socket con JWT expirado.
+
+No es sólo problema de conexión: bloquear handshake sin revisar
+entradas y salidas dejaría sesiones existentes con datos o permisos
+obsoletos. Tampoco es suficiente desconectar rooms por Redis al
+suspender: Redis puede fallar y un nodo perder el aviso.
+
+### Implementación
+
+- AccessIdentityService compartido por Passport HTTP y sockets:
+  identidad, rol, institución (incluido null), borrado lógico,
+  activa, epoch y expiración cuando aplica. No cache de permisos
+  ni dependencia de Redis al decidir acceso. Passport conserva
+  bypass histórico sólo para fixtures NODE_ENV=test (pendiente),
+  pero dependencia obligatoria y middleware socket siempre
+  valida DB, incluso en test. JWT HS256, issuer/audience y exp.
+- Middleware de namespace **antes** de aceptar conexión en
+  /app y /recovery. Verifica Origin permitido cuando está presente:
+  CORS HTTP no protege upgrades WebSocket. Cada packet entrante
+  vuelve a consultar DB. Solicitud recovery del namespace legacy
+  se autoriza también antes de aceptar. Rechazos desconectan
+  sólo namespace, no otros canales del mismo transporte.
+- Todas emisiones de notificaciones user/tenant y mensajes
+  recovery pasan por entrega autorizada; reemplaza broadcast
+  directo y elimina método emitToRecovery sin consumidores.
+  Revalida destinatarios locales por lotes de hasta 500 IDs
+  únicos (varias pestañas del mismo usuario comparten consulta),
+  sin consulta si room vacío. En recuperación revalida además
+  estudiante/docente vigente o Secretaría de la institución;
+  sale del room un participante reasignado. Sin polling de sockets,
+  sin fetchSockets RPC cross-node, sin N consultas por destinatario.
+- Redis serverSideEmit distribuye una orden de entrega a otros
+  servidores; cada uno consulta PostgreSQL y emite localmente.
+  Local también funciona si el publicador Redis no está listo.
+  No se emite broadcast inseguro si DB o Redis falla; entregas
+  son best-effort (notificaciones persistidas siguen consultables).
+  No almacenar token crudo en socket.data. Consultas batch añaden
+  lectura de identidad para emisiones: medir fanout real antes de
+  optimizar, no afirmar reducción de latencia p95 sin benchmark.
+- En prueba Redis real (dos nodos) se detectó además rechazo de
+  promesa no manejado al cortar publicador (ioredis publish con
+  adaptador que no espera la promesa). Fachada de publicación
+  explícita evita cola offline/reenvío de eventos, degrada a
+  notificación local validada, captura fallo entre ready/publish.
+  Suscriptor mantiene conexión y resuscripción. Adapter registra
+  clientes y cierra al terminar. No tocar Redis de producción.
+- Frontend toma cookie vigente en cada handshake/reconexión,
+  JWT ya no viaja en query URL; conserva compatibilidad de
+  recepción query legacy temporal (revisar clientes móviles
+  antes de retirarla). Reutiliza coordinación de refresh con
+  revisión de familia/usuario, un intento al rechazo auth,
+  sin bucle ni reintento con otro login. Server disconnect
+  requiere reconectar manualmente con credencial actual.
+  Recuperaciones vuelve a unirse al room cuando reconecta;
+  no permite enviar mensajes optimistas desconectado.
+- Fuentes técnicas oficiales, contrastadas con implementación:
+  https://socket.io/docs/v4/middlewares
+  https://socket.io/docs/v4/server-socket-instance
+  https://socket.io/docs/v4/redis-adapter/
+  https://socket.io/docs/v4/client-socket-instance
+  Redis es transporte, no fuente de autoridad. No publicar secretos
+  ni asumir Redis confiable sin ACL/red privada en preparación deploy.
+
+Límite explícito: socket ocioso puede quedar abierto tras suspensión
+hasta próximo packet/emisión; en ese punto pierde acceso y se
+desconecta. No afirmar desconexión instantánea ni cancelación de
+una operación que ya pasó autorización antes de una suspensión
+concurrente. No realtime garantizado durante caída de Redis:
+recuperar datos persistidos por API y revisar sincronización de
+mensajes tras desconexión. Probar redis restart completo y carga
+multinodo mayor más adelante; evitar versiones antiguas sirviendo
+tráfico durante transición del protocolo interno. No migración DB.
+
+### Verificación
+
+- Base: 5 fallos reproducidos en transporte real, 16.1 s.
+  Primera corrección 5/5, 13.4 s. Ampliada a 8 casos con
+  Origin, reasignación de docente y distribución Redis.
+- Suite final: **168/168 integración (11 suites, 339.8 s)**,
+  PostgreSQL 15.20 y Redis 7.4.7 locales, guardia E2E aplicada
+  a ambas URLs antes de migrar; SOCKET_REDIS_TEST=1 activa
+  prueba dos nodos. Prueba cluster evidencia: mismo evento
+  entregado a ambos nodos una vez, no a otro colegio; tokens
+  antiguos no reciben en ninguno y se desconectan; tras pérdida
+  del publicador sólo entrega local autorizada. No afirmar
+  prueba de caída/reinicio completo del servidor ni throughput
+  de producción. Redis contador existente 2/2 real, 4.65 s.
+- 602/602 unitarias (38 suites, 18.6 s; +3 prueban
+  invalidación, deduplicación tabs y 501 usuarios en 2 lotes),
+  lint backend código 0, build backend exit 0. 4/4 Nest E2E.
+- TypeScript frontend y ESLint en 4 archivos tocados exit 0.
+- Browser E2E nueva prueba (1/1, 50 s) verificó mediante
+  frames reales Socket.IO y notificación API real que un JWT
+  expirado desconecta, renueva y reconecta, sin token en URL
+  ni pérdida de sesión. Suite completa **61/61** (3.5 min,
+  Redis y PostgreSQL reales locales, fixture oficial).
+  Chromium alternativo/video off sólo QA local; CI conserva
+  Chromium oficial y ahora apunta sockets al backend loopback.
+  Permanece aviso de hidratación por botón anidado.
+- Build Next.js final exit 0; lint frontend completo (retirada
+  config temporal QA) conserva 39 errores/55 avisos, no se ocultó
+  ninguna regla. No se ha hecho merge ni despliegue. NO-GO.
+
+### Siguiente P0
+Guardia integración antes de TRUNCATE/migrate: exigir bandera
+explícita, loopback y nombre descartable recedu_test/recedu_e2e
+para TEST, runtime y direct idénticos, proteger igualmente CI,
+verificar contra URLs remotas/diferentes sin ejecutar borrados.
+Después resolver logout BFF→backend y refresh malformado,
+auditar límites WS por conexión/usuario, origin/token query
+legacy, flood de packets (middleware previo a handlers), cierre
+y reinicio completo Redis; comprobar historial de notificaciones
+y sincronización tras desconexión. Intercalar frontend P0
+(Materiales, StudentSubjectCard/InfoTooltip y lint restantes).
+
+## 2026-12-30 02:23 COT — Ciclo 15, P0 seguridad de entornos de prueba
+
+Base 5d203baee8ce7099942ab1a03bb95bb6bc0db87d; main
+3319d7bdb79add0dcc304a3772beaa035d2151fa. CI #115 del ciclo
+anterior: guards, lint backend, unitarias, integración (incluido
+Redis multinodo), E2E verdes; lint frontend pendiente.
+
+### Evidencia
+
+- Integración sólo exigía una URL; `DATABASE_URL_TEST` podía ser
+  distinta de la URL runtime o direct, sin bandera. El setup
+  ejecutaba TRUNCATE CASCADE al inicio, antes de cada caso y al
+  final. Comando `test:integration:migrate` y CI invocaban Prisma
+  directamente, sin validar el destino. Además 10 suites
+  repetían el mismo TRUNCATE antes de cada test.
+- Reproducción **sin conectarse**: guard E2E anterior aprobó
+  `?host=invalid.example`, `?port=6543`, `?options=...`,
+  `/extra`, `#fragment` y otras variantes. Construir pg.Client
+  (sin connect) confirmó host real invalid.example y puerto
+  6543 en vez de los de la URL visible; /extra cambió nombre
+  real de DB. PGPORT ambiental también suplantó puerto
+  implícito 5432 (construct-only: 6543). No se contactó ningún
+  destino inventado. Documentación primaria de parser:
+  https://github.com/brianc/node-postgres/blob/master/packages/pg-connection-string/README.md
+- Redis anterior sólo verificaba host/protocolo. Construcción de
+  ioredis con lazyConnect (status wait, sin conexión) confirmó
+  query port=6380 con puerto omitido y path=/tmp/... de socket
+  Unix en una URL aparentemente local. Bloquear también éstos.
+- Documento rollback anterior sugería comandos inexistentes
+  migrate down/reset --to y trataba resolve como reversión
+  física. CLI 7.10.1 migrate --help confirma comandos válidos.
+  Revisado con fuentes de Prisma v7 (no API nueva v8):
+  https://www.prisma.io/docs/cli/v7/migrate/resolve
+  https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/patching-and-hotfixing
+  https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/development-and-production
+
+### Implementación
+
+1. Guard compartido para integración/E2E, sin dependencias nuevas.
+   E2E_DATABASE=1 explícito; integración exige DATABASE_URL,
+   DATABASE_DIRECT_URL y DATABASE_URL_TEST, todos mismo host,
+   puerto y nombre de base descartable recedu_test/recedu_e2e
+   (sufijo opcional), public; E2E conserva restricción recedu_e2e.
+   Solo TCP loopback localhost/127.0.0.1/::1, usuario explícito,
+   parámetros exclusivamente schema=public una vez o ninguno.
+   Rechazo de rutas alteradas, fragmentos, PGHOST/PGPORT/
+   PGDATABASE/PGHOSTADDR/PGSERVICE/PGOPTIONS y equivalentes,
+   sin imprimir credenciales. No se relaja ninguna condición
+   anterior. Si Redis configurado, redis:// loopback y sin
+   parámetros/fragmentos; reutilización también en pruebas
+   Redis y Socket.IO.
+2. SetupFiles de Jest valida antes de importar suites; helper
+   Prisma verifica antes de construir cliente; antes de cada
+   TRUNCATE consulta PostgreSQL real en **misma transacción/
+   conexión** (current_database, current_schema, inet_server_addr,
+   inet_server_port) y aborta si no coincide. SQL TRUNCATE fijo,
+   con tablas calificadas public, sin executeRawUnsafe.
+   Solo 1 cleanup global por caso; se retiraron los duplicados
+   de 10 suites sin quitar pruebas. Cálculo estructural: antes
+   168 + 160 + 2*11 = 350 TRUNCATE; después 169 + 2*12 = 193
+   (-157 / 44.9%, incluyendo 1 nueva prueba); consultas de
+   verificación se añaden por seguridad. No inferir p95 ni
+   velocidad producción de tiempos de CI distintos.
+3. Migraciones de integración ahora command guardado
+   test:integration:migrate en CI y README, valida las tres URLs
+   y conexión real de cada credencial/destino distinto antes
+   de Prisma. E2E guard CLI también prueba identidad real
+   antes de migrar. Seed E2E ya no importa helper de mantenimiento
+   que carga dotenv; revisa destino antes de crear/borrar.
+   Nest E2E verifica antes de inicializar y limpiar, no ejecuta
+   cleanup si setup no autorizó, cierra aplicación en finally.
+   Las pruebas ignoran .env local (Nest NODE_ENV=test o flag,
+   Prisma CLI flag), no heredan Redis/mail/PG del desarrollador.
+   Comportamiento dotenv normal se conserva sin flag.
+4. Guías pruebas y rollback corregidas para Prisma 7. No comandos
+   destructivos en producción, no prometer rollback SQL mediante
+   cambios de historial; restauración en copia, corrección hacia
+   adelante y aprobación antes de acciones reales. No se ejecutó
+   backup, reset ni despliegue real.
+
+Límite: no autoriza túneles, forwards o proxies a una base remota
+aunque su dirección local y nombre parezcan coincidir. Nombre
+descartable y bandera no sustituyen aislamiento de infraestructura.
+El guard es defensa ante configuración incorrecta y cliente
+desalineado, no prueba criptográfica de ubicación física de una
+base maliciosamente disfrazada. Pg/Prisma CLI reciben URLs revisadas;
+los comandos administrativos generales fuera de flujo test aún
+requieren autorización y proceso seguro.
+
+### Verificación
+- Primera corrección: 43/43 pruebas guard focalizadas, 634/634
+  unitarias entonces; CLI adversarial real: migración con host
+  override exit 1 antes de Prisma, Jest con TEST puerto distinto
+  exit 1 (0 tests ejecutados, setupFiles), E2E direct port
+  override exit 1. No conexiones a destinos inválidos. Test
+  sentinel PostgreSQL demuestra que un cliente ya construido
+  conserva su fila sintética pese a cambiar las tres URLs
+  a destino distinto; versión final comprueba puerto y base.
+- Añadimos variantes ambientales y Redis; versión final
+  **643/643 unitarias (39 suites, 13.6 s, +41)**, lint backend
+  0, build Nest exit 0. Prisma generate probado flag activo e
+  inactivo. Sin nuevas dependencias ni migración de esquema.
+- Primera integración completa 169/169 (241.0 s). Suite final
+  169/169 (12 suites, 258.9 s), 2/2 Redis (1.42 s).
+  PostgreSQL 15.20/Redis 7.4.7 locales, CI equivalente:
+  migraciones 48 aplicadas por wrapper protegido. Se ejecutó
+  con .env sintético que intentaba inyectar PGOPTIONS,
+  PGPORT, PGDATABASE y Redis distinto; CLI y Nest ignoraron
+  esos valores y no se consultó una base equivocada.
+- E2E final: identidad real verificada antes de migrar, 48
+  migraciones, 4/4 Nest E2E (8.68 s), seed dos veces (incluye
+  reemplazo de institución sintética), **61/61 Playwright
+  (3.2 min)** con Redis y PostgreSQL locales. Se retiraron
+  .env sintético y config temporal, sin subir reportes generados.
+  Permanece warning botón anidado; CI #115 confirma 39 errores
+  y 55 avisos de lint frontend, no tocados. NO-GO.
+
+### Siguiente P0 frontend (intercalar seguridad y UX funcional)
+
+Corregir warning comprobado de hidratación y accesibilidad:
+`app/(dashboard)/estudiante/gestion-academica/page.tsx`,
+StudentSubjectCard (botón expandir contiene botón InfoTooltip)
+y copia idéntica InfoTooltip en `docente/gestion-academica/page.tsx`.
+Reproducir interfaz real en fixture, teclado y móvil; separar
+controles nativos sin anidar botones, compartir componente
+accesible (focus, hover, click, Escape, texto asociado y tamaño
+táctil), asegurar tooltip no recortado por overflow-hidden y
+que no despliegue la tarjeta al consultar ayuda. Validar
+aria-expanded/aria-controls, interacción teclado, 320/390/1440,
+sin regresiones de filtro de corte, nota/simulador.
+Luego Materiales (duplicación/lint y precedencia filtros); P0
+logout BFF/backend, refresh malformado y límites WS siguen
+pendientes. Investigación colegios 30 dic ya registrada ciclo 13.
+
+## 2026-12-30 03:23 COT — Ciclo 16, corrección del guard en CI y UI académica
+
+Base 1d35ea82556c5c66d19dd48adb0071c2a9a4e3d1. CI #116
+guardias secretos, backend lint y unitarias aprobados, pero
+**integración y E2E abortaron en preflight**. No ocultar el
+fallo: logs de GitHub confirman servicios Docker postgres:15
+en red github_network_* y puerto 5432 publicado; el guard
+local esperaba que inet_server_addr() fuese loopback, mientras
+el servidor dentro del contenedor recibe por su interfaz bridge.
+Diagnóstico inferido de esa topología, falta confirmación CI de
+la corrección. No hubo TRUNCATE ni migración antes del rechazo.
+
+Solución limitada al job de GitHub: pasos obtienen el identificador
+exacto de job.services.postgres.id (fuente oficial:
+https://docs.github.com/en/actions/reference/workflows-and-actions/contexts),
+el guard consulta solo metadatos relevantes con docker inspect
+del daemon UNIX local, exige postgres:15, ejecución activa, un
+solo github_network_* con alias postgres, IP privada y puerto
+publicado 5432. Solo en CI=true/GITHUB_ACTIONS=true/flag=1,
+ID hexadecimal validado; acepta solo **esa IP exacta** como
+dirección real del servidor, no cualquier IP privada ni túnel.
+Las URLs siguen siendo loopback; base, puerto, esquema y
+correspondencia de URLs se verifican igual. Local sin ID conserva
+bloqueo de bridge. Cache de metadata solo por ID dentro del
+proceso, nunca de comprobación PostgreSQL real. Error de
+conexión distinguido de identidad incorrecta.
+8 unitarias nuevas, guard suite 60/60, lint backend exit 0.
+Simulación de metadata Docker y dirección esperada; no se afirma
+Docker real en cloud local ni CI verde antes del siguiente run.
+
+Confirmación posterior **CI #117 / 0c4cd46**: preflight de
+ambos jobs pasó contra PostgreSQL Docker real, migraciones
+correctas; 651/651 unitarias, 169/169 integración, 2/2 Redis,
+4/4 Nest y 61/61 Playwright; guards y lint backend verdes.
+Solo frontend lint sigue rojo. Se corrigió el bloqueo del
+ciclo anterior sin quitar ni relajar guardia local.
+
+### P0 UI funcional académica — evidencia y cambios
+
+- Prueba real anterior (fixture PostgreSQL, browser, 3 auth
+  setup + 2 report): 4 aprobadas, **1 nueva falla**; detectó
+  nestedButtons=1 y mensaje React de hidratación/HTML inválido
+  en StudentSubjectCard. También existía rama equivalente
+  en SubjectEditor docente al mostrar «Solo lectura» (bajo
+  filtro actual de asignaciones esa rama no se reproduce con
+  fixture, no afirmar prueba real de ella).
+- Se eliminan botones anidados: encabezado con dos controles
+  nativos independientes, disclosure con aria-labelledby,
+  aria-describedby, aria-expanded y aria-controls apuntando
+  panel real; contenido explicativo activable sin expandir
+  ni cerrar materias. Conserva nota, corte, ausencias, ajuste
+  de docente y simulador/edición; separa cobertura en acción
+  con porcentaje y materia explícitos. Móvil apila controles
+  para no comprimir título (320/390), desktop usa fila.
+- Se comparte InfoTooltip entre docente y estudiante (antes
+  copia idéntica), portal al body evita recorte overflow-hidden;
+  posición acotada al viewport, mueve arriba si falta espacio,
+  texto asociado por aria-describedby desde foco, target mínimo
+  32px, hover/focus, touch, Escape, click fuera, tooltip hoverable,
+  listeners scroll/resize/document solo mientras está abierto,
+  cleanup de timer/RAF al cerrar. Sin librería nueva.
+  Criterios consultados: https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus
+  https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/
+- Inspección visual inicial 320/390 mostró que la barra sticky
+  de tutorial, aunque permite scroll, cubría el control
+  enfocado. Se añade scroll al centro **solo si el control
+  enfocado queda oculto**, sin animación; se prueba hit-test
+  real (elementFromPoint), no solo presencia DOM. Capturas
+  posteriores de 320/390 confirman control/ayuda visibles.
+  La barra guía todavía ocupa mucho viewport, siguiente
+  mejora independiente P1 (compactar/collapse y scroll-padding
+  ajustado sin perder progreso ni activar tours intempestivos).
+- Hallazgo adicional reproducido en browser docente real:
+  crear evaluación local «Borrador local QA», nota 4.25,
+  cambiar período 2 y volver a todos perdía inputs sin guardar.
+  El efecto setForm(initialValue) se disparaba porque fromRecord
+  devuelve objeto nuevo por cada render del padre. Se quita
+  efecto redundante; key existente de SubjectEditor ya incluye
+  estudiante/materia/record.updatedAt, reinicia al cambiar
+  identidad o versión persistida, no al cambiar filtro.
+  Borrador se mantiene en memoria mientras editor montado;
+  no se afirma autosave ni persistencia entre recargas.
+- Se eliminan dos KPI sin consumidores (SummaryKpi/StatKpi),
+  constante de tooltip sin uso, imports e iconos muertos.
+  Memo de materias toma dependencia overviewSubjects usada
+  realmente. No cambiar cálculo de notas ni reglas académicas.
+  Lint tocado: antes 3 errores/9 avisos; después 1 error
+  preexistente y 0 avisos. Pendiente effect groupOfferings
+  (requiere auditar competencia, cambios grupo/período y
+  respuestas asíncronas, no esconder regla).
+- Primera corrección student: 9/9 (45.6 s, incluye setup);
+  baseline docente cambio de período falló con evaluación
+  desaparecida; corrección + teclado/touch/foco, reportes y
+  docente: suite dirigida **13/13** (53.9 s), incluye escritura
+  real y persistencia de nota, borrador, filtro y simulador.
+  Se amplía final a cinco anchos y descripción accesible de
+  nota; se corrige título estrecho visto en captura 390.
+
+### Verificación final UI
+
+- Full Playwright 70/70 (3.0 min), y repetición **70/70** con
+  contraste final del disparador (text-rec-text-secondary):
+  320/390/768/1024/1440, comprobación contraste computado
+  >=4.5:1 en ayuda de cobertura (tema claro), captura visual,
+  hit-test foco no oculto, ancho página sin overflow, tooltip
+  dentro de viewport y contenido completo; hover, Escape,
+  toque real, Enter/Space, panel aria-controls y descripción
+  accesible de nota. 9 pruebas nuevas respecto 61.
+  Cero logs del warning de botón anidado/hidratación en suite
+  final. No afirmar certificación WCAG general ni todos los
+  navegadores/temas. Fixture oficial, PostgreSQL y Redis reales
+  desechables, Chromium alternativo local y vídeo off; CI
+  conserva configuración oficial. Seed recreado entre suites.
+- TypeScript final exit 0, Next build final exit 0. ESLint
+  completo 37 errores/46 avisos (antes 39/55; -2/-9 sin
+  deshabilitar reglas). 1 error restante en docente
+  groupOfferings, otros módulos pendientes. CI #117 confirmó
+  651 unitarias, 169 integración, 2 Redis, 4 Nest, 61 Playwright
+  para commit de corrección Docker; este commit UI llevará
+  CI propio, no confundir evidencia. NO-GO.
+
+### Siguiente P0/P1 UX, tutorial y código reusable
+
+En capturas reales 320/390px la barra sticky «Guía estudiante»
+ocupa ~200px del viewport y cubría la tarjeta enfocada antes del
+ajuste de scroll; 768/1024/1440 verificado. DocenteTourToolbar y
+EstudianteTourToolbar son casi idénticos (diff solo rol,
+módulos/provider/clase y título); ambos layouts repiten dock.
+Priorizar barra compacta y expandible en móvil, accesible,
+progreso y replay/voz visibles sin cubrir contenido, navegación
+por módulos bajo demanda, respetar preferencias y tour
+automático existente; medidas reales antes/después y teclado,
+touch, reduced motion. No quitar acceso al tutorial ni
+duplicar estado de recorrido. Después Materiales (lints y
+precedencia filtros) y demás P0 logout/refresh, límites WS.
+
+## 2026-12-30 04:23 COT — Ciclo 17, UX de guías interactivas
+
+### Verificación del ciclo anterior
+
+CI #118 (a9558b17, run 52714300801) completado: ambos guards de
+secretos, lint/build backend, 651 unitarias, 169 integración,
+2 Redis, 4 Nest y 70 Playwright aprobados. Único job rojo:
+ESLint frontend (37 errores / 46 avisos), build frontend verde.
+Sin merge ni despliegue; main permanece 3319d7bd.
+
+### Guía compacta compartida para docente y estudiante
+
+- Baseline reproducido con fixture oficial, PostgreSQL 15 + Redis 7
+  desechables y Chromium real: a 320×760 el dock anterior mide
+  237.5px en los dos roles, a 390×760 221px docente / 194px
+  estudiante. La captura anterior muestra los chips y controles
+  ocupando cerca de un tercio del viewport.
+- Nuevo GuideToolbar genérico y wrappers tipados mínimos; se
+  elimina la duplicación de los docks y las dos vistas casi
+  idénticas. Progreso y botón Repetir siempre visibles, «Más»
+  abre las secciones, voz, sección actual y sugerencia; «Menos»
+  cierra. Links sin prefetch, estados completado/pendiente y
+  activo legibles por lectores de pantalla, hit targets de 44px,
+  aria-expanded/controls y Escape con retorno de foco. Se
+  conservan providers, preferencias, reglas y rutas de los tours.
+- ResizeObserver reserva el alto sticky real en scroll-padding
+  inferior solo mientras se monta; focusin recupera el control
+  académico realmente cubierto. Con altura <=480px (paisaje o
+  viewport reducido) dock no sticky, de modo que no tapa contenido.
+  Desactivar preferencia desmonta todo el dock, sin borde/espacio
+  vacío; reactivar sigue disponible desde tarjeta del panel.
+- Textos de preferencias, manual de lectura y pasos interactivos
+  actualizados a Repetir/Más. Se elimina promesa incorrecta de
+  disparar siempre el tour en cada primera visita: los providers
+  usan un permiso de autolanzamiento inicial único, condicionado
+  a la selección de formato al empezar, no a cada ruta.
+- Resultado real final en ambos roles: dock compacto **69px**
+  en 320/390/768/1024/1440 a 760 de altura. En 320 se liberan
+  168.5px (70.9% menos alto); en 390 se liberan 152px docente
+  (68.8%) y 125px estudiante (64.4%). Capturas claro y oscuro
+  inspeccionadas. Indicador de Next dev visible solo en QA.
+- Suite específica 4/4 (37.2s), después de corregir el selector
+  de prueba que buscaba el nombre anterior de botón tras silenciar.
+  Verifica contraste computado >=4.5:1 de textos del botón,
+  desplegable, progreso, chips activo/pendiente y voz en claro y
+  oscuro (no es certificación WCAG global), toque, teclado,
+  cambio de sección, foco real con elementFromPoint tras colocar
+  enlace académico debajo del dock, preferencia persistente,
+  guía Driver.js real y landscape. TypeScript y ESLint de
+  archivos tocados pasan. No se modifica la lógica de avance.
+
+### Hallazgos adicionales para el backlog (sin cambios aún)
+
+- P0 seguridad: AuthContext.logout llama clearSession bajo Web
+  Lock, pero DELETE /api/auth/session solo borra cookies; no
+  revoca refresh token en Nest. refresh/logout verifican JWT
+  sin capturar verifyAsync, logout no comprueba type/sub/hash.
+  Priorizar reproducción con API real + BFF y pruebas de sesión
+  paralela/rota, revocación limitada a familia de sesión y
+  respuesta controlada ante token expirado/malformado. No
+  revocar sesiones ajenas ni usar credenciales reales.
+- P1 tour: ambos providers programan boot por voiceschanged
+  y timeout alternativo sin cancelación mutua, y el retry
+  de selectores no está vinculado a la ruta vigente. Además
+  onDestroyStarted marca módulo completo incluso al cerrar.
+  Reproducir cancelación, navegación rápida y cierre temprano;
+  corregir semántica de progreso y deduplicar ejecución sin
+  romper los tres formatos.
+- P1 identidad/3D (investigación inicial): BackgroundCarousel
+  rota 14 fotos escritorio (2,414,776 bytes originales) o 10
+  compactas (851,422 bytes), cada 5.2s incluso fuera de pantalla,
+  asume escritorio desde SSR y cambia en hidratación. Nombres
+  iStock y fotos de terceros sin ficha de licencias individual
+  localizada en el código revisado; no afirmar infracción sin
+  evidencia. Reemplazar por activos propios/atribución rastreable.
+  Dos pares Lottie son byte a byte idénticos (696,068 bytes
+  redundantes en disco: isometric-data-analysis.json / Isometric
+  data analysis.json; businessman-rocket.json / login-character.json).
+  Solo los primeros nombres tienen consumidores encontrados;
+  verificar referencias externas antes de limpiar.
+- Propuesta técnica: escena de entrada con manzana REC original
+  y recorrido de la jornada escolar en capas/profundidad; una
+  primera imagen estática responsive desde SSR y CTA/accesos
+  inmediatos (nunca bloquear login con intro), animación
+  progresiva controlada por scroll, no scroll-jacking. Probar
+  CSS scroll-driven + transform/opacity primero, WebGL solo
+  carga diferida si mejora la experiencia y pasa medición en
+  dispositivos modestos. Fallback sin JS/WebGL, opción de
+  reducir movimiento, nada de loops en dashboard operativo.
+  Medir LCP/INP/CLS, bytes, JS, frames y CPU antes/después;
+  presupuesto no empeorar baseline, verificar redes lentas
+  y teclado/touch. Fuentes primarias consultadas:
+  https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions
+  https://www.w3.org/WAI/WCAG22/Techniques/css/C39.html
+  https://web.dev/articles/optimize-lcp
+  https://web.dev/articles/animations-guide
+  https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Scroll-driven_animations
+  Es una hipótesis de diseño, no una escena implementada todavía.
+
+### Verificación y siguiente ciclo
+
+Full Playwright **74/74** (4.5 min, fixture recién recreado,
+config local Chromium alternativo, vídeo off; CI mantiene su
+configuración). Suite Nest E2E **4/4** desde DB real desechable;
+TypeScript y build Next exit 0. ESLint frontend global permanece
+37 errores / 46 avisos previos, sin regresión; no desactivar reglas.
+NO-GO hasta cerrar P0 y todos los checks. Priorizar siguiente
+ciclo cierre de sesión seguro BFF + Nest y refresh malformado;
+alternar luego corrección de motor de tutoriales, Materiales,
+lint y diseño de marca/intro de alto impacto. Ninguna modificación
+a main, producción, dependencias ni datos reales en este ciclo.
+
+## 2026-12-30 05:23 COT — Ciclo 18, revocación de refresh y cierre de sesión
+
+### CI anterior y reproducción
+
+CI #119 (1a367f2, run 52722664813): 651 unitarias, 169 integración,
+2 Redis, 4 Nest, 74 Playwright y demás checks aprobados, salvo
+ESLint frontend (37 errores / 46 avisos previos). Build verde.
+Baseline reproducido contra PostgreSQL real desechable y BFF:
+- DELETE /api/auth/session borraba las cookies, pero POST
+  /auth/refresh con el token anterior aún respondía 201.
+- Una sesión rotada dos veces seguía renovable después de hacer
+  logout con el refresh original (esperado 401, recibido 201).
+- JWT malformado en Nest daba 500 en lugar de 401. La carrera
+  logout/refresh original no falló en esa ejecución; el caso
+  determinista de sucesor ya existente sí falló.
+
+### Corrección P0
+
+- Nest: validación común de refresh/logout; firma HS256, tipo
+  refresh, sub entero positivo, JTI UUID v4, exp entero vigente,
+  límite DTO de 4096. Error de JWT -> 401 antes de acceder a DB.
+  DTO incorrecto -> 400; el BFF que envía el body construido
+  por sí mismo traduce el 400 de refresh a sesión inválida (401).
+- Revocación de cadena: verificar identidad y hash, bloquear
+  fila User FOR NO KEY UPDATE (mismo orden que issueTokens),
+  CTE recursiva con UNION por id/replacedById y userId en cada
+  paso; un UPDATE parametrizado revoca todos los descendientes
+  vivos. Si refresh gana primero, su sucesor queda incluido; si
+  logout gana, compare-and-set de refresh falla. No invalida
+  otro inicio de sesión del mismo usuario ni otro colegio; repetir
+  cierre es idempotente. No nueva migración.
+- Hash de refresh JWT: bcrypt limita entrada a 72 bytes, no
+  cubría la totalidad de este token largo. El nuevo hash
+  etiquetado sha256: se verifica en tiempo constante, conserva
+  aleatoriedad del JTI, firma y validación estricta. Sesiones
+  previamente emitidas con bcrypt siguen verificables y rotan
+  al nuevo formato. Las contraseñas humanas mantienen bcrypt.
+  Esto es allowlist de token exacto, no denylist basada en
+  representación JWT. Referencias de diseño (no afirmar que
+  REC implemente OAuth completo):
+  https://github.com/dcodeIO/bcrypt.js
+  https://www.rfc-editor.org/rfc/rfc9700.html (rotación/revocación)
+  https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_Cheat_Sheet.html
+- Microbenchmark local Node 26, datos sintéticos, 20 muestras
+  bcrypt coste 10 vs 1000 SHA-256: p50/p95 ms hash bcrypt
+  101.31/107.45, verify bcrypt 104.70/107.66; hash digest
+  0.00317/0.00762, verify digest 0.00455/0.02295. Se elimina
+  trabajo CPU de bcrypt en refresh de formato nuevo; no se
+  extrapola a latencia HTTP, tráfico real o porcentaje global.
+- Compatibilidad: nuevo código lee ambos formatos, rollback
+  directo al código antiguo no lee SHA-256 y requeriría
+  reautenticación de sesiones creadas desde el cambio. Antes de
+  producción, documentar despliegue sin versiones mezcladas o
+  fase de lector dual; ningún deploy de este borrador.
+- BFF DELETE transmite únicamente refresh HttpOnly a /auth/logout
+  por URL interna y espera respuesta con timeout de 8s, no
+  cachea. Revocación confirmada, sin token, inválido o no
+  confirmada se distinguen. En falla aguas arriba (timeout,
+  5xx/429) borra las 5 cookies y devuelve 502 localCleared=true,
+  no dice que revocó servidor. Si no se obtuvo respuesta del
+  BFF, el frontend muestra fallo y permite reintentar, no
+  navega a un dashboard todavía autenticado.
+- El cliente conserva revisión de login anterior (cabecera
+  de POST session/GET de lectura), usa Web Lock y la envía al
+  logout. El servidor compara prefijo estable de familia de
+  browser; si otra cuenta inició sesión, 409 sin limpiar ni
+  revocar cookies nuevas. No se trata la revisión como credencial.
+  La UI retira estado y contenido protegido durante el cierre,
+  distingue sesión cambiada, cierre local sin confirmación y
+  fallo de conexión. Mensajes accesibles, retry real, destino
+  por rol y navegación replace. Rutas públicas de auth no
+  intentan refresh desde /logout.
+- Límite explícito P0: la revocación actual invalida refresh/
+  cadena, no un access JWT ya emitido hasta exp (habitualmente
+  15min). Un refresh ganador no cooperativo podría dejar su
+  respuesta Set-Cookie tardía aunque no pueda renovar. Priorizar
+  siguiente ciclo vínculo de access JWT a familia de sesión
+  estable, comprobación HTTP/Socket.IO eficiente y cierre
+  de sesión viejo al cambiar cuenta; proteger pareja access/
+  refresh del POST session. No invalidar todos los dispositivos
+  indiscriminadamente. Evitar cache positiva sin invalidación
+  fiable: en colegio suspendido/cuenta revocada la DB manda.
+
+### Limpieza de tooling
+
+Un informe Playwright con trazas tras el baseline rojo provocó
+ESLint 3038 problemas (170 errores, 2868 avisos): escaneaba JS
+generado del visor. Ignorar solo carpetas generadas
+playwright-report, test-results y e2e/.auth, no código de
+aplicación/pruebas. ESLint de nuevo 37/46, mismos problemas de
+fuente existentes. Retirados del índice 3 artefactos regenerables
+que ya estaban en gitignore: informe HTML (536060B), .last-run
+(243B), tsbuildinfo (397908B), 934211 bytes del árbol actual.
+Git histórico no reescrito. Los dos guards ahora bloquean
+diagnósticos, storageState y caches forzados a Git; pruebas de
+reglas y ambos guards locales pasan, CI sigue subiendo reportes
+de fallos como artefacto temporal. next-env.d.ts conservado.
+
+### Verificación final
+
+- 658/658 unitarias CI-equivalentes (+7); 23/23 tests de src
+  AuthService con la misma config Jest (suite separada).
+- 20/20 integración Auth dirigida. Full 172/172 sin Redis y
+  repetición full con PostgreSQL y Redis desechables reales:
+  **173/173** (+4); 2/2 tests Redis, 4/4 Nest E2E.
+- 14/14 Playwright dirigido (7 nuevos +7 renovación), después
+  de corregir dos selectores de alert ambiguos por el anunciador
+  de Next. Full **81/81** (5.1 min) con fixture recreado y
+  Chromium alternativo local. Incluye cierre real, race con
+  refresh, cuenta distinta, 401 para cookie inválida larga/corta,
+  error de conexión y retry real, aviso de revocación no
+  confirmada. CI conserva config oficial. Adicional: arrancado
+  Next local contra upstream loopback sin servicio, DELETE real
+  con cookie sintética: 502 + no-store + localCleared=true +
+  revocation=unconfirmed, las cinco cookies con Max-Age=0.
+  No se usaron credenciales ni datos de producción.
+- ESLint backend 0; frontend 37/46 previos, incluso con trazas
+  generadas gracias a la exclusión precisa de artefactos.
+  Verificados guard Node/Bash positivos y negativos con índice
+  Git temporal: ambos bloquean storageState sintético forzado.
+- Próximo diseño de sesión: evaluar columna familyId estable
+  de refresh con índice por usuario/familia/vigencia, nueva
+  claim de access y refresh, validación compartida HTTP/Socket
+  batch (no recorrer cadena por cada petición). Migración
+  aditiva, estrategia para tokens antiguos sin claim, comprobar
+  refresh sin interrupción y revocación inmediata de access
+  sin cerrar otros dispositivos. Evaluar retención de sesiones
+  antiguas y tokens de cambio rol/contraseña. Referencias
+  https://www.rfc-editor.org/rfc/rfc7009.html
+  https://www.rfc-editor.org/rfc/rfc7662.html
+  Esto queda pendiente, no implementado en este ciclo.
+- TypeScript frontend desde cache regenerable eliminado, build
+  Next y Nest, Prisma validate: exit 0. NO-GO hasta resolver
+  revocación access y otros P0/ESLint. Sin merge, producción,
+  actualización indiscriminada ni acceso a datos reales.
+
+## 2026-12-30 06:23 COT — Ciclo 19, vincular access a familia de sesión
+
+CI #120 (5a322ca, run 52733198709) verificó 658 unitarias,
+173 integración, 2 Redis, 4 Nest, 81 Playwright, build y guards;
+único job rojo: ESLint frontend 37 errores / 46 avisos previos.
+
+### Baseline y solución
+
+- Reproducción real antes de modificar: tras logout, el access
+  anterior aún devolvía 200 en /users/me, esperado 401. BFF
+  POST /api/auth/session aceptaba access de estudiante y refresh
+  de docente (200 en vez de 401), potencial cambio de identidad
+  en la siguiente renovación.
+- Esquema Prisma: migración aditiva 20261230112300_auth_session_family
+  añade familyId UUID nullable y un índice compuesto por familia,
+  usuario, revocación y vencimiento. Los registros anteriores no
+  se borran ni se rellenan artificialmente. Se aplicó sobre las
+  bases desechables ya migradas por el baseline.
+- Login genera un UUID de familia por dispositivo/sesión, distinto
+  del JTI rotatorio. Access y refresh incluyen sessionFamilyId;
+  la rotación conserva la familia a través del CAS transaccional,
+  con familia esperada en el WHERE. Refresh verifica que la claim
+  firmada concuerde con la fila. Sesiones anteriores con familyId
+  NULL adquieren nueva familia en primera renovación; el logout
+  del refresh antiguo sigue recorriendo la cadena heredada.
+- Logout usa UPDATE parametrizado e indexado por userId/familyId
+  (bajo mismo lock User que emisión), sin recorrer cadena en
+  nuevas sesiones; conserva CTE solo para legado. POST
+  /auth/logout-access con JwtAuthGuard permite revocar una
+  familia cuando el browser tiene únicamente access, incluso
+  con contraseña temporal. No recibe un identificador arbitrario
+  de otro usuario/dispositivo. No revocación global por logout.
+- Passport y Socket.IO usan AccessIdentityService: consulta
+  fresca del actor y una condición EXISTS relacional de sesión
+  viva (revokedAt NULL, expiresAt futuro) en HTTP/paquete
+  entrante; Socket.IO saliente agrupa IDs de usuarios y familias
+  diferentes en lotes <=500, compara familia + propietario y
+  caducidad, no por pestaña/socket ni cache positiva. Rechaza
+  claims de familia inválidas. Se mantiene el bypass histórico
+  de fixtures de Passport solo para tokens manuales sin familia
+  y NODE_ENV=test; todo JWT realmente emitido se valida incluso
+  durante E2E. Socket.IO no tiene bypass.
+- Access antiguo sigue válido durante una renovación de su
+  propia familia, de modo que no interrumpe peticiones en curso.
+  Una vez confirmado logout, los access aún no expirados de
+  esa familia dejan de autorizar nuevas peticiones/handshakes,
+  paquetes y entregas. No afecta otra sesión del mismo usuario,
+  incluyendo super admin. Un socket inactivo queda desconectado
+  en su siguiente evento/entrega, no afirmar desconexión global
+  instantánea ni cancelar operaciones ya autorizadas en vuelo.
+- BFF verifica firma/HS256/exp/rol del access y issuer/audience
+  cuando configurados. Compara sub y familia de refresh con
+  access en POST session y respuesta de renovación; decodificar
+  refresh solo veta una pareja incoherente, jamás autentica el
+  refresh en Next (Nest mantiene su secreto y verificación).
+  BFF DELETE tiene fallback logout-access solo con access
+  firmado de familia válida, incluyendo refresh inválido.
+  Comparte timeout global de 8s; cookies locales se eliminan
+  aun ante fallo upstream con revocación no confirmada.
+- Compatibilidad explícita: access legacy sin familia no puede
+  atribuirse a dispositivo, sigue teniendo su vigencia normal
+  hasta exp; a partir de login/refresh nuevo se garantiza la
+  comprobación de familia. No mezclar nodos viejos/nuevos al
+  desplegar; rollback al código viejo perdería revocación de
+  access y los hashes nuevos de ciclo 18 serían incompatibles.
+  Migración nullable no rompe lecturas previas; rollback requiere
+  plan de reautenticación y nunca borrar filas de producción.
+
+### Rendimiento y pruebas iniciales
+
+- Microbenchmark SQL PostgreSQL 15 desechable con 50.000 filas
+  sintéticas, 10.000 familias de cinco rotaciones: lookup exacto
+  de familia viva utilizó Index Only Scan de índice nuevo
+  (0.092 ms, 6 bloques hit). Lote de 500: bitmap del índice
+  de revocación existente (1.982 ms, 214 bloques hit, 500 filas).
+  Segunda corrida 0.060/3.919 ms. Se probó orden alternativo
+  familyId/revokedAt/expiresAt/userId: 0.082/6.758 ms con índice
+  recién creado (lecturas frías); no evidencia suficiente para
+  sustituir el orden probado o añadir otro índice redundante.
+  Son tiempos de consulta aislada, no p95 de API ni carga real.
+  Datos sintéticos en transacción revertida; nada en producción.
+- 661/661 unitarias (+3) incluyendo 501 familias de un usuario,
+  dedupe de tabs, titular ajeno, expiración y consulta indexable.
+  33/33 integración dirigida Auth + Socket.IO, transportes
+  reales y dos nodos Redis. 19/19 Playwright dirigido
+  (familias/logout/renew/socket-expiry), 4/4 Nest E2E.
+  Incluye access-only, cuenta ajena, dos familias del mismo
+  usuario, revocación de token anterior y nuevo tras refresh,
+  legado NULL migrado, super admin y socket activo.
+- Pendientes próximos P0: cambio de cuenta mientras hay
+  peticiones Axios pendientes: el interceptor actual no lleva
+  revisión de la sesión original al reintentar, podría usar
+  cookies de otra sesión. Diseñar fence de familia en BFF/API
+  y cliente, sin un GET adicional por cada solicitud; eventos
+  de logout/identity change en tabs cooperantes sin transportar
+  JWT y no exponer UI cacheada. También cambios de rol/
+  contraseña, retención de sesiones viejas, GET session local
+  inspecciona cookies pero no es prueba de autorización server.
+  Alternar con Materiales, lints, funcionalidad escolar y marca
+  3D para mantener todas las prioridades acumuladas activas.
+- Inspección P0 siguiente: UsersService.update cambia role/
+  institutionId/email dentro de transacción (lock User) pero
+  no revoca authSession; cambiar contraseña propia/administrativa
+  usa user.update directo, sin CAS de contraseña anterior ni
+  revocación. Por ello se debe reproducir acceso/refresh tras
+  cambio y al volver a rol anterior (y eventual restore).
+  Revisar autorización de cambio administrativo bajo mismo
+  lock de tenant/usuario y UX de reautenticación cuando se
+  revocan sesiones. Priorizar esto y el fence de cambio de
+  cuenta, sin introducir proceso de producción todavía.
+
+### Defensa adicional de cookies heredadas y verificación
+
+Después de la primera suite full 85/85 (4.9 min), se añade
+un caso para parejas de cookies conflictivas que ya podían
+existir antes de este cambio. El BFF rechaza refresh de una
+familia/cuenta distinta *antes* de llamar a Nest (401, no
+borra cookies del ganador). DELETE no envía el refresh ajeno;
+usa únicamente el access firmado de la familia mostrada para
+revocar esa sesión, o avisa que no confirmó la revocación si
+no tiene credencial válida. La comprobación de decodificación
+no autenticada solo sirve para vetar, no para autorizar.
+Prueba real: refresh ajeno permanece sin rotar y puede
+renovarse después; access original deja de funcionar. Suite
+dirigida final 19/19 (45.9 s), sin el test de socket de 22 s
+que sí estaba en la dirigida anterior y en la suite completa.
+
+Backend: full **178/178** integración (+5) con PostgreSQL y
+Redis reales, Redis 2/2, Nest 4/4 y unitarias 661/661.
+Prueba dirigida super admin con mustChangePassword=true:
+logout-access permitido y otra sesión intacta. Prisma
+migración fresca probada además de upgrade sobre DB baseline.
+ESLint backend 0; frontend 37/46 previos.
+
+Full browser repetido con el código final y fixture recién
+sembrado: **86/86** (4.2 min), Chromium local alternativo,
+5 tests nuevos desde ciclo 18. CI mantiene su navegador y
+configuración oficial. Snapshot anterior 85/85 antes de la
+defensa adicional. /users/me y WebSocket prueban rechazo
+real de access familiar incluso si se reinstala cookie;
+GET session no sustituye autorización de Nest.
+TypeScript final, build Next/Nest y Prisma validate exit 0.
+ESLint sigue con los 37 errores / 46 avisos de fuente previos;
+no ocultar reglas. NO-GO hasta cerrar vida de sesión en cambios
+de cuenta/rol/contraseña y demás P0. Todos los experimentos
+fueron desechables. No se hizo merge, deploy, force-push,
+cambio de dependencias ni escritura en producción.
+
+## Ciclo 20 — 30 dic, 07:23 COT — P0 identidad, credenciales y experiencia de cuenta
+
+### Reproducción y solución
+
+- En baseline con API, PostgreSQL y Redis desechables, cinco
+  regresiones P0 reproducidas: tras cambiar contraseña el access
+  anterior aún devolvía 200; tras cambiar rol se podía renovar
+  (201); un administrador podía cambiar su propia contraseña sin
+  acreditar la actual (200); PATCH /users/me quedaba interceptado
+  por la ruta dinámica (403); Secretaría podía resetear contraseña
+  mientras el usuario se transfería concurrentemente a otro colegio
+  (200). Riesgos de acceso y privacidad, también para super admin.
+- Migración aditiva `20261230122300_user_auth_version`: nueva
+  columna `User.authVersion INTEGER NOT NULL DEFAULT 0`. Tokens
+  nuevos llevan epoch de usuario, además de institución y familia.
+  AccessIdentityService comprueba epoch en HTTP y WebSocket;
+  legacy sin epoch solo sirve mientras el epoch sea cero. No se
+  cambia el significado del hash ni se borra información histórica.
+- Emisión de sesión, cambios de rol/colegio/correo y password,
+  recuperación por email y reset administrativo serializan sobre
+  la fila de usuario (actor y objetivo en orden estable para
+  escrituras administrativas). Revalidación de identidad,
+  alcance y familia del actor bajo lock y de contraseña/epoch
+  del objetivo después de bcrypt, fuera del lock. Cambio de
+  credenciales invalida refresh, access y enlaces de reset
+  pendientes en la misma transacción; nombre o correo equivalente
+  normalizado no reinicia sesión. Rechazo de modificación escolar
+  de super admin global. No afirmar que se cancelan peticiones
+  autorizadas antes de la revocación ni sockets ociosos de inmediato.
+- Reset de email: emisión verificando correo actual y usuario no
+  eliminado, consumo CAS del enlace aún vigente y no usado, en
+  misma transacción que password, incremento de epoch y revocación
+  de credenciales. Prueba de concurrencia y rollback inducido.
+  Política unificada mínimo 8 caracteres (login ya lo exigía),
+  máximo 72 bytes UTF-8 (bcrypt trunca), no usar código de usuario.
+  Contraseñas antiguas no se reescriben automáticamente; reset
+  administrativo exige nueva contraseña al siguiente acceso.
+- PATCH /users/me permite únicamente nombres/apellidos, sin
+  cambio de rol/colegio/identidad de login ni contraseña en un DTO
+  genérico. Se agrega PATCH /users/me/password, evitando GET
+  previo y problemas por identificador interno/publicId; se
+  conserva endpoint histórico. Todos los cambios propios, incluido
+  super admin, requieren contraseña actual. Correo institucional
+  editable por administración, no por autoservicio no verificado.
+- Un solo formulario accesible de contraseña para estudiante,
+  docente y perfil común (incluye Secretaría/super admin),
+  indicación de cierre en todos los dispositivos, notificación y
+  redirección al portal correcto para volver a ingresar. Se
+  mantienen IDs de Driver.js, se corrigen tutoriales/manual y
+  ayuda de edición de usuario. Recuperación pública deja de
+  adjuntar una cookie bearer antigua.
+- Upgrade sobre DB baseline y migraciones desde cero probados
+  localmente. Despliegue posterior requiere orden coordinado:
+  aplicar migración antes de arrancar código nuevo; evitar mezcla
+  de instancias de versiones anteriores que no comprueben epoch
+  y no usar rollback de código como sustituto de reautenticación.
+
+### Siguientes P0 detectados
+
+- Evitar que una petición pendiente/reintento de una cuenta
+  pueda ir con cookies de una cuenta distinta tras cambio de
+  identidad en navegador. Llevar una referencia de familia
+  estable desde AuthProvider al interceptor y validar en BFF,
+  sin GET sesión por cada petición. Coordinación entre pestañas
+  sin enviar JWT.
+- Lecturas UsersService.findOne/findOneByPublicId hacen
+  precheck de institución seguido de lookup por identificador
+  sin predicado tenant; reducir consulta duplicada y probar
+  transferencia intercalada. Revisar otras lecturas análogas.
+- Transferencias de colegio/rol con relaciones académicas:
+  diseñar política de conservación, vínculo y autorización
+  basada en modelo real. No borrar histórico para simplificar
+  ni afirmar que está resuelto. Revalidar estado de institución
+  frente a operaciones iniciadas antes de su suspensión.
+- Continuar revisión de arquitectura/Redis/dependencias y
+  super admin de colegios; sostener mejoras de Materiales,
+  tutoriales, responsive, marca e introducción 3D sin perder
+  rendimiento ni accesibilidad.
+
+### Verificación final
+
+- 661/661 unitarias CI y 40/40 pruebas de fuente Auth/Users
+  dirigidas; 187/187 integración (+9), con PostgreSQL/Redis
+  reales desechables; 2/2 Redis; 4/4 Nest E2E. Los casos de
+  baseline pasan, también rollback, enlace concurrente,
+  contraseñas de todos los dispositivos, epoch legacy, no-op
+  de correo/nombres incluyendo campos opcionales null.
+- 3/3 Playwright dirigidas sobre cuentas sintéticas reales
+  (estudiante, docente, Secretaría) y 89/89 suite completa
+  (+3) con Chromium local alternativo, 6.5 minutos. Controla
+  formulario, validación, notificación de reautenticación,
+  ingreso con clave nueva y revocación de otra sesión.
+- TypeScript frontend, build de Next y Nest, Prisma validate,
+  ESLint backend y diff check terminaron en exit 0. Lint
+  frontend permanece en 37 errores / 46 avisos previos; no
+  bajar reglas. La primera corrida completa local se interrumpió
+  por disponibilidad de recursos/red de herramientas; se
+  repitió con binarios locales y concluyó correctamente.
+- NO-GO hasta cerrar P0 y CI, no se tocó producción ni main.
+  No hubo upgrade de dependencias en este ciclo.
+
+## Ciclo 21 — 30 dic, 08:23 COT — P0 aislamiento del login de cada pestaña
+
+Base verificada `60b9d91ad8465a9a6ede64b9674f0477e077ea82`.
+CI #122 del ciclo anterior: 661 unitarias, 187 integración,
+2 Redis, 4 Nest E2E, 89 navegador, todos esos jobs correctos;
+guardas de secretos y lint backend correctos. Único job fallido:
+lint frontend 37 errores / 46 avisos anteriores.
+
+### Reproducción real
+
+Con el fixture oficial desechable, dos usuarios reales sintéticos
+(estudiante y docente), Next, Nest, PostgreSQL 15 y Redis 7,
+los cuatro casos nuevos fallaron en baseline:
+- Una petición con referencia de una familia anterior del mismo
+  usuario obtuvo 200 en vez de 409 después de un nuevo login.
+- Editar el nombre en un perfil de estudiante que seguía abierto
+  después de iniciar sesión como docente **modificó el nombre
+  del docente** (de Profe a Edicion sintetica directa).
+- Retardar el 401 de aquella escritura, cambiar cookies al docente
+  y dejar reintentar Axios volvió a modificar al usuario incorrecto
+  (Edicion sintetica tardia).
+- Inicio real de sesión en una segunda pestaña no ocultó la interfaz
+  del anterior usuario. Los otros 15 tests dirigidos pasaron.
+  Se resembró el fixture antes de la solución; no eran datos reales.
+
+### Cambio y límites
+
+- Una referencia de login, no credencial, usa el prefijo estable
+  de `rec_session_rev`; la segunda parte cambia con cada refresh.
+  Comparador compartido cliente/servidor. Axios captura la revisión
+  original **sincrónicamente** al crear la solicitud protegida,
+  conserva esa referencia en su retry y no acepta resultados ni
+  reintentos de una referencia invalidada localmente. Si la cuenta
+  cambia, no se intenta un refresh sobre otra familia.
+- BFF `/api/rec` compara la referencia recibida con la cookie antes
+  de consumir body/llamar a Nest (409 REC_SESSION_CHANGED, no-store);
+  `/api/auth/refresh` también comprueba la referencia antes de llamar
+  al backend y devuelve la versión vigente tras rotación. Mantiene
+  compatibilidad de clientes API directos y enlaces nativos sin
+  ese header. No es un mecanismo de autenticación/RBAC ni promete
+  detener un cliente que omita deliberadamente el header. Nest
+  sigue debiendo autorizar cada operación. Próximo endurecimiento
+  de enlaces nativos a archivos/imagenes y bundles viejos: evaluar
+  sin exponer credenciales ni romper descargas autorizadas.
+- AuthProvider usa una hidratación compartida, explícitamente
+  espera a asociar los paneles y detalle de Materiales al login
+  antes de montar componentes que consultan datos, sin GET
+  sesión por petición. Sesiones antiguas sin referencia de login
+  deben volver a ingresar. Login y cierre anuncian cambio por
+  BroadcastChannel y evento storage de respaldo (solo referencia
+  no autenticante, entrada retirada; jamás JWT). Pestaña anterior
+  se desmonta mostrando aviso y opción Continuar sin borrar la
+  cookie nueva. Logout solo anuncia cierre de su propia familia.
+  Socket revalida la referencia original incluso en primera
+  conexión y antes de renovar; nunca adopta otra cuenta.
+- Web Locks mantiene serialización de login/refresh/logout en
+  navegadores compatibles; el BFF rechaza versiones de otra familia
+  aun si no se recibe evento de pestañas, pero no puede cancelar
+  operaciones de A ya autorizadas en vuelo antes de cambiar login.
+  No se sostiene que el fallback resuelva cualquier carrera de
+  navegadores/no cooperantes ni que desaparezcan archivos nativos
+  ya abiertos. Sin cambio de dependencias de proyecto ni del
+  esquema/backend. Se recuperó checkout en computadora cloud nueva
+  e instaló lockfile congelado; recursos de tests aislados.
+
+### Pruebas y rendimiento medido
+
+- 19/19 Playwright dirigidas (cuatro regresiones + 15 previas de
+  logout, refresh y socket), y **94/94** full navegador (+5,
+  5.3 minutos con Chromium local alternativo). El quinto caso
+  demuestra que una escritura correcta no genera GET de sesión
+  ni refresh suplementario; un 401 dentro de la misma familia
+  realiza exactamente un GET no-socket de comprobación y un
+  refresh, dos intentos de escritura, y termina guardando una
+  única vez en el usuario correcto. No se extrapola a latencia p95.
+- TypeScript exacto y lint de frontend: 37 errores / 46 avisos
+  anteriores; no se silencian reglas. No cambios de fuente backend
+  en este ciclo, build Nest correcto para API E2E; CI anterior
+  estable en todas sus suites salvo lint frontend.
+- Pendiente P0: lecturas findOne/findOneByPublicId (precheck y
+  consulta por ID sin scope simultáneo), análisis de transferencias
+  e invariantes de relaciones académicas, lints y optimización.
+  **Próximo ciclo** alternar con Materiales: revisar flujos reales,
+  paginación y archivos, visibilidad, carga/error/estados vacíos,
+  productividad docente/estudiante, pruebas responsive y de
+  aislamiento; después regresar a P0. Mantener activas todas las
+  prioridades, marca 3D y super admin. NO-GO; sin main ni producción.
+- Build de producción Next y typecheck `tsc --noEmit
+  --incremental false` con código final: exit 0. Advertencia
+  preexistente de Edge Runtime obsoleto, revisar en otro ciclo.
+
+## Ciclo 22 — 30 dic, 09:23 COT — P0/P1 Materiales de estudio
+
+Base `5d13e1dff4d816b84c2b3c91b8687ec42b080907`.
+CI #123 confirmado: 94 Playwright, 4 Nest E2E, 661 unitarias,
+187 integración y 2 Redis; guardas y lint backend pasaron.
+Único fallo del flujo anterior: lint frontend 37 errores/46 avisos.
+
+### Problemas comprobados en PostgreSQL/Redis desechables
+
+- Docente con asignaciones (grupo A, materia A) y (grupo B,
+  materia B) recibía combinaciones cruzadas en listados de
+  Materiales y Temarios. Lectura individual ya exigía el par
+  exacto, por lo que la lista exponía títulos y enlaces que
+  luego devolvían acceso denegado. Baseline del caso combinado
+  falló: dos filas en lugar de una. No confundir el alcance
+  institución con el de asignación docente.
+- Una matrícula WITHDRAWN todavía permitía listar recursos
+  privados (200, esperado 403); se elegía una matrícula con
+  findFirst sin estado ni orden. Tras traslado de grupo,
+  no debería seguir dando acceso por la matrícula histórica.
+- La API paginaba 20 por defecto, pero los dos clientes
+  descartaban meta y volvían a paginar/filtrar en memoria.
+  La UI docente filtraba además sus propios materiales después
+  de cortar el resultado. Fixture 30 publicaciones propias y
+  25 de otro docente autorizado: la petición mine=true devolvía
+  total 55/5 páginas en vez de 30/3; las publicaciones propias
+  antiguas podían quedar ocultas por la primera página ajena.
+- Autor trasladado de colegio seguía intentando editar/eliminar
+  su material anterior: 500 por trigger tenant de PostgreSQL,
+  no 403. El trigger era una defensa útil; antes de su rechazo
+  el código de eliminación podía intentar borrar archivo o
+  emitir notificaciones. No afirmar que el trigger se saltó.
+
+### Implementación
+
+- DTO de consulta validado (página/limit acotados, título/
+  descripción hasta 120 caracteres, tipo/alcance y IDs
+  positivos; mine=true exclusivo de rol PROFESOR). Búsqueda
+  literal, case-insensitive con escape de %/_/barra invertida.
+  Filtros se cruzan con alcance del actor antes de select/count;
+  paginación determinista por id descendente. Par grupo/materia
+  exacto agrupado por grupo, reutilizado en Temarios. Estudiante:
+  matrícula ACTIVE, sin borrado lógico ni fecha de retiro,
+  determinista por id descendente; conserva alcance GROUP/GRADE
+  dentro de la institución. No imponer política escolar nueva.
+- API lista añade nombres de materia/grupo/grado por selección
+  acotada, y contexto/materias asignadas del grupo actual del
+  estudiante. No cargar catálogos institucionales enteros ni
+  datos personales para etiquetar una tarjeta. Update/delete
+  exigen acceso de lectura y autoría antes de cualquier efecto;
+  docente trasladado recibe 403, conserva archivo/registro.
+  Esto no serializa aún una transferencia que comience después
+  del precheck de escritura; revisar con demás invariantes P0.
+- Hook compartido de listado, acciones de filtros resetean la
+  página en el mismo cambio de estado, URL persistente y filtros
+  por cuenta; admite alias materia de enlaces del panel. Consulta
+  acotada, debounce 250 ms para búsqueda, AbortController y
+  clave de resultado para descartar respuestas anteriores.
+  Meta del servidor determina resultados y últimas páginas;
+  al borrar última fila vuelve a la última página real.
+  No oculta errores como catálogos vacíos. Reintentar sin perder
+  filtros; controles permanecen disponibles durante la carga.
+- Docente: filtros de grupo/materia de asignaciones reales,
+  publicaciones propias desde servidor, confirmar y bloquear
+  borrado repetido mientras está en curso. Estudiante: un único
+  listado responsive (antes DOM móvil + desktop duplicado),
+  vistas Lista/Tarjetas, textos Enlace/Documento, acciones
+  diferenciadas Ver detalles/Abrir recurso y áreas táctiles
+  de 44 px. Imágenes explícitas o extensiones de imagen
+  reconocibles, lazy/async; no tratar cada URL de video/PDF
+  como miniatura. Se conserva navegación y anchors de tutorial.
+  Manual y guía dinámica sincronizados; no afirmar que videos
+  tutoriales se regrabaron en este ciclo.
+- Conservar materiales por grupo/grado y opción archivo/enlace.
+  Mejorar descubrimiento antes de agregar herramientas nuevas:
+  Colombia Aprende [catálogo REDAprende](https://colombiaaprende.edu.co/recurso-coleccion/catalogo-de-contenidos-red-aprende)
+  organiza acceso de docentes/estudiantes por niveles, áreas y
+  formatos; [Aprender Digital Ligera](https://movil.colombiaaprende.edu.co/)
+  evidencia valor de recursos ligeros y acceso móvil. [Guía MEN
+  de gestión de recursos educativos](https://www.mineducacion.gov.co/1780/articles-411089_recurso_8.pdf)
+  apoya accesibilidad y pertinencia. Son referencias de práctica/
+  diseño, no obligación de copiar plataforma ni migrar gradebook.
+  Herramienta escolar no debe esconder recursos viejos; mantener
+  enlaces/descargas y control autoral con límites de red.
+- Pendientes de Materiales: resúmenes de dashboard docente/
+  estudiante aún usan listStudy legado (20 filas y cuentas
+  parciales). Diseñar agregación por grupo/materia y recuento
+  total real sin leer toda la biblioteca; no cargar todos los
+  recursos solo para contar. Revisar notificar por alcance GRADE
+  (hoy notifyGroup), fan-out de notificaciones, rutas/archivos
+  nativos (fence de sesión, cache/streams y borrado físico antes
+  de confirmar DB), duplicados y temporales huérfanos, validez
+  de enlaces/portadas, política de historial y material de
+  docentes sin asignación. No eliminar datos/funcionalidad.
+  Medir planes/indexes a escala antes de añadirlos. P0 en cola:
+  autorización lecturas Usuarios y traslado académico, Redis,
+  dependencias y lints restantes.
+
+### Siguiente foco funcional investigado: Recuperaciones
+
+Referencia de práctica local, no política global ni contacto:
+[I. E. Francisco Miranda](https://franciscomiranda.edu.co/) y
+su [SIEE 2025 publicado](https://modulo.master2000.net/recursos/uploads/92/2025/SIE2025ACTUALIZADO.pdf)
+describe apoyo permanente y ventanas formales diferenciadas,
+más actas de planes a familias. Ambas
+[Javiera Londoño Sevilla](https://iejavieralondonobarriosevilla.edu.co/)
+y Miranda enlazan Master2000; no atribuir el SIEE de Miranda a
+Javiera, no asumir que es exactamente la Miranda mencionada por
+Juan, no inferir política 2027 ni prometer reemplazo/integración.
+En el siguiente análisis de Recuperaciones, reproducir con
+datos sintéticos tres recorridos: docente detecta dificultad
+y propone apoyo antes de ventana; estudiante diferente solicita
+recuperación formal durante ventana; docente/Secretaría consultan
+resultado/acta posterior al cierre. Verificar primero qué existe
+ya, informes/exports y reglas institucionales; si falta soporte,
+preferir extensión compatible/reversible. No contactar colegios.
+Para marca/3D, referencia del portafolio de Juan con fallback
+sin WebGL y movimiento reducido; no intro obligatoria en login.
+
+### Verificación y medición
+
+- Baseline: 3/3 regresiones de consulta fallaron en integración
+  real. Caso adicional de autor trasladado falló con 500 tanto
+  en PUT como DELETE, bloqueados por trigger, no por el servicio.
+  Final dirigida 19/19, incluidas las cuatro nuevas, aislamiento
+  entre dos instituciones, búsqueda literal %, paginación 30
+  propias/25 ajenas y rotación de matrícula. Suite completa
+  191/191 (+4) en PostgreSQL 15 / Redis 7 desechables y 2/2 Redis.
+- 661/661 unitarias en CI-equivalente, 5/5 pruebas de fuente
+  MaterialsService reparadas (mocks de contexto actual),
+  4/4 Nest E2E, 6/6 Playwright dirigidas (Materiales + tutorial).
+  Full navegador **95/95** (+1), 4.7 minutos, Chromium local
+  alternativo. La nueva prueba usa 25 recursos sintéticos creados
+  por API real, localiza el más antiguo en ambas cuentas, confirma
+  URL página 2/3, búsqueda global, recuperación 502, estado vacío
+  y una sola representación de cada recurso; comprueba anchos
+  320/390/768/1024/1440 sin overflow una vez asentada transición.
+- En el recorrido docente de páginas 2 y 3: exactamente dos
+  GET de materiales (una por página), 0 GET de catálogos globales.
+  Estudiante página 3: un GET de materiales y 0 catálogos globales.
+  Límite UI 12 por defecto (6/12/24 seleccionable); no afirma p95
+  ni ahorro de bytes universal. Se verificó que enlaces no se
+  cargan erróneamente como miniaturas.
+- Lint frontend **27 errores / 45 avisos** vs 37/46 anterior:
+  10 errores de efectos React y un aviso menos, sin silenciar
+  reglas. Lint backend exit 0; build Nest/Next, Prisma validate,
+  TypeScript frontend final y git diff check exit 0. El build
+  Next mantiene aviso previo de Edge Runtime obsoleto.
+- No migración de esquema, no cambio de lockfile/dependencias,
+  ningún servicio o dato real. Conserva NO-GO hasta cierre
+  de P0 y CI. Todas las mejoras proceden del fixture desechable.
+
+## Ciclo 23 — 2026-12-30 10:23 COT — Recuperaciones: matrículas, historial y acompañamiento
+
+### Contraste con el uso escolar (P1, sin imponer política)
+
+- El [SIEE 2025 de I.E. Francisco Miranda](https://modulo.master2000.net/recursos/uploads/92/2025/SIE2025ACTUALIZADO.pdf) y el [Ministerio de Educación Nacional, SIEE](https://www.mineducacion.gov.co/1780/w3-article-397381.html?_noredirect=1) distinguen autonomía institucional, seguimiento durante el año y estrategias de apoyo. El [Documento 11, pp. 39–42](https://www.mineducacion.gov.co/1759/articles-213769_archivo_pdf_evaluacion.pdf#page=40) presenta acompañamiento permanente y un caso con informe/acta para consejo y Secretaría. No extrapolar una escala, fechas o formatos particulares a todos los colegios.
+- Rec ya permite observaciones individuales con tipo SEGUIMIENTO, mejoras propuestas y estado pendiente/atendida, sin depender de la ventana. Mantener esta capacidad en vez de duplicar otro módulo de apoyo: agregar acceso explícito desde Recuperaciones para docente y estudiante y explicar distinción en guía textual y dinámica. El vídeo no se regrabó.
+- Mantener solicitud formal del estudiante en ventana definida por Secretaría, respuesta y actividades/notas por el docente asignado. El cierre conserva las lecturas, y Secretaría puede consultar el resultado sin reabrir: nuevo historial real por grupo, paginación de 12, estado/fecha/nota/docente/comentario, estados de carga/error/vacío y reintento con cancelación de peticiones antiguas. No denominarlo acta oficial ni automatizar promoción o aprobación con nota fija.
+- Reducir ambigüedad en textos: COMPLETED significa proceso completado, no necesariamente que se aprobó la materia. Configuración de ventana: un hook para los tres roles, derivación de apertura/cierre por fechas mientras la pantalla permanece abierta, error de consulta explícito, bloquear escrituras de docente/estudiante si no se pudo verificar; API sigue siendo autoridad.
+
+### P0 reproducido y corregido
+
+- Fixture real con matrícula antigua cerrada y matrícula actual activa: el código inicial elegía el grupo histórico (y profesor incorrecto). Crear ahora exige matrícula no eliminada, activa, sin fecha de finalización y del mismo período que la ventana; materia activa y no eliminada, coherente con período (o vínculo legado sin período); docente vigente de misma institución. Criterio determinista de orden; misma función inclusiva de ventana para configuración y servicio.
+- Estadísticas por estudiante incluían expedientes de otros docentes de la misma institución; agrupación por estado también contabilizaba solicitudes canceladas por soft delete. Usar un único predicado con institución, autoría docente cuando corresponde y deletedAt explícito para count/groupBy/aggregate. Misma protección en agregados por grupo y pendientes por institución; se elimina consulta redundante de vinculación sin otorgar acceso a datos ajenos.
+- Edición de actividad admitía fecha límite anterior a inicio. Edición y adjunto verificaban solo el creador, no que solicitud padre siguiera visible y dentro de su scope. Centralizar autorización del expediente antes de efectos y validar fecha. Lecturas de históricos autorizadas se conservan.
+- Paginación de solicitudes aceptaba entradas negativas/no numéricas/fraccionarias y podía devolver 500 de Prisma. Reutilizar DTO validado (límite 100, página positiva), orden estable fecha/id. No se alteró esquema ni estado real, ni versión de dependencias.
+
+### Siguientes focos
+
+- Prioridad máxima: terminar las 27 infracciones frontend restantes sin silenciar reglas y corregir consultas compartidas de usuarios (doble lectura por id/publicId), relaciones de traslado/inactividad y suspensión en curso. En Recuperaciones aún se requiere historial paginado real y filtros/contadores globales de docente/estudiante (los clientes antiguos consumen solo primera página), concurrencia de cambios de estado/ventana y archivos (persistencia, reemplazo, contenido/stream, limpieza), aislamiento de observaciones, protección de historial frente a borrado y reubicación, vínculo explícito a período/acta configurable y exportación privada solo tras revisar flujos institucionales. No introducir roles/funciones de familia, plantillas de actas ni nota de aprobación universal sin validación del flujo.
+- Separar formalmente política institucional y apoyo permanente: no inventar autorización para cambiar expedientes históricos; conservar la trazabilidad y determinar futuras mejoras con evidencia. El enlace a Observaciones aprovecha el módulo existente, no afirma que sea un plan formal completo. Revisar las matrículas de dicho módulo (actualmente solo comprueba status ACTIVE en creación).
+
+### Verificación
+
+- CI anterior #124 (583a183): 6/7 jobs aprobados, incluidos E2E, integración, unitarias, guards y build; solo lint frontend pendiente (27 errores/45 avisos).
+- Baseline del ciclo: primer intento de fixture corregido por emails sintéticos no normalizados; segunda ejecución real 5/5 fallaron (grupo histórico, stats ajenas, fecha inválida, paginación 500, recorrido formal asignado al docente equivocado). Con cambios, 5/5 en dos ejecuciones dirigidas. Se verificó adicionalmente rechazo de matrícula retirada o finalizada, solicitud padre cancelada y adjunto sin side effects, colectivos tras cierre y paginación inválida 400.
+- Suite backend: 661/661 unitarias, 196/196 integración (13 suites, +5, PostgreSQL 15 desechable), 2/2 Redis real desechable, 4/4 Nest E2E; lint backend, Prisma validate y build Nest exit 0.
+- Browser: 1/1 dirigido en dos ejecuciones, última confirma apoyo individual antes de la ventana por API real, solicitud formal y cierre, 13 solicitudes sintéticas con paginación 12+1, nota 2 con estado completado, recuperación 502 de historial y ventana, cinco tamaños 320/390/768/1024/1440 sin overflow. Suite completa **96/96**, 4.5 min, Chromium alternativo local. TypeScript frontend exit 0; lint frontend permanece 27 errores/45 avisos, sin nuevas infracciones ni reglas silenciadas.
+- No tocar main, producción, secretos ni dependencias. Prisma ofrecía un salto mayor 7.10.1→8.0.1 en CLI; no instalar sin estudiar compatibilidad y ensayar migración aislada.
+- Build Next final exit 0; 959 pruebas acumuladas en la pasada local (661+196+2+4+96). Se conserva NO-GO por lints pendientes y P0 aún abiertos.
+
+## Ciclo 24 — 2026-12-30 11:23 COT — Usuarios: ámbito, baja, cupos y búsqueda
+
+### P0: evidencia y correcciones
+
+- CI #125 (4eef212): 6/7 jobs aprobados; compilación y pruebas correctas, pendiente únicamente lint frontend.
+- Reproducción real: siete regresiones dirigidas fallaron contra la base inicial. La lectura de perfil comprobaba tenant en una consulta y proyectaba en otra sin tenant; se reprodujo el traslado exactamente antes de la segunda proyección, obteniendo correo/identidad del colegio nuevo. Reemplazo: una sola operación de lectura con predicado de identidad solicitada + institución + usuario actor actual (rol/epoch/familia y colegio activo), sin prelectura de tenant ni doble ida desde el controlador. El docente/estudiante solo ve su propio ID; Secretaría no ve SUPER_ADMIN agregado incorrectamente a un colegio. El guard JWT sigue siendo independiente; no afirmar una sola sentencia SQL de Prisma con relaciones.
+- Baja administrativa anterior ejecutaba `tx.user.delete`, cuyo delegado NO tiene los interceptores de soft delete del servicio: borraba matrícula y recuperación por cascada. Ahora archivo explícito (`deletedAt`, epoch incrementado), retirada de matrículas activas conservando vínculo histórico, revocación de sesiones/enlaces de restablecimiento y registros push en la misma transacción. No dar de baja la cuenta propia; docente con responsabilidades asignadas debe reasignarlas antes. La búsqueda/alta y conteos de cupo de Super Admin (groupBy, transacción y relación _count) excluyen archivados explícitamente. No purgar ni reutilizar automáticamente correo de una cuenta archivada: el procedimiento para reactivarla requiere diseño posterior.
+- Transferencia directa de alumno con expediente dejaba referencias cruzadas (y el listado de grupo revelaba datos del alumno ya trasladado); se bloquean mutaciones de institución con relaciones académicas, comunicaciones o historial sin una transición explícita, y cambio de rol con asignaciones activas. Perfiles sin vínculos mantienen cambios de colegio/rol permitidos y revocación anterior. La lista operativa de alumnos filtra matrícula activa, no retirada/no eliminada, período activo del colegio y usuario estudiante vigente de esa misma institución, con proyección de solo los campos necesarios. No se inventa migración de notas entre instituciones. SUPER_ADMIN es global (sin institución); alta de rol institucional requiere colegio.
+- Alta individual y cada fila masiva revalidan actor/sesión y época del colegio en la transacción, tras bcrypt. Se mantiene orden de bloqueos usuario(s) antes de colegio, orden de IDs para usuario(s); Secretaría obtiene bloqueo exclusivo del colegio antes de validar/consumir cupo para evitar upgrade concurrente. Si el colegio se suspende y reactiva mientras una solicitud está en curso, el epoch anterior ya no autoriza altas/cambios. Registro push también revalida bajo bloqueo; una solicitud retrasada no vuelve a registrar token de cuenta archivada. El bloqueo no afirma cubrir todavía todos los escritores de otros módulos.
+- La importación masiva anterior no aplicaba validación por elemento (array sin DTO de elementos) y podía registrar correos/roles/propiedades inválidos y devolver excepciones Prisma crudas. Validar cada fila aislada con el DTO canónico y conservar éxito parcial/índice, devolver campos inválidos o mensaje estable sin volcar stack ni SQL. Validar query de lista con DTO, page positiva y límite 100, rol conocido y colegio entero. No se alteró esquema ni dependencias.
+
+### P1: interfaz operativa
+
+- Búsqueda en Usuarios y accesos antes filtraba solo las 20 cuentas ya cargadas. Ahora API aplica ámbito + rol + palabras literales (nombre, apellido, correo, código) antes de paginación y devuelve total real. UI debounce 300 ms con reinicio de página, error/reintento visible, sin mostrar resultados de otra búsqueda y flag real de contraseña temporal. No descarga el catálogo completo.
+- Terminología de baja (no prometer borrado físico), confirmación que conserva historial, bloquea doble envío y orienta a reasignar responsabilidades del docente. El manual textual refleja búsqueda y baja; enlaces de estudiantes/docentes coherentes. No se regraba vídeo todavía.
+
+### Pendientes prioritarios
+
+- Directorios de Estudiantes y Docentes aún consumen la primera página en `usersApi.list`; corregir paginación/filtros/contadores de ambos y evitar N+1 al consultar asignaciones de grupo. Auditar lista de grupos accesible por profesores de la misma institución sin asignación; no confundir pertenecer al colegio con autorización sobre el grupo. Verificar escrituras concurrentes de matrícula/asignación frente a traslado/baja y la política de conservación en cascadas de eliminación de colegio (flujo aparte, NO ejecutar en producción).
+- Medir consultas e índices de lista con colegios sintéticos grandes (sin agregar índices especulativos); la validación masiva mantiene orden y éxito parcial, revisar límites/latencias de bcrypt y concurrencia sin perder cupos ni sobrecargar API. Revisar cómo reactivar una baja sin recrear historial ni reutilizar credenciales antiguas. Terminar lint frontend sin deshabilitar reglas.
+- Prueba de navegador detectó que el Input común carecía de asociación etiqueta/control (el buscador no tenía nombre accesible). Se añadió useId/for, respetando IDs explícitos, lo que beneficia formularios que usan ese componente. En la confirmación de baja se asocia el perfil al ID de navegación, se cancela la carga anterior y se envía solo el publicId del perfil confirmado, no un ID nuevo con identidad antigua.
+- Siguiente ciclo recomendado: directorios Secretaría + integridad de asignaciones. En Estudiantes se descarga solo la primera página de usuarios y se hace `Promise.allSettled(groups.map(listGroupStudents))` de todos los grupos; un fallo se interpreta como “sin grupo”, y `assignOrChangeStudentGroup` elimina antes de reasignar (riesgo de pérdida si la segunda petición falla). Priorizar proyección paginada con matrícula/estado de los resultados y totales reales, una reasignación transaccional con período y tenant verificados, autorización docente por grupo y selección masiva claramente limitada a página/consulta. En Docentes mantener carga de detalle cuando se expande, pero eliminar contadores falsos y primera página truncada.
+
+### Verificación
+
+- Baseline 7/7 fallaron con PostgreSQL real y API Nest. Iteraciones dirigidas 7/7, 7/7 y finalmente 9/9 (dos adicionales: búsqueda y restricciones rol/colegio, y se ampliaron baja/cupo/control plane/push). Se logró reproducir la carrera de proyección en una sola integración mediante instrumentación de los delegates reales, sin tocar la BD real.
+- 661/661 unitarias, 205/205 integración (13 suites, +9, 236.5 s), 2/2 Redis real, 4/4 Nest E2E; Prisma validate, build Nest y lint backend exit 0.
+- Dos ejecuciones dirigidas de navegador aprobadas. La primera se demoró porque el campo de búsqueda no tenía nombre accesible; corregido con etiqueta asociada. La segunda validó el código final: 22 cuentas sintéticas creadas por bulk con API real, cuenta original fuera de primera página localizada por correo, contraseña temporal visible, búsqueda de otra cuenta y reintento tras 502, baja confirmada sin perder ámbito; ancho 320/390/768/1024/1440 sin desbordamiento. El listado buscado solicitó páginas de máximo 20, no catálogo total. El bulk de 22 tardó ~9–16 segundos en dos pasadas locales (con carga de pruebas simultáneas); no extrapolar a producción, revisar latencia de alta masiva en ciclo dedicado.
+- Suite navegador completa 97/97 (+1), 6.1 min en Chromium local alternativo. TypeScript frontend 0, lint frontend 27 errores/45 avisos sin nuevas infracciones ni reglas silenciadas. Total pasada local: **969 pruebas** (661+205+2+4+97).
+- No cambios de esquema, dependencias, main, servicios ni datos de producción. Continúa NO-GO por P0 y lint pendientes.
+- Build Next final exit 0, con aviso previo de Edge Runtime obsoleto.
+
+## Ciclo 25 — 2026-12-30 12:23 COT — Matrícula actual y directorio de estudiantes
+
+### P0: integridad de matrícula, control de acceso y concurrencia
+
+- API anterior elegía el primer StudentGroup histórico sin período/estado, confundía una matrícula cerrada con la actual; SUPER_ADMIN podía buscar un período de cualquier escuela. El período se obtiene del colegio del estudiante, dentro de la transacción y bajo los mismos bloqueos que protegen cambios de cuenta y activación de período. Se revalidan rol, colegio, epochs y familia de sesión del actor; se comprueba estudiante vigente y destino de la misma escuela. POST legado mantiene rechazo de cambio implícito y PUT es reemplazo atómico. DTOs de ambos validan IDs enteros positivos, no se admite concatenación de datos externos.
+- Antes Secretaría ejecutaba DELETE del grupo anterior seguido de PUT del grupo nuevo. Ahora una sola escritura transaccional, con validación del destino antes del retiro; el fallo de la inserción (trigger sintético PostgreSQL que lanza error) revierte el retiro y la auditoría. La matrícula anterior se retira con WITHDRAWN, endedAt y deletedAt, se conservan la fila y sus relaciones de evaluaciones. Se mantiene la convención previa de soft-delete para no conceder acceso mediante consumidores legados; no se afirma que todos los reportes históricos ya incluyan filas retiradas. Reingreso al mismo grupo/período restaura la fila retirada; no revive matrículas en estados históricos PROMOTED/CLOSED. Idempotencia, concurrencia, rechazo de matrículas actuales duplicadas (conflicto explícito) y registro AuditLog transaccional de los cambios.
+- DELETE solo retira la matrícula actual, no las de períodos cerrados; notifica solo tras un retiro confirmado. GET grupo y materias consultan la matrícula presente y coherente con la institución, no la primera histórica. El cliente web envía el grupo esperado y el período esperado para PUT/DELETE, responde 409 si cambió la vista y vuelve a consultar. No se transfieren notas ni se inventa una regla de promoción.
+- Docente sin asignación ni dirección de grupo ya no puede consultar el padrón de ese grupo, aunque pertenezca al mismo colegio. Conservan acceso Secretaría, Super Admin y el docente que dirige o tiene asignación. Se reutiliza el predicado de cuenta/colegio vigente extraído de UsersService para la nueva consulta escolar.
+
+### P1: directorio, rendimiento y manual de Secretaría
+
+- Antes el directorio consultaba solo 20 estudiantes y hacía un GET de roster por cada grupo, ignorando fallos mediante allSettled (podía mostrar “Sin grupo” falsamente). Ahora endpoint de directorio exclusivamente Secretaría, proyección limitada paginada (20 por defecto, máximo 100), búsqueda literal por términos en nombres/apellidos/correo/código/grado/grupo, filtro por grupo, orden estable. Totales de institución con/sin matrícula y resultados de búsqueda se calculan en snapshot de PostgreSQL, no a partir de los visibles. Sin fan-out de rosters ni descarga de todo el padrón; el catálogo de grupos se conserva para elegir destinos. Sin nuevos índices especulativos ni supuestas métricas de producción.
+- Debounce 300 ms y reinicio de página/selección, paginación, período visible, bloqueo si no hay período activo, estados de carga/error/reintento separados para consulta y catálogo; no presentar error como lista vacía. Selección masiva se limita explícitamente a la página visible; verifica incluso no-ops, conservando selección fallida y errores por fila para reintentar. Confirmación de retiro diferencia baja de cuenta. Manual textual actualizado: correo/código (no documento inexistente), búsqueda global y alcance de selección, matrícula/periodo y conservación de historial. No regrabación de vídeo.
+- Playwright dirigido: 22 cuentas sintéticas, búsqueda de una fuera de la primera página, conteo institucional, cambio fallido 502 que conserva el grupo, cambio posterior real, exactamente 2 PUT (fallo y éxito), **0 DELETE previos y 0 GET de rosters**, recuperación ante 502 del listado, anchos 320/390/768/1024/1440 sin overflow.
+
+### Pendientes y riesgos observados
+
+- P0 siguiente: otras lecturas y autorizaciones (horarios, rendimiento/notas, comunicación y promociones) aún tienen consultas StudentGroup sin estado/período; validar casos históricos y no cambiar el modelo de promoción sin pruebas. La previsualización/promoción actual usa matrículas de grupo sin acotar período y transacción usa delegates que no interceptan soft-delete; requiere ciclo dedicado. Revisar eliminación de grupo/grado/colegio que puede eliminar expedientes en cascada y políticas de reactivación; NO operar en datos reales. En paralelo conceptual, directorio Docentes sigue truncado a 20 y sus totales/asignaciones requieren proyección paginada. Mantener prioridad alta a seguridad/rendimiento/arquitectura/tutorías de todos los roles, terminar lint y continuar las demás prioridades originales.
+- No migraciones, cambio de dependencias, despliegue ni cambios en main/producción. NO-GO hasta resolver P0 y CI.
+
+### Verificación
+
+- CI #126 (388d6b6) completó 6/7 jobs; únicamente lint frontend falló (27 errores / 45 avisos).
+- Baseline nuevo: 5/5 fallaron (historial, cambio, retiro, concurrencia, directorio). 8/8 en dos ejecuciones dirigidas; prueba adicional de Super Admin incorporada en suite completa. Pruebas reales PostgreSQL/Nest, fixture desechable. Respuestas 409 por vista obsoleta y prueba de rollback, auditoría, acceso del docente, búsqueda/aislamiento/paginación probadas.
+- Suite backend final: 661/661 unitarias, 214/214 integración (+9; 13 suites, 338.8 s), 2/2 Redis, 4/4 Nest E2E. Suite legada académica 19/19 dirigida aparte (no sumar al total estándar). Lint backend, Prisma validate, build Nest exit 0; TypeScript frontend exit 0. Lint frontend **26 errores / 45 avisos** (antes 27/45), sin nuevas infracciones o reglas silenciadas. Las dos pasadas dirigidas de navegador aprobaron (48.2 s y 30.7 s); la suite completa lo verifica de nuevo sobre el build final.
+
+- Playwright completo final **98/98** (+1, 7.3 min), total estándar local **979 pruebas** (661+214+2+4+98).
+
+- Build Next final exit 0; conserva el aviso previo de Edge Runtime obsoleto.

@@ -3,7 +3,6 @@ import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../../src/app.module';
-import { cleanTestDb } from '../helpers/db-cleanup';
 import { prismaTestClient as prisma } from '../helpers/prisma-test-client';
 import * as bcrypt from 'bcryptjs';
 
@@ -11,7 +10,7 @@ const TEST_PASSWORD = 'Test1234!';
 const HASHED_PASSWORD = bcrypt.hashSync(TEST_PASSWORD, 10);
 
 interface TenantFixture {
-  institution: { id: number };
+  institution: { id: number; publicId: string };
   secretaria: { id: number; email: string };
   profesor: { id: number; email: string };
   secretariaToken: string;
@@ -97,8 +96,6 @@ describe('Academic integration', () => {
   });
 
   beforeEach(async () => {
-    await cleanTestDb(prisma);
-
     const runId = Date.now();
     tenantA = await buildTenant(app, 'A', runId);
     tenantB = await buildTenant(app, 'B', runId);
@@ -106,6 +103,489 @@ describe('Academic integration', () => {
 
   afterAll(async () => {
     await app?.close();
+  });
+
+  describe('Matrícula actual y directorio escolar seguro', () => {
+    async function enrollmentFixture() {
+      const school = tenantA.institution.id;
+      const grade = await prisma.grade.create({
+        data: { institutionId: school, nombre: 'Décimo' },
+      });
+      const [first, second] = await Promise.all(
+        ['10A', '10B'].map((nombre) =>
+          prisma.group.create({
+            data: { institutionId: school, gradeId: grade.id, nombre },
+          }),
+        ),
+      );
+      const otherGrade = await prisma.grade.create({
+        data: { institutionId: tenantB.institution.id, nombre: 'Otro' },
+      });
+      const other = await prisma.group.create({
+        data: {
+          institutionId: tenantB.institution.id,
+          gradeId: otherGrade.id,
+          nombre: 'Otro',
+        },
+      });
+      const period = async (codigo: string, estado: 'ACTIVE' | 'CLOSED') =>
+        prisma.academicPeriod.create({
+          data: {
+            institutionId: school,
+            nombre: codigo,
+            codigo,
+            estado,
+            fechaInicio: new Date('2026-01-01'),
+            fechaFin: new Date('2026-12-31'),
+          },
+        });
+      const past = await period('pasado', 'CLOSED');
+      const active = await period('actual', 'ACTIVE');
+      const student = await prisma.user.create({
+        data: {
+          institutionId: school,
+          nombres: 'Zaira',
+          apellidos: 'Histórica',
+          email: `zaira.${school}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'ESTUDIANTE',
+        },
+      });
+      const history = await prisma.studentGroup.create({
+        data: {
+          studentId: student.id,
+          groupId: first.id,
+          academicPeriodId: past.id,
+          status: 'CLOSED',
+          endedAt: new Date('2026-06-30'),
+        },
+      });
+      const put = (groupId: number) =>
+        request(app.getHttpServer())
+          .put(`/academic/students/${student.id}/group`)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+          .send({ groupId });
+      const get = () =>
+        request(app.getHttpServer())
+          .get(`/academic/students/${student.id}/group`)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      const remove = () =>
+        request(app.getHttpServer())
+          .delete(`/academic/students/${student.id}/group`)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      const current = () =>
+        prisma.studentGroup.findMany({
+          where: {
+            studentId: student.id,
+            academicPeriodId: active.id,
+            status: 'ACTIVE',
+            deletedAt: null,
+            endedAt: null,
+          },
+        });
+      return {
+        school,
+        first,
+        second,
+        other,
+        past,
+        active,
+        student,
+        history,
+        put,
+        get,
+        remove,
+        current,
+      };
+    }
+    it('ignora el historial cerrado y asigna en el período actual', async () => {
+      const f = await enrollmentFixture();
+      const before = await f.get();
+      expect(before.status).toBe(200);
+      expect(
+        before.text === '' ||
+          before.body === null ||
+          Object.keys(before.body).length === 0,
+      ).toBe(true);
+      const assigned = await f.put(f.second.id);
+      expect(assigned.status).toBe(200);
+      expect(assigned.body.academicPeriodId).toBe(f.active.id);
+      expect((await f.get()).body.groupId).toBe(f.second.id);
+      expect(
+        await prisma.studentGroup.findUnique({ where: { id: f.history.id } }),
+      ).toEqual(f.history);
+    });
+    it('cambia de grupo sin eliminar previamente y conserva la matrícula si el destino es inválido', async () => {
+      const f = await enrollmentFixture();
+      const old = await prisma.studentGroup.create({
+        data: {
+          studentId: f.student.id,
+          groupId: f.first.id,
+          academicPeriodId: f.active.id,
+        },
+      });
+      expect((await f.put(f.other.id)).status).toBe(403);
+      expect((await f.current()).map((x) => x.id)).toEqual([old.id]);
+      const moved = await f.put(f.second.id);
+      expect(moved.status).toBe(200);
+      expect((await f.current()).map((x) => x.groupId)).toEqual([f.second.id]);
+      const previous = await prisma.studentGroup.findUnique({
+        where: { id: old.id },
+      });
+      expect(previous).toMatchObject({
+        status: 'WITHDRAWN',
+        endedAt: expect.any(Date),
+      });
+      expect(
+        await prisma.studentGroup.findUnique({ where: { id: f.history.id } }),
+      ).toEqual(f.history);
+      const returned = await f.put(f.first.id);
+      expect(returned.status).toBe(200);
+      expect(returned.body.id).toBe(old.id);
+      expect((await f.current()).map((x) => x.id)).toEqual([old.id]);
+    });
+    it('retira únicamente la matrícula activa sin tocar el historial', async () => {
+      const f = await enrollmentFixture();
+      const old = await prisma.studentGroup.create({
+        data: {
+          studentId: f.student.id,
+          groupId: f.second.id,
+          academicPeriodId: f.active.id,
+        },
+      });
+      expect((await f.remove()).status).toBe(200);
+      expect(await f.current()).toEqual([]);
+      expect(
+        await prisma.studentGroup.findUnique({ where: { id: f.history.id } }),
+      ).toEqual(f.history);
+      expect(
+        await prisma.studentGroup.findUnique({ where: { id: old.id } }),
+      ).toMatchObject({ status: 'WITHDRAWN', endedAt: expect.any(Date) });
+      expect((await f.remove()).status).toBe(200);
+    });
+    it('serializa dos asignaciones simultáneas y deja una única matrícula actual', async () => {
+      const f = await enrollmentFixture();
+      const results = await Promise.all([
+        f.put(f.first.id),
+        f.put(f.second.id),
+      ]);
+      expect(results.map((x) => x.status)).toEqual([200, 200]);
+      expect(await f.current()).toHaveLength(1);
+    });
+    it('rechaza cambios y retiros de una vista desactualizada', async () => {
+      const f = await enrollmentFixture();
+      const old = await prisma.studentGroup.create({
+        data: {
+          studentId: f.student.id,
+          groupId: f.first.id,
+          academicPeriodId: f.active.id,
+        },
+      });
+      const path = `/academic/students/${f.student.id}/group`;
+      const auth = `Bearer ${tenantA.secretariaToken}`;
+      const stale = await request(app.getHttpServer())
+        .put(path)
+        .set('Authorization', auth)
+        .send({
+          groupId: f.second.id,
+          expectedGroupId: null,
+          expectedPeriodId: f.active.id,
+        });
+      expect(stale.status).toBe(409);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .put(path)
+            .set('Authorization', auth)
+            .send({
+              groupId: f.second.id,
+              expectedGroupId: f.first.id,
+              expectedPeriodId: f.past.id,
+            })
+        ).status,
+      ).toBe(409);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .delete(path)
+            .set('Authorization', auth)
+            .query({
+              expectedGroupId: f.second.id,
+              expectedPeriodId: f.active.id,
+            })
+        ).status,
+      ).toBe(409);
+      expect((await f.current()).map((x) => x.id)).toEqual([old.id]);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .put(path)
+            .set('Authorization', auth)
+            .send({
+              groupId: f.second.id,
+              expectedGroupId: f.first.id,
+              expectedPeriodId: f.active.id,
+            })
+        ).status,
+      ).toBe(200);
+      expect((await f.current()).map((x) => x.groupId)).toEqual([f.second.id]);
+      const logs = await prisma.auditLog.findMany({
+        where: {
+          tableName: 'StudentGroup',
+          institutionId: f.school,
+          userId: tenantA.secretaria.id,
+        },
+      });
+      expect(logs).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            recordId: String(old.id),
+            action: 'UPDATE',
+          }),
+          expect.objectContaining({ action: 'CREATE' }),
+        ]),
+      );
+    });
+    it('revierte el retiro cuando una escritura posterior falla', async () => {
+      const f = await enrollmentFixture();
+      const old = await prisma.studentGroup.create({
+        data: {
+          studentId: f.student.id,
+          groupId: f.first.id,
+          academicPeriodId: f.active.id,
+        },
+      });
+      // Disposable integration database only; force failure AFTER the old enrollment is withdrawn.
+      await prisma.$executeRaw`CREATE FUNCTION rec_test_reject_enrollment() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic enrollment failure'; END; $$`;
+      try {
+        await prisma.$executeRaw`CREATE TRIGGER rec_test_reject_enrollment BEFORE INSERT ON "StudentGroup" FOR EACH ROW EXECUTE FUNCTION rec_test_reject_enrollment()`;
+        expect((await f.put(f.second.id)).status).toBe(500);
+        expect((await f.current()).map((x) => x.id)).toEqual([old.id]);
+        expect(
+          await prisma.studentGroup.findUnique({ where: { id: old.id } }),
+        ).toEqual(old);
+      } finally {
+        await prisma.$executeRaw`DROP TRIGGER IF EXISTS rec_test_reject_enrollment ON "StudentGroup"`;
+        await prisma.$executeRaw`DROP FUNCTION IF EXISTS rec_test_reject_enrollment()`;
+      }
+    });
+    it('docentes sólo consultan la lista de un grupo que tienen asignado o dirigen', async () => {
+      const f = await enrollmentFixture();
+      const roster = () =>
+        request(app.getHttpServer())
+          .get(`/academic/groups/${f.first.id}/students`)
+          .set('Authorization', `Bearer ${tenantA.profesorToken}`);
+      expect((await roster()).status).toBe(400);
+      await prisma.group.update({
+        where: { id: f.first.id },
+        data: { directorId: tenantA.profesor.id },
+      });
+      expect((await roster()).status).toBe(200);
+    });
+    it('SUPER_ADMIN asigna usando el período de la institución del estudiante', async () => {
+      const otherPeriod = await prisma.academicPeriod.create({
+        data: {
+          institutionId: tenantB.institution.id,
+          nombre: 'Otro período activo',
+          codigo: 'otro',
+          estado: 'ACTIVE',
+          fechaInicio: new Date('2026-01-01'),
+          fechaFin: new Date('2026-12-31'),
+        },
+      });
+      const f = await enrollmentFixture();
+      const admin = await prisma.user.create({
+        data: {
+          nombres: 'Administrador',
+          apellidos: 'Global',
+          email: `global.${f.school}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'SUPER_ADMIN',
+        },
+      });
+      const token = await loginUser(app, admin.email);
+      const res = await request(app.getHttpServer())
+        .put(`/academic/students/${f.student.id}/group`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ groupId: f.first.id });
+      expect(res.status).toBe(200);
+      expect(res.body.academicPeriodId).toBe(f.active.id);
+      expect(res.body.academicPeriodId).not.toBe(otherPeriod.id);
+      expect((await f.current()).map((row) => row.groupId)).toEqual([
+        f.first.id,
+      ]);
+    });
+    it('directorio paginado cuenta toda la escuela, distingue historial y permite buscar fuera de la primera página', async () => {
+      const f = await enrollmentFixture();
+      await prisma.studentGroup.create({
+        data: {
+          studentId: f.student.id,
+          groupId: f.first.id,
+          academicPeriodId: f.active.id,
+        },
+      });
+      await prisma.user.createMany({
+        data: Array.from({ length: 25 }, (_, i) => ({
+          institutionId: f.school,
+          nombres: 'Estudiante',
+          apellidos: String(i),
+          email: `directorio.${f.school}.${i}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'ESTUDIANTE' as const,
+        })),
+      });
+      await prisma.user.create({
+        data: {
+          institutionId: tenantB.institution.id,
+          nombres: 'Zaira',
+          apellidos: 'Otra institución',
+          email: `otra.${f.school}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'ESTUDIANTE',
+        },
+      });
+      const list = (query: Record<string, unknown>) =>
+        request(app.getHttpServer())
+          .get('/academic/students/directory')
+          .query(query)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      const all = await list({ page: 1, limit: 20 });
+      expect(all.status).toBe(200);
+      expect(all.body.meta.total).toBe(26);
+      expect(all.body.data).toHaveLength(20);
+      expect(all.body.census).toEqual({
+        total: 26,
+        withGroup: 1,
+        withoutGroup: 25,
+      });
+      const found = await list({ q: 'Zaira Histórica' });
+      expect(found.status).toBe(200);
+      expect(found.body.data).toEqual([
+        expect.objectContaining({
+          id: f.student.id,
+          currentGroup: expect.objectContaining({ id: f.first.id }),
+        }),
+      ]);
+      expect((await list({ q: '10A' })).body.meta.total).toBe(1);
+      expect((await list({ groupId: f.other.id })).body.meta.total).toBe(0);
+      expect((await list({ limit: 101 })).status).toBe(400);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .get('/academic/students/directory')
+            .set('Authorization', `Bearer ${tenantA.profesorToken}`)
+        ).status,
+      ).toBe(403);
+    });
+  });
+
+  describe('Catálogos actualizados y paginación por institución', () => {
+    const auth = (token: string) => `Bearer ${token}`;
+
+    it('refleja grupos nuevos en un listado de grados previamente consultado', async () => {
+      const grade = await prisma.grade.create({
+        data: { institutionId: tenantA.institution.id, nombre: 'Primero' },
+      });
+      const list = () =>
+        request(app.getHttpServer())
+          .get('/academic/grades')
+          .set('Authorization', auth(tenantA.secretariaToken));
+      const before = await list();
+      expect(before.status).toBe(200);
+      expect(before.body.data[0].groups).toEqual([]);
+
+      const created = await request(app.getHttpServer())
+        .post('/academic/groups')
+        .set('Authorization', auth(tenantA.secretariaToken))
+        .send({ nombre: '1A', gradeId: grade.id });
+      expect(created.status).toBe(201);
+      const after = await list();
+      expect(after.status).toBe(200);
+      expect(after.body.data[0].groups).toEqual([
+        expect.objectContaining({ id: created.body.id, nombre: '1A' }),
+      ]);
+      const other = await request(app.getHttpServer())
+        .get('/academic/grades')
+        .set('Authorization', auth(tenantB.secretariaToken));
+      expect(other.body.data).toEqual([]);
+    });
+
+    it('actualiza grados relacionados en el listado de grupos sin depender de caché local', async () => {
+      const grade = await prisma.grade.create({
+        data: { institutionId: tenantA.institution.id, nombre: 'Segundo' },
+      });
+      await prisma.group.create({
+        data: {
+          institutionId: tenantA.institution.id,
+          gradeId: grade.id,
+          nombre: '2A',
+        },
+      });
+      const list = () =>
+        request(app.getHttpServer())
+          .get('/academic/groups')
+          .set('Authorization', auth(tenantA.profesorToken));
+      const before = await list();
+      expect(before.status).toBe(200);
+      expect(before.body.data[0].grade.nombre).toBe('Segundo');
+
+      const rename = await request(app.getHttpServer())
+        .put(`/academic/grades/${grade.id}`)
+        .set('Authorization', auth(tenantA.secretariaToken))
+        .send({ nombre: 'Segundo actualizado' });
+      expect(rename.status).toBe(200);
+      const after = await list();
+      expect(after.status).toBe(200);
+      expect(after.body.data[0].grade.nombre).toBe('Segundo actualizado');
+    });
+
+    it('mantiene orden, conteo y aislamiento después de crear y retirar materias', async () => {
+      const first = await prisma.subject.create({
+        data: { institutionId: tenantA.institution.id, nombre: 'Matemáticas' },
+      });
+      await prisma.subject.create({
+        data: { institutionId: tenantB.institution.id, nombre: 'Privada B' },
+      });
+      const list = (page: number) =>
+        request(app.getHttpServer())
+          .get('/academic/subjects')
+          .query({ page, limit: 1 })
+          .set('Authorization', auth(tenantA.secretariaToken));
+      const before = await list(1);
+      expect(before.status).toBe(200);
+      expect(before.body.meta.total).toBe(1);
+
+      const created = await request(app.getHttpServer())
+        .post('/academic/subjects')
+        .set('Authorization', auth(tenantA.secretariaToken))
+        .send({ nombre: 'Ciencias' });
+      expect(created.status).toBe(201);
+      const page1 = await list(1);
+      const page2 = await list(2);
+      expect(page1.body.meta).toEqual({
+        total: 2,
+        page: 1,
+        limit: 1,
+        totalPages: 2,
+      });
+      expect(page1.body.data.map((row: { id: number }) => row.id)).toEqual([
+        first.id,
+      ]);
+      expect(page2.body.data.map((row: { id: number }) => row.id)).toEqual([
+        created.body.id,
+      ]);
+
+      const deleted = await request(app.getHttpServer())
+        .delete(`/academic/subjects/${first.id}`)
+        .set('Authorization', auth(tenantA.secretariaToken));
+      expect(deleted.status).toBe(200);
+      const final = await list(1);
+      expect(final.body.meta.total).toBe(1);
+      expect(final.body.data.map((row: { id: number }) => row.id)).toEqual([
+        created.body.id,
+      ]);
+      expect((await list(2)).body.data).toEqual([]);
+    });
   });
 
   // ─── Grades ──────────────────────────────────────────────────────────────
@@ -303,6 +783,228 @@ describe('Academic integration', () => {
   // ─── Academic Periods ────────────────────────────────────────────────────
 
   describe('AcademicPeriods (periodos)', () => {
+    const periodDto = (codigo: string) => ({
+      nombre: codigo,
+      codigo,
+      fechaInicio: '2026-01-01',
+      fechaFin: '2026-12-31',
+    });
+
+    async function platformToken() {
+      const admin = await prisma.user.create({
+        data: {
+          nombres: 'Admin',
+          apellidos: 'Plataforma',
+          email: 'platform-periods@test.edu',
+          password: HASHED_PASSWORD,
+          role: 'SUPER_ADMIN',
+        },
+      });
+      return loginUser(app, admin.email);
+    }
+
+    async function fixturePeriod(
+      institutionId: number,
+      codigo: string,
+      active = false,
+    ) {
+      return prisma.academicPeriod.create({
+        data: {
+          ...periodDto(codigo),
+          institutionId,
+          fechaInicio: new Date('2026-01-01'),
+          fechaFin: new Date('2026-12-31'),
+          estado: active ? 'ACTIVE' : 'DRAFT',
+        },
+      });
+    }
+
+    it('P0: SUPER_ADMIN activa solo el colegio propietario del período', async () => {
+      const token = await platformToken();
+      const oldA = await fixturePeriod(tenantA.institution.id, 'A1', true);
+      const nextA = await fixturePeriod(tenantA.institution.id, 'A2');
+      const oldB = await fixturePeriod(tenantB.institution.id, 'B1', true);
+      const response = await request(app.getHttpServer())
+        .put(`/academic/periods/${nextA.id}/activate`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(response.status).toBe(200);
+      expect(response.body.estado).toBe('ACTIVE');
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: oldA.id },
+          })
+        ).estado,
+      ).toBe('CLOSED');
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: oldB.id },
+          })
+        ).estado,
+      ).toBe('ACTIVE');
+    });
+
+    it('P0: crear período activo desde plataforma no deja dos activos ni afecta otro colegio', async () => {
+      const token = await platformToken();
+      const oldA = await fixturePeriod(tenantA.institution.id, 'A1', true);
+      const oldB = await fixturePeriod(tenantB.institution.id, 'B1', true);
+      const response = await request(app.getHttpServer())
+        .post(`/institutions/${tenantA.institution.publicId}/periods`)
+        .set('Authorization', `Bearer ${token}`)
+        .send(periodDto('A2'));
+      expect(response.status).toBe(201);
+      expect(response.body.estado).toBe('ACTIVE');
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: oldA.id },
+          })
+        ).estado,
+      ).toBe('CLOSED');
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: oldB.id },
+          })
+        ).estado,
+      ).toBe('ACTIVE');
+      const duplicate = await request(app.getHttpServer())
+        .post(`/institutions/${tenantA.institution.publicId}/periods`)
+        .set('Authorization', `Bearer ${token}`)
+        .send(periodDto('A2'));
+      expect(duplicate.status).toBe(400);
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: response.body.id },
+          })
+        ).estado,
+      ).toBe('ACTIVE');
+    });
+
+    it('P0: activaciones concurrentes por ambas API mantienen un solo activo', async () => {
+      const token = await platformToken();
+      const oldB = await fixturePeriod(tenantB.institution.id, 'B1', true);
+      const periods = await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          fixturePeriod(tenantA.institution.id, `A${i}`),
+        ),
+      );
+      const results = await Promise.all(
+        periods.map((period, i) =>
+          i % 2 === 0
+            ? request(app.getHttpServer())
+                .put(`/academic/periods/${period.id}/activate`)
+                .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+            : request(app.getHttpServer())
+                .patch(
+                  `/institutions/${tenantA.institution.publicId}/periods/${period.id}/activate`,
+                )
+                .set('Authorization', `Bearer ${token}`),
+        ),
+      );
+      expect(results.map((result) => result.status)).toEqual(
+        Array(8).fill(200),
+      );
+      expect(
+        await prisma.academicPeriod.count({
+          where: { institutionId: tenantA.institution.id, estado: 'ACTIVE' },
+        }),
+      ).toBe(1);
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: oldB.id },
+          })
+        ).estado,
+      ).toBe('ACTIVE');
+    });
+
+    it('P0: crear y activar simultáneamente comparten la transición, y un fallo revierte el cierre', async () => {
+      const token = await platformToken();
+      const oldA = await fixturePeriod(tenantA.institution.id, 'A1', true);
+      const nextA = await fixturePeriod(tenantA.institution.id, 'A2');
+      const oldB = await fixturePeriod(tenantB.institution.id, 'B1', true);
+      const url = `/institutions/${tenantA.institution.publicId}/periods`;
+      // Invalid enum fails at Prisma creation, after the transactional close.
+      const failed = await request(app.getHttpServer())
+        .post(url)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ ...periodDto('invalid'), tipo: 'INVALID' });
+      expect(failed.status).toBeGreaterThanOrEqual(400);
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: oldA.id },
+          })
+        ).estado,
+      ).toBe('ACTIVE');
+      const [created, activated] = await Promise.all([
+        request(app.getHttpServer())
+          .post(url)
+          .set('Authorization', `Bearer ${token}`)
+          .send(periodDto('A3')),
+        request(app.getHttpServer())
+          .put(`/academic/periods/${nextA.id}/activate`)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`),
+      ]);
+      expect([created.status, activated.status]).toEqual([201, 200]);
+      expect(
+        await prisma.academicPeriod.count({
+          where: { institutionId: tenantA.institution.id, estado: 'ACTIVE' },
+        }),
+      ).toBe(1);
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: oldB.id },
+          })
+        ).estado,
+      ).toBe('ACTIVE');
+    });
+
+    it('P0: plataforma requiere colegio correcto y secretaría no puede administrar plataforma', async () => {
+      const token = await platformToken();
+      const oldB = await fixturePeriod(tenantB.institution.id, 'B1', true);
+      const url = `/institutions/${tenantA.institution.publicId}/periods/${oldB.id}/activate`;
+      expect(
+        (
+          await request(app.getHttpServer())
+            .patch(url)
+            .set('Authorization', `Bearer ${token}`)
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .patch(url)
+            .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .put(`/academic/periods/${oldB.id}/activate`)
+            .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .put(`/academic/periods/${oldB.id}/activate`)
+            .set('Authorization', `Bearer ${tenantA.profesorToken}`)
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: oldB.id },
+          })
+        ).estado,
+      ).toBe('ACTIVE');
+    });
+
     it('SECRETARIA puede crear un periodo → 201', async () => {
       const res = await request(app.getHttpServer())
         .post('/academic/periods')

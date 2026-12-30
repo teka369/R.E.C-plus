@@ -69,6 +69,45 @@ test.describe('TEST 6 — Recuperación de contraseña', () => {
     await recoveryPage.expectResetSuccess();
   });
 
+  test('Reset: consume el token de sesión una sola vez y admite editarlo', async ({ page }) => {
+    await page.goto('/forgot-password');
+    await page.evaluate(() => sessionStorage.setItem('rec_password_reset_token', 'stored-token'));
+    await page.goto('/reset-password');
+    const tokenInput = page.getByLabel('Token de recuperación');
+    await expect(tokenInput).toHaveValue('stored-token');
+    expect(await page.evaluate(() => sessionStorage.getItem('rec_password_reset_token'))).toBeNull();
+
+    await page.reload();
+    await expect(tokenInput).toHaveValue('');
+    await tokenInput.fill('  manually-corrected-token  ');
+    await page.getByLabel('Nueva contraseña', { exact: true }).fill('NewSecurePass123!');
+    await page.getByLabel('Confirmar contraseña').fill('NewSecurePass123!');
+
+    let submittedToken: string | undefined;
+    await page.route('**/auth/reset-password', async (route) => {
+      submittedToken = route.request().postDataJSON().token;
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    });
+    await page.getByRole('button', { name: 'Restablecer contraseña' }).click();
+    await expect(page.getByRole('heading', { name: 'Contraseña actualizada' })).toBeVisible();
+    expect(submittedToken).toBe('manually-corrected-token');
+  });
+
+  test('Reset: permite escribir el token si sessionStorage está bloqueado', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'sessionStorage', {
+        configurable: true,
+        get() { throw new DOMException('Storage disabled', 'SecurityError'); },
+      });
+    });
+    await page.goto('/reset-password');
+    await page.getByRole('button', { name: 'Restablecer contraseña' }).click();
+    await expect(page.locator('form').getByRole('alert')).toContainText('Ingresa el token');
+    await page.getByLabel('Token de recuperación').fill('manual-token');
+    await page.getByRole('button', { name: 'Restablecer contraseña' }).click();
+    await expect(page.locator('form').getByRole('alert')).toContainText('al menos 8 caracteres');
+  });
+
   test('Reset de contraseña: token inválido muestra error', async ({ page }) => {
     const recoveryPage = new PasswordRecoveryPage(page);
 

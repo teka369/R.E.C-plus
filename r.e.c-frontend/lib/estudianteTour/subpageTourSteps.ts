@@ -6,7 +6,6 @@ export const EST_MATERIALES_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: Materiales",
       description:
         "Aquí ves los recursos que tus docentes comparten contigo según tu grupo y grado. Filtra por materia, tipo y visibilidad, busca por texto y alterna entre lista y cuadrícula.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -17,19 +16,19 @@ export const EST_MATERIALES_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Encabezado",
       description:
-        "Título de la sección, tu grado–grupo cuando está asignado y un resumen de cuántos materiales ves respecto al total, con la página actual.",
+        "Aquí ves tu grupo y cuántos materiales coinciden con la búsqueda en todo el listado.",
       side: "bottom",
       align: "start",
     },
     voice:
-      "El encabezado muestra tu grupo y cuántos materiales hay según los filtros y la paginación.",
+      "El encabezado indica tu grupo y todos los resultados que coinciden con los filtros.",
   },
   {
     selector: "#tour-est-mat-filtros",
     popover: {
       title: "Filtros y vista",
       description:
-        "Despliega u oculta filtros: búsqueda, tipo de archivo, visibilidad, materia y tamaño de página. Limpia criterios con un clic. A la derecha eliges lista o cuadrícula y ves si hay filtros activos.",
+        "Despliega u oculta filtros: búsqueda, tipo de archivo, visibilidad, materia y tamaño de página. Limpia criterios con un clic. Puedes elegir Lista o Tarjetas y ves si hay filtros activos.",
       side: "top",
       align: "start",
     },
@@ -41,7 +40,7 @@ export const EST_MATERIALES_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Listado y paginación",
       description:
-        "Cada tarjeta es un material: miniatura, título, acceso al archivo o enlace y metadatos. Usa Anterior y Siguiente para recorrer páginas largas.",
+        "Elige Ver detalles o Abrir recurso. Usa Anterior y Siguiente para encontrar publicaciones anteriores sin cargar todo el catálogo.",
       side: "top",
       align: "start",
     },
@@ -53,7 +52,6 @@ export const EST_MATERIALES_TOUR_STEPS: TourStepDef[] = [
       title: "Materiales listos",
       description:
         "Si no ves nada, puede faltar asignación de grupo o aún no hay publicaciones. Repite esta guía desde la barra «Guía estudiante» cuando quieras.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -67,7 +65,6 @@ export const EST_TEMARIOS_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: Temarios",
       description:
         "Consulta los temarios de tus materias: estado, periodo, filtros avanzados y enlace al detalle de cada uno.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -114,7 +111,6 @@ export const EST_TEMARIOS_TOUR_STEPS: TourStepDef[] = [
       title: "Temarios revisados",
       description:
         "Los docentes controlan el estado; tú consultas y estudias según lo publicado. Repite la guía desde la barra cuando quieras.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -129,7 +125,6 @@ export const EST_TEMARIO_DETALLE_STEPS: TourStepDef[] = [
       title: "Guía: detalle del temario",
       description:
         "Lectura completa del plan: metadatos, fechas y contenido por secciones (o un solo bloque de texto si no hay títulos ##).",
-      side: "over",
       align: "center",
     },
     voice:
@@ -188,7 +183,6 @@ export const EST_TEMARIO_DETALLE_STEPS: TourStepDef[] = [
       title: "Temario leído",
       description:
         "Para dudas sobre el plan, habla con tu docente o tutor. Repite esta guía desde la barra cuando quieras.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -202,7 +196,6 @@ export const EST_LIGAS_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: Ligas",
       description:
         "Comparativo de tu grupo con otros: posición, puntaje, métricas de rendimiento y asistencia, y trazabilidad del cálculo cuando está disponible.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -273,7 +266,6 @@ export const EST_LIGAS_TOUR_STEPS: TourStepDef[] = [
       title: "Ligas listas",
       description:
         "Usa esta vista para motivarte y conversar con tu director de grupo si tienes dudas. Repite la guía desde la barra cuando quieras.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -287,7 +279,6 @@ export const EST_HORARIO_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: Horario",
       description:
         "Tu semana en grilla o lista: clases, eventos y notas del grupo. Consulta rápida sin editar bloques (eso lo gestionan docentes o secretaría).",
-      side: "over",
       align: "center",
     },
     voice:
@@ -358,7 +349,6 @@ export const EST_HORARIO_TOUR_STEPS: TourStepDef[] = [
       title: "Horario listo",
       description:
         "Ante cambios de última hora, confirma con tu grupo o docente. Repite la guía desde la barra cuando quieras.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -372,7 +362,6 @@ export const EST_FEEDBACK_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: Feedback",
       description:
         "Observaciones de tus docentes: tipos, estados y detalle ampliado en un modal.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -431,7 +420,6 @@ export const EST_FEEDBACK_TOUR_STEPS: TourStepDef[] = [
       title: "Feedback listo",
       description:
         "Si no hay mensajes, vuelve más adelante o consulta a tus docentes. Repite la guía desde la barra cuando quieras.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -445,7 +433,6 @@ export const EST_GESTION_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: Gestión académica",
       description:
         "Tu expediente de consulta: filtro por corte, KPIs, grupo, tarjetas por materia con evaluaciones y simulador cuando el colegio lo permite.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -516,7 +503,6 @@ export const EST_GESTION_TOUR_STEPS: TourStepDef[] = [
       title: "Gestión revisada",
       description:
         "Ante dudas con notas o faltas, coordina con secretaría o director de grupo. Repite la guía desde la barra cuando quieras.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -530,7 +516,6 @@ export const EST_RECUPERACIONES_TOUR_STEPS: TourStepDef[] = [
       title: "Guía: Recuperaciones",
       description:
         "Solicita recuperación o refuerzo cuando el periodo esté activo, revisa estados, actividades, mensajes con el docente y avisos de tiempo límite.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -559,6 +544,16 @@ export const EST_RECUPERACIONES_TOUR_STEPS: TourStepDef[] = [
     },
     voice:
       "Presta atención a los avisos de periodo y plazos.",
+  },
+  {
+    selector: "#tour-est-rec-seguimiento",
+    popover: {
+      title: "Seguimiento durante el año",
+      description: "Consulta las orientaciones individuales de tus docentes en Observaciones, aunque la ventana de recuperaciones esté cerrada.",
+      side: "bottom",
+      align: "start",
+    },
+    voice: "Consulta las orientaciones individuales de tus docentes en Observaciones, aunque la ventana de recuperaciones esté cerrada.",
   },
   {
     selector: "#tour-est-rec-form",
@@ -601,7 +596,6 @@ export const EST_RECUPERACIONES_TOUR_STEPS: TourStepDef[] = [
       title: "Recuperaciones listas",
       description:
         "Mantén la comunicación en la pestaña Mensajes cuando el docente lo permita. Repite la guía desde la barra cuando quieras.",
-      side: "over",
       align: "center",
     },
     voice:
@@ -614,8 +608,7 @@ export const EST_PASSWORD_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Guía: cambiar contraseña",
       description:
-        "Debes conocer la contraseña actual. La nueva debe coincidir en confirmación y cumplir la longitud mínima (por ejemplo 6 caracteres).",
-      side: "over",
+        "Debes conocer la contraseña actual. La nueva debe coincidir en confirmación y cumplir la longitud mínima de 8 caracteres.",
       align: "center",
     },
     voice:
@@ -638,7 +631,7 @@ export const EST_PASSWORD_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Formulario",
       description:
-        "Completa actual, nueva y confirmar. Tras guardar verás éxito o error si la actual no coincide o la nueva no cumple reglas.",
+        "Completa actual, nueva y confirmar. Al guardar correctamente se cierran las sesiones anteriores y vuelves al acceso. Si la actual no coincide o la nueva no cumple las reglas, podrás corregirla.",
       side: "top",
       align: "start",
     },
@@ -649,8 +642,7 @@ export const EST_PASSWORD_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Contraseña lista",
       description:
-        "Cierra sesión en otros dispositivos si cambiaste la clave por seguridad. Repite la guía desde la barra cuando quieras.",
-      side: "over",
+        "Al guardar correctamente se cerrarán tus sesiones anteriores. Inicia sesión con tu nueva contraseña.",
       align: "center",
     },
     voice:

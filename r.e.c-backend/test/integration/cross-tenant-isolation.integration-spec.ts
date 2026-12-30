@@ -3,7 +3,6 @@ import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../../src/app.module';
-import { cleanTestDb } from '../helpers/db-cleanup';
 import { prismaTestClient as prisma } from '../helpers/prisma-test-client';
 import * as bcrypt from 'bcryptjs';
 
@@ -197,7 +196,6 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
   });
 
   beforeEach(async () => {
-    await cleanTestDb(prisma);
     tenantA = await seedTenant(app, 'A');
     tenantB = await seedTenant(app, 'B');
   });

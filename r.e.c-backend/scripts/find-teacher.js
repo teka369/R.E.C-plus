@@ -1,7 +1,7 @@
 // Script para encontrar profesor en la base de datos
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('./create-prisma-client');
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function findTeacher() {
   try {

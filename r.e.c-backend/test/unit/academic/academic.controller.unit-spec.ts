@@ -198,10 +198,14 @@ describe('AcademicController', () => {
 
   it('updateStudentGroup delegates', () => {
     controller.updateStudentGroup(5, { groupId: 3 }, req);
-    expect(service.assignStudentToGroup).toHaveBeenCalledWith(actor, {
-      studentId: 5,
-      groupId: 3,
-    });
+    expect(service.assignStudentToGroup).toHaveBeenCalledWith(
+      actor,
+      {
+        studentId: 5,
+        groupId: 3,
+      },
+      true,
+    );
   });
 
   it('getStudentGroup — allowed for SECRETARIA', () => {
@@ -221,8 +225,8 @@ describe('AcademicController', () => {
   });
 
   it('deleteStudentGroup delegates', () => {
-    controller.deleteStudentGroup(5, req);
-    expect(service.deleteStudentGroup).toHaveBeenCalledWith(actor, 5);
+    controller.deleteStudentGroup(5, req, {});
+    expect(service.deleteStudentGroup).toHaveBeenCalledWith(actor, 5, {});
   });
 
   it('listStudentSubjects — allowed for SECRETARIA', () => {

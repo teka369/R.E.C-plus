@@ -15,15 +15,17 @@ async function signTestAccessToken(input: {
   email: string;
   institutionId?: number | null;
 }) {
-  return new SignJWT({
+  const token = new SignJWT({
     role: input.role,
     email: input.email,
     institutionId: input.institutionId ?? null,
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(String(input.sub))
-    .setExpirationTime('2h')
-    .sign(jwtSecretBytes());
+    .setExpirationTime('2h');
+  if (process.env.JWT_ISSUER) token.setIssuer(process.env.JWT_ISSUER);
+  if (process.env.JWT_AUDIENCE) token.setAudience(process.env.JWT_AUDIENCE);
+  return token.sign(jwtSecretBytes());
 }
 
 const unauthenticatedCases = [

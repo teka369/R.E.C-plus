@@ -1,40 +1,24 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument */
 import {
   ConnectedSocket,
   MessageBody,
   OnGatewayConnection,
+  OnGatewayInit,
   OnGatewayDisconnect,
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
 import { UsePipes, ValidationPipe } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
-import type { Server, Socket } from 'socket.io';
+import type { Namespace } from 'socket.io';
 import { RecoveryService } from './recovery.service';
 
-import { UserRole } from '../users/dto/user-role.enum';
-import { getRecTokenFromHandshakeCookie } from '../common/ws-handshake.util';
+import {
+  SocketAccessService,
+  type RecSocket,
+} from '../auth/socket-access.service';
 
-type JwtPayload = {
-  sub: number;
-  role: UserRole;
-  email: string;
-  institutionId?: number | null;
-};
-
-type WsUser = {
-  userId: number;
-  role: UserRole;
-  institutionId?: number | null;
-};
-
-type RecoverySocket = Socket & {
-  data: {
-    user?: WsUser;
-    requestId?: number;
-    room?: string;
-  };
+type RecoverySocket = RecSocket & {
+  data: { requestId?: number; room?: string };
 };
 
 @WebSocketGateway({
@@ -54,44 +38,36 @@ type RecoverySocket = Socket & {
   new ValidationPipe({
     whitelist: true,
     forbidNonWhitelisted: true,
+    forbidUnknownValues: false,
     transform: true,
   }),
 )
 export class RecoveryGateway
   implements
+    OnGatewayInit,
     OnGatewayConnection<RecoverySocket>,
     OnGatewayDisconnect<RecoverySocket>
 {
   @WebSocketServer()
-  server!: Server;
+  server!: Namespace;
 
   constructor(
-    private readonly jwtService: JwtService,
+    private readonly access: SocketAccessService,
     private readonly recoveryService: RecoveryService,
   ) {}
 
-  private getToken(client: RecoverySocket): string | null {
-    const authToken =
-      typeof client.handshake.auth?.token === 'string'
-        ? client.handshake.auth.token
-        : null;
-    if (authToken) return authToken;
-
-    const header = client.handshake.headers.authorization;
-    if (
-      typeof header === 'string' &&
-      header.toLowerCase().startsWith('bearer ')
-    ) {
-      return header.slice(7).trim();
-    }
-
-    const queryToken =
-      typeof client.handshake.query?.token === 'string'
-        ? client.handshake.query.token
-        : null;
-    if (queryToken) return queryToken;
-
-    return getRecTokenFromHandshakeCookie(client.handshake.headers.cookie);
+  afterInit(namespace: Namespace) {
+    this.access.register(namespace, async (raw, actor) => {
+      const client = raw as RecoverySocket;
+      const requestId = this.getRequestId(client);
+      if (!requestId) throw new Error('Solicitud inválida');
+      await this.recoveryService.assertRequestAccess(actor, requestId);
+      client.data.requestId = requestId;
+      client.data.room = this.recoveryService.buildRecoveryRoom(
+        actor.institutionId,
+        requestId,
+      );
+    });
   }
 
   private getRequestId(client: RecoverySocket): number | null {
@@ -106,36 +82,11 @@ export class RecoveryGateway
   }
 
   async handleConnection(client: RecoverySocket) {
-    try {
-      const token = this.getToken(client);
-      const requestId = this.getRequestId(client);
-      if (!token || !requestId) {
-        client.disconnect(true);
-        return;
-      }
-
-      const payload = this.jwtService.verify<JwtPayload>(token, {
-        secret: process.env.JWT_SECRET,
-      });
-      const actor: WsUser = {
-        userId: payload.sub,
-        role: payload.role,
-        institutionId: payload.institutionId ?? null,
-      };
-
-      await this.recoveryService.assertRequestAccess(actor, requestId);
-
-      const room = this.recoveryService.buildRecoveryRoom(
-        actor.institutionId,
-        requestId,
-      );
-      client.data.user = actor;
-      client.data.requestId = requestId;
-      client.data.room = room;
-      await client.join(room);
-    } catch {
-      client.disconnect(true);
+    if (!client.data.user || !client.data.room) {
+      client.disconnect();
+      return;
     }
+    await client.join(client.data.room);
   }
 
   handleDisconnect(client: RecoverySocket) {
@@ -162,7 +113,13 @@ export class RecoveryGateway
       actor.institutionId,
       requestId,
     );
-    this.server.to(room).emit('newMessage', saved);
+    await this.access.deliver(
+      this.server,
+      room,
+      'newMessage',
+      saved,
+      requestId,
+    );
     return saved;
   }
 }

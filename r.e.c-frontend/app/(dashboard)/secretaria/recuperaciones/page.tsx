@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import RecoveryHistory from "@/components/RecoveryHistory";
 import { useEffect, useState } from "react";
-import { recoverySettingsApi, type RecoveryConfig } from "@/lib/recoverySettingsApi";
+import { useRecoveryWindow } from "@/hooks/useRecoveryWindow";
 
 function pad(n: number) {
   return String(n).padStart(2, "0");
@@ -52,22 +53,7 @@ function MiniCountdown({ targetIso, label }: { targetIso: string; label: string 
 }
 
 export default function SecretariaRecuperacionesPage() {
-  const [config, setConfig] = useState<RecoveryConfig | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    recoverySettingsApi
-      .getConfig()
-      .then(setConfig)
-      .catch(() => setConfig(null))
-      .finally(() => setLoading(false));
-  }, []);
-
-  useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
+  const { config, periodLoading: loading, periodActive, periodError, nowMs, retryPeriod } = useRecoveryWindow();
 
   const now = nowMs;
   const hasDateWindow =
@@ -101,11 +87,11 @@ export default function SecretariaRecuperacionesPage() {
         )
       : 0;
 
-  const periodInactive = !!config && !config.active;
+  const periodInactive = !!config && !periodActive;
 
   const heroStatusLabel = !config
     ? null
-    : config.active
+    : periodActive
       ? "Activo"
       : !hasDateWindow
         ? "Sin configurar"
@@ -113,7 +99,7 @@ export default function SecretariaRecuperacionesPage() {
           ? "Proximo"
           : "Finalizado";
 
-  const statusBg = config?.active
+  const statusBg = periodActive
     ? "border-rec-success-border bg-rec-success-bg text-rec-success-text"
     : !hasDateWindow
       ? "border-rec-border-strong bg-rec-bg-base text-rec-text-muted"
@@ -121,7 +107,7 @@ export default function SecretariaRecuperacionesPage() {
         ? "border-rec-info-border bg-rec-info-bg text-rec-info-text"
         : "border-rec-border-strong bg-rec-bg-base text-rec-text-muted";
 
-  const barColor = config?.active
+  const barColor = periodActive
     ? remaining < 86400000
       ? "bg-rec-danger-solid"
       : remaining < 3 * 86400000
@@ -133,19 +119,22 @@ export default function SecretariaRecuperacionesPage() {
 
   return (
     <section className="sec-page space-y-6">
-      <div className="sec-hero">
+      <header className="flex flex-col gap-4 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="sec-title">Recuperaciones</h1>
-          <p className="sec-subtitle">
-            Administra el periodo de recuperaciones, configura fechas y gestiona el horario oficial.
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
+          <h1 className="sec-title mt-1">Recuperaciones</h1>
+          <p className="sec-subtitle max-w-2xl">
+            {loading ? "Cargando el periodo…" : heroStatusLabel || "Administra el periodo y el horario oficial."}
           </p>
         </div>
-        {!loading && config && (
-          <span className={`rounded-full border px-3 py-1 text-sm font-semibold ${statusBg}`}>
-            {heroStatusLabel}
-          </span>
-        )}
-      </div>
+        <Link
+          href="/secretaria/recuperaciones/configuracion"
+          prefetch={false}
+          className="inline-flex min-h-11 items-center justify-center rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary"
+        >
+          Configurar periodo
+        </Link>
+      </header>
 
       {!loading && periodInactive && (
         <div
@@ -166,6 +155,9 @@ export default function SecretariaRecuperacionesPage() {
         </div>
       )}
 
+      {periodError && <div role="alert" className="rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text">
+        No se pudo consultar el periodo. <button type="button" className="min-h-11 font-semibold underline" onClick={retryPeriod}>Reintentar periodo</button>
+      </div>}
       {loading && (
         <div className="rounded-xl border border-rec-border-default bg-rec-bg-elevated p-5">
           <p className="text-sm text-rec-text-subtle">Cargando estado del periodo...</p>
@@ -176,7 +168,7 @@ export default function SecretariaRecuperacionesPage() {
         <div className={`rounded-xl border-2 p-5 ${statusBg}`}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold">
-              {config.active
+              {periodActive
                 ? "Periodo activo"
                 : !hasDateWindow
                   ? "Sin periodo configurado"
@@ -205,7 +197,7 @@ export default function SecretariaRecuperacionesPage() {
               <p className="text-xs opacity-60">Duracion total</p>
               <p className="font-medium">{fmtDuration(totalDuration)}</p>
             </div>
-            {config.active && (
+            {periodActive && (
               <div>
                 <p className="text-xs opacity-60">Restante</p>
                 <p className={`font-semibold ${remaining < 86400000 ? "text-rec-danger-text" : remaining < 3 * 86400000 ? "text-rec-warning-text" : ""}`}>
@@ -219,7 +211,7 @@ export default function SecretariaRecuperacionesPage() {
             <div className="mb-1 flex justify-between text-xs opacity-50">
               <span>{Math.round(progress)}% completado</span>
               <span>
-                {config.active
+                {periodActive
                   ? `${Math.round(100 - progress)}% restante`
                   : isPast
                     ? "Finalizado"
@@ -234,7 +226,7 @@ export default function SecretariaRecuperacionesPage() {
             </div>
           </div>
 
-          {config.active && remaining > 0 && config.endAt != null && (
+          {periodActive && remaining > 0 && config.endAt != null && (
             <MiniCountdown targetIso={config.endAt} label="Cierra en" />
           )}
           {isFuture && config.startAt != null && (
@@ -246,12 +238,12 @@ export default function SecretariaRecuperacionesPage() {
             </p>
           )}
 
-          {config.active && remaining < 86400000 && remaining > 0 && (
+          {periodActive && remaining < 86400000 && remaining > 0 && (
             <div className="mt-3 rounded-lg border border-rec-danger-border bg-rec-danger-bg px-3 py-2 text-xs font-semibold text-rec-danger-text">
               El periodo cierra en menos de 24 horas. Considera extenderlo si es necesario.
             </div>
           )}
-          {config.active && remaining >= 86400000 && remaining < 3 * 86400000 && (
+          {periodActive && remaining >= 86400000 && remaining < 3 * 86400000 && (
             <div className="mt-3 rounded-lg border border-rec-warning-border bg-rec-warning-bg px-3 py-2 text-xs text-rec-warning-text">
               El periodo cierra en menos de 3 dias.
             </div>
@@ -259,58 +251,23 @@ export default function SecretariaRecuperacionesPage() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <Link
-          href="/secretaria/recuperaciones/configuracion"
-          prefetch={false}
-          className="group rounded-xl border border-rec-border-default bg-rec-bg-elevated p-5 transition hover:border-rec-success-border hover:shadow-md"
-        >
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-rec-success-bg-muted text-xl group-hover:scale-110 transition-transform">
-              C
-            </div>
-            <div className="flex-1">
-              <h2 className="font-semibold text-rec-text-primary group-hover:text-rec-success-text transition">
-                Configuracion de periodo
-              </h2>
-              <p className="mt-0.5 text-xs text-rec-text-subtle">
-                Countdown en vivo, barra de progreso, botones de activar/desactivar/extender y edicion de fechas.
-              </p>
-              {!loading && config && (
-                <span
-                  className={`mt-2 inline-block rounded-full border px-2 py-0.5 text-xs font-medium ${
-                    config.active
-                      ? "border-rec-success-border bg-rec-success-bg text-rec-success-text"
-                      : "border-rec-border-strong bg-rec-bg-base text-rec-text-subtle"
-                  }`}
-                >
-                  {config.active ? "Activo" : "Inactivo"}
-                </span>
-              )}
-            </div>
-          </div>
-        </Link>
-
-        <Link
-          href="/secretaria/recuperaciones/horario"
-          prefetch={false}
-          className="group rounded-xl border border-rec-border-default bg-rec-bg-elevated p-5 transition hover:border-rec-info-border hover:shadow-md"
-        >
-          <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-rec-info-bg-strong text-xl group-hover:scale-110 transition-transform">
-              H
-            </div>
-            <div>
-              <h2 className="font-semibold text-rec-text-primary group-hover:text-rec-info-text transition">
-                Horario de recuperacion
-              </h2>
-              <p className="mt-0.5 text-xs text-rec-text-subtle">
-                Sube y actualiza el archivo oficial del horario. Docentes y estudiantes pueden descargarlo desde sus vistas.
-              </p>
-            </div>
-          </div>
-        </Link>
-      </div>
+      <nav aria-label="Operaciones de recuperación">
+        <ul className="divide-y divide-rec-border-default border-y border-rec-border-default">
+          <li>
+            <Link href="/secretaria/recuperaciones/configuracion" prefetch={false} className="flex min-h-11 items-center justify-between gap-3 py-2 text-sm">
+              <span className="font-medium text-rec-text-primary">Configurar periodo</span>
+              <span className="text-xs text-rec-text-muted">{!loading && config ? (periodActive ? "Activo" : "Inactivo") : "Fechas"}</span>
+            </Link>
+          </li>
+          <li>
+            <Link href="/secretaria/recuperaciones/horario" prefetch={false} className="flex min-h-11 items-center justify-between gap-3 py-2 text-sm">
+              <span className="font-medium text-rec-text-primary">Horario oficial</span>
+              <span className="text-xs text-rec-text-muted">Archivo para docentes y estudiantes</span>
+            </Link>
+          </li>
+        </ul>
+      </nav>
+      <RecoveryHistory />
     </section>
   );
 }

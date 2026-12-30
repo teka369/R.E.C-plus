@@ -34,6 +34,8 @@ function AcademicoContent() {
   const [groups, setGroups] = useState<(Group & { grade?: Grade })[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [teachers, setTeachers] = useState<UserDTO[]>([]);
+  const [catalogStatus, setCatalogStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
 
   const [gradeName, setGradeName] = useState("");
   const [groupName, setGroupName] = useState("");
@@ -82,11 +84,27 @@ function AcademicoContent() {
   }
 
   useEffect(() => {
-    academicApi.listGrades().then((gs) => setGrades(gs.map((g) => ({ id: g.id, nombre: g.nombre }))));
-    academicApi.listGroups().then((gs) => setGroups(gs));
-    academicApi.listSubjects().then(setSubjects);
-    usersApi.list("PROFESOR").then(setTeachers);
-  }, []);
+    const controller = new AbortController();
+    const { signal } = controller;
+    Promise.all([
+      academicApi.listGrades(signal),
+      academicApi.listGroups(signal),
+      academicApi.listSubjects(signal),
+      usersApi.list("PROFESOR", signal),
+    ]).then(([loadedGrades, loadedGroups, loadedSubjects, loadedTeachers]) => {
+      if (signal.aborted) return;
+      setGrades(loadedGrades.map((g) => ({ id: g.id, nombre: g.nombre })));
+      setGroups(loadedGroups);
+      setSubjects(loadedSubjects);
+      setTeachers(loadedTeachers);
+      setCatalogStatus("ready");
+    }).catch(() => {
+      if (signal.aborted) return;
+      controller.abort();
+      setCatalogStatus("error");
+    });
+    return () => controller.abort();
+  }, [catalogAttempt]);
 
   async function loadGroupSubjects(groupId: number): Promise<void> {
     const cached = groupSubjectsByGroup[groupId];
@@ -269,15 +287,43 @@ function AcademicoContent() {
     setAssignSubjectId("");
   }
 
+  if (catalogStatus !== "ready") {
+    return (
+      <section className="sec-page space-y-4" aria-busy={catalogStatus === "loading"}>
+        <h1 className="sec-title">Grupos y estructura</h1>
+        {catalogStatus === "loading" ? (
+          <p role="status" className="sec-muted">Cargando la estructura académica…</p>
+        ) : (
+          <div role="alert" className="sec-card p-4 space-y-3">
+            <p className="text-sm text-rec-text-primary">No pudimos cargar la estructura completa. Inténtalo de nuevo.</p>
+            <Button onClick={() => {
+              setCatalogStatus("loading");
+              setCatalogAttempt((attempt) => attempt + 1);
+            }}>Reintentar</Button>
+          </div>
+        )}
+      </section>
+    );
+  }
+
   return (
     <section className="sec-page space-y-6">
-      <div className="sec-hero">
+      <header className="flex flex-col gap-4 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="sec-title">Gestión Académica</h2>
-          <p className="sec-subtitle">Configura grados, grupos, materias y directores con operaciones individuales y masivas.</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
+          <h1 className="sec-title mt-1">Grupos y estructura</h1>
+          <p className="sec-subtitle max-w-2xl">
+            {grades.length} {grades.length === 1 ? "grado" : "grados"} · {groups.length} {groups.length === 1 ? "grupo" : "grupos"} · {subjects.length} {subjects.length === 1 ? "materia" : "materias"}. Crea el grupo en Estructura y consúltalo en Resumen.
+          </p>
         </div>
-        <span className="sec-chip">Estructura curricular</span>
-      </div>
+        <button
+          type="button"
+          className="inline-flex min-h-11 items-center justify-center rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary"
+          onClick={() => handleTabChange("estructura")}
+        >
+          Crear grupo
+        </button>
+      </header>
 
       <div className="sec-toolbar">
         <div className="sec-flow-nav">
@@ -499,8 +545,16 @@ function AcademicoContent() {
         </div>
 
         {/* Tabla de Grupos */}
-        <div className="sec-card p-4 mt-6">
-          <h4 className="font-medium mb-2">Grupos</h4>
+        <div className="mt-8" id="sec-grupos">
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-rec-text-primary">Grupos</h2>
+              <p className="text-xs text-rec-text-muted">Busca por grado o nombre. En móvil la fila se lee de arriba abajo; en escritorio sigue siendo tabla.</p>
+            </div>
+            <button type="button" className="text-sm font-semibold text-rec-primary" onClick={() => handleTabChange("estructura")}>
+              Nuevo grupo
+            </button>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
             <Input label="Buscar grupo" placeholder="Ej: 10-1-A" value={groupsQuery} onChange={(e) => setGroupsQuery(e.target.value)} />
           </div>
@@ -575,6 +629,8 @@ function AcademicoContent() {
                         <button
                           className="px-2 py-1 rounded text-xs rec-btn-secondary text-rec-danger-text hover:bg-rec-danger-bg"
                           onClick={async () => {
+                            const label = `${gr.grade?.nombre ?? gr.gradeId}-${gr.nombre}`;
+                            if (!window.confirm(`¿Eliminar el grupo ${label}? Esta acción no se puede deshacer desde esta pantalla.`)) return;
                             await academicApi.deleteGroup(gr.id);
                             setGroups((prev) => prev.filter((x) => x.id !== gr.id));
                           }}

@@ -52,7 +52,7 @@ describe('MaterialsController', () => {
   });
 
   it('listStudy delegates with pagination', () => {
-    controller.listStudy('2', '10', req);
+    controller.listStudy({ page: 2, limit: 10 }, req);
     expect(service.listStudyMaterials).toHaveBeenCalledWith(actor, {
       page: 2,
       limit: 10,
@@ -60,11 +60,8 @@ describe('MaterialsController', () => {
   });
 
   it('listStudy handles undefined pagination', () => {
-    controller.listStudy(undefined, undefined, req);
-    expect(service.listStudyMaterials).toHaveBeenCalledWith(actor, {
-      page: undefined,
-      limit: undefined,
-    });
+    controller.listStudy({}, req);
+    expect(service.listStudyMaterials).toHaveBeenCalledWith(actor, {});
   });
 
   it('getStudy delegates', () => {

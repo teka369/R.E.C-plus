@@ -9,6 +9,9 @@ export type Actor = {
   userId: number;
   role: UserRole;
   institutionId?: number | null;
+  userAuthVersion?: number;
+  institutionAuthVersion?: number;
+  sessionFamilyId?: string;
 };
 
 /**

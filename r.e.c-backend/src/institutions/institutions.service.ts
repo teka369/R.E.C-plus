@@ -4,14 +4,19 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { RedisCacheService } from '../common/cache/cache.service';
+import {
+  activateInstitutionPeriod,
+  closeOtherActivePeriods,
+  withInstitutionPeriodLock,
+} from '../common/academic-period-activation';
 import { CreateInstitutionDto } from './dto/create-institution.dto';
 import { UpdateInstitutionDto } from './dto/update-institution.dto';
 import { ProvisionInstitutionDto } from './dto/provision-institution.dto';
 import { UserRole } from '../users/dto/user-role.enum';
 import * as bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
-import { AcademicPeriodStatus } from '@prisma/client';
+import { AcademicPeriodStatus, Prisma } from '@prisma/client';
+import { lockInstitution } from '../common/institution-lock';
 
 function createId(): string {
   return 'c' + randomBytes(16).toString('hex');
@@ -19,10 +24,7 @@ function createId(): string {
 
 @Injectable()
 export class InstitutionsService {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly cache: RedisCacheService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   private institutionSelect = {
     publicId: true,
@@ -59,7 +61,11 @@ export class InstitutionsService {
       }),
       this.prisma.user.groupBy({
         by: ['institutionId'],
-        where: { role: { not: 'SECRETARIA' }, institutionId: { not: null } },
+        where: {
+          role: { not: 'SECRETARIA' },
+          institutionId: { not: null },
+          deletedAt: null,
+        },
         _count: { _all: true },
       }),
     ]);
@@ -89,6 +95,7 @@ export class InstitutionsService {
       where: {
         institutionId: id,
         role: { not: 'SECRETARIA' },
+        deletedAt: null,
       },
     });
 
@@ -109,6 +116,7 @@ export class InstitutionsService {
       where: {
         institutionId: institution.id,
         role: { not: 'SECRETARIA' },
+        deletedAt: null,
       },
     });
 
@@ -128,54 +136,43 @@ export class InstitutionsService {
   }
 
   async update(id: number, dto: UpdateInstitutionDto) {
-    const current = await this.findOne(id);
-
-    const updated = await this.prisma.institution.update({
-      where: { id },
-      data: {
-        nombre: dto.nombre,
-        slug: dto.slug,
-        codigo: dto.codigo,
-        dominio: dto.dominio,
-        activa: dto.activa,
-        maxUsers: dto.maxUsers,
-      },
-      select: this.institutionSelect,
-    });
-
-    // Si la institución se inactiva, revocar todas las sesiones activas de sus usuarios
-    // e invalidar la caché de estado activo para que el guard lo detecte inmediatamente
-    if (dto.activa === false && current.activa === true) {
-      const userIds = await this.prisma.user.findMany({
-        where: { institutionId: id },
-        select: { id: true },
-      });
-      if (userIds.length > 0) {
-        await this.prisma.authSession.updateMany({
-          where: {
-            userId: { in: userIds.map((u) => u.id) },
-            revokedAt: null,
+    return this.prisma.$transaction(
+      async (tx) => {
+        // Same row lock used by login/refresh: either issuance commits before
+        // suspension and is revoked here, or issuance sees the inactive state.
+        await lockInstitution(tx, id);
+        const updated = await tx.institution.update({
+          where: { id },
+          data: {
+            nombre: dto.nombre,
+            slug: dto.slug,
+            codigo: dto.codigo,
+            dominio: dto.dominio,
+            activa: dto.activa,
+            authVersion: dto.activa === false ? { increment: 1 } : undefined,
+            maxUsers: dto.maxUsers,
           },
-          data: { revokedAt: new Date() },
+          select: this.institutionSelect,
         });
-      }
-      // Invalidar caché para que TenantBoundaryGuard lo detecte de inmediato
-      await this.cache.del(`inst_active:${id}`);
-    }
-    // Si se reactiva, también invalidar caché
-    if (dto.activa === true && current.activa === false) {
-      await this.cache.del(`inst_active:${id}`);
-    }
-
-    // Agregar conteo de usuarios no-SECRETARIA
-    const usersCount = await this.prisma.user.count({
-      where: {
-        institutionId: id,
-        role: { not: 'SECRETARIA' },
+        if (dto.activa === false) {
+          // Idempotent repair for older partially completed suspensions.
+          // Relation filtering avoids fetching and materializing user IDs.
+          await tx.authSession.updateMany({
+            where: { user: { institutionId: id }, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+        }
+        const usersCount = await tx.user.count({
+          where: {
+            institutionId: id,
+            role: { not: 'SECRETARIA' },
+            deletedAt: null,
+          },
+        });
+        return { ...updated, usersCount };
       },
-    });
-
-    return { ...updated, usersCount };
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
   }
 
   async updateByPublicId(publicId: string, dto: UpdateInstitutionDto) {
@@ -331,50 +328,37 @@ export class InstitutionsService {
       fechaFin: string;
     },
   ) {
-    const existing = await this.prisma.academicPeriod.findUnique({
-      where: {
-        institutionId_codigo: { institutionId, codigo: dto.codigo },
-      },
-    });
-    if (existing) {
-      throw new BadRequestException(
-        `Ya existe un periodo con codigo "${dto.codigo}" en esta institucion`,
-      );
-    }
+    return withInstitutionPeriodLock(this.prisma, institutionId, async (tx) => {
+      const existing = await tx.academicPeriod.findUnique({
+        where: {
+          institutionId_codigo: { institutionId, codigo: dto.codigo },
+        },
+      });
+      if (existing) {
+        throw new BadRequestException(
+          `Ya existe un periodo con codigo "${dto.codigo}" en esta institucion`,
+        );
+      }
 
-    return this.prisma.academicPeriod.create({
-      data: {
-        institutionId,
-        nombre: dto.nombre,
-        codigo: dto.codigo,
-        tipo: (dto.tipo ?? 'TERM') as 'TERM' | 'RECOVERY' | 'INTERSESSION',
-        estado: AcademicPeriodStatus.ACTIVE,
-        fechaInicio: new Date(dto.fechaInicio),
-        fechaFin: new Date(dto.fechaFin),
-      },
+      // The platform action is explicitly "Crear periodo activo".
+      // Closing previous periods and creating the replacement are atomic.
+      await closeOtherActivePeriods(tx, institutionId);
+      return tx.academicPeriod.create({
+        data: {
+          institutionId,
+          nombre: dto.nombre,
+          codigo: dto.codigo,
+          tipo: (dto.tipo ?? 'TERM') as 'TERM' | 'RECOVERY' | 'INTERSESSION',
+          estado: AcademicPeriodStatus.ACTIVE,
+          fechaInicio: new Date(dto.fechaInicio),
+          fechaFin: new Date(dto.fechaFin),
+        },
+      });
     });
   }
 
   async activatePeriod(institutionId: number, periodId: number) {
-    const period = await this.prisma.academicPeriod.findFirst({
-      where: { id: periodId, institutionId },
-    });
-    if (!period) throw new NotFoundException('Periodo no encontrado');
-
-    await this.prisma.$transaction([
-      this.prisma.academicPeriod.updateMany({
-        where: { institutionId, estado: AcademicPeriodStatus.ACTIVE },
-        data: { estado: AcademicPeriodStatus.CLOSED },
-      }),
-      this.prisma.academicPeriod.update({
-        where: { id: periodId },
-        data: { estado: AcademicPeriodStatus.ACTIVE },
-      }),
-    ]);
-
-    return this.prisma.academicPeriod.findUnique({
-      where: { id: periodId },
-    });
+    return activateInstitutionPeriod(this.prisma, institutionId, periodId);
   }
 
   async closePeriod(institutionId: number, periodId: number) {

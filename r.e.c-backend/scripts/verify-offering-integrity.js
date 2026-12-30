@@ -8,9 +8,9 @@
  *   node scripts/verify-offering-integrity.js
  */
 
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('./create-prisma-client');
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   console.log('=== Verificacion de integridad academica ===\n');

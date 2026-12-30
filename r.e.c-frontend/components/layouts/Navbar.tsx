@@ -18,8 +18,9 @@ export default function Navbar() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileLocked, setProfileLocked] = useState(false);
 
-  const role = user?.role as "SECRETARIA" | "PROFESOR" | "ESTUDIANTE" | undefined;
-  const dashHref = role === "SECRETARIA" ? "/secretaria" : role === "PROFESOR" ? "/docente" : role === "ESTUDIANTE" ? "/estudiante" : "/";
+  const role = user?.role as "SECRETARIA" | "PROFESOR" | "ESTUDIANTE" | "SUPER_ADMIN" | undefined;
+  const academicRole = role === "SECRETARIA" || role === "PROFESOR" || role === "ESTUDIANTE";
+  const dashHref = role === "SECRETARIA" ? "/secretaria" : role === "PROFESOR" ? "/docente" : role === "ESTUDIANTE" ? "/estudiante" : role === "SUPER_ADMIN" ? "/super-admin" : "/";
 
   const academicItems = useMemo(() => {
     if (role === "SECRETARIA") {
@@ -29,6 +30,7 @@ export default function Navbar() {
         { href: "/secretaria/docentes", label: "Docentes" },
       ];
     }
+    if (role !== "PROFESOR" && role !== "ESTUDIANTE") return [];
     const base = role === "PROFESOR" ? "/docente" : "/estudiante";
     // En dropdown solo Temarios, Materiales, Horarios
     return [
@@ -187,7 +189,7 @@ export default function Navbar() {
             </div>
           </div>
 
-          {token && role !== "SECRETARIA" && (
+          {token && (role === "PROFESOR" || role === "ESTUDIANTE") && (
             <>
               <Link
                 href={role === "PROFESOR" ? "/docente/ligas" : "/estudiante/ligas"}
@@ -206,7 +208,7 @@ export default function Navbar() {
             </>
           )}
 
-          {token && (
+          {token && academicRole && (
             <div
               className="relative"
               ref={academicoRef}
@@ -313,9 +315,9 @@ export default function Navbar() {
                 <div
                   className={`rounded-lg border border-rec-border-default bg-rec-bg-elevated shadow-lg transition-all duration-200 ease-out ${profileOpen ? "translate-y-0 scale-100" : "-translate-y-0.5 scale-95"}`}
                 >
-                  {role !== "SECRETARIA" && (
+                  {(role === "PROFESOR" || role === "ESTUDIANTE" || role === "SUPER_ADMIN") && (
                     <Link
-                      href={role === "PROFESOR" ? "/docente/perfil" : "/estudiante/perfil"}
+                      href={role === "PROFESOR" ? "/docente/perfil" : role === "SUPER_ADMIN" ? "/profile" : "/estudiante/perfil"}
                       prefetch={false}
                       className="block w-full px-3 py-2 text-sm text-rec-text-secondary hover:bg-rec-bg-muted"
                     >
@@ -409,7 +411,7 @@ export default function Navbar() {
                 <Link href="/Contacto" prefetch={false} className={`block px-3 py-2 rounded-md text-sm ${isActive("/Contacto") ? "bg-[color:var(--rec-soft)] text-[color:var(--rec-primary)]" : "text-rec-text-secondary hover:bg-rec-bg-muted"}`} onClick={() => setMobileOpen(false)}>Contacto</Link>
               </div>
             </details>
-            {token && (
+            {token && academicRole && (
               <details className="group">
                 <summary className="px-3 py-2 rounded-md text-sm text-rec-text-secondary cursor-pointer hover:bg-rec-bg-muted">Académico</summary>
                 <div className="mt-1 pl-3 space-y-1">
@@ -421,7 +423,7 @@ export default function Navbar() {
                 </div>
               </details>
             )}
-            {token && role !== "SECRETARIA" && (
+            {token && (role === "PROFESOR" || role === "ESTUDIANTE") && (
               <>
                 <Link href={role === "PROFESOR" ? "/docente/ligas" : "/estudiante/ligas"} prefetch={false} className={`block px-3 py-2 rounded-md text-sm ${isActive(role === "PROFESOR" ? "/docente/ligas" : "/estudiante/ligas") ? "bg-[color:var(--rec-soft)] text-[color:var(--rec-primary)]" : "text-rec-text-secondary hover:bg-rec-bg-muted"}`} onClick={() => setMobileOpen(false)}>Ligas</Link>
                 <Link href={role === "PROFESOR" ? "/docente/feedback" : "/estudiante/feedback"} prefetch={false} className={`block px-3 py-2 rounded-md text-sm ${isActive(role === "PROFESOR" ? "/docente/feedback" : "/estudiante/feedback") ? "bg-[color:var(--rec-soft)] text-[color:var(--rec-primary)]" : "text-rec-text-secondary hover:bg-rec-bg-muted"}`} onClick={() => setMobileOpen(false)}>Feedback</Link>

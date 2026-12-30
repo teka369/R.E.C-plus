@@ -1,5 +1,5 @@
-const { PrismaClient } = require('@prisma/client');
-const prisma = new PrismaClient();
+const { createPrismaClient } = require('./create-prisma-client');
+const prisma = createPrismaClient();
 
 async function main() {
   const groupId = parseInt(process.env.GROUP_ID || '1', 10);

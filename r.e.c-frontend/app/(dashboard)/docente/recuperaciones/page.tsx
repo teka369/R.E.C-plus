@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useRecoveryChat } from "@/hooks/useRecoveryChat";
@@ -13,15 +15,15 @@ import {
   type RecoveryRequest,
   type RecoveryRequestStatus,
 } from "@/lib/recoveryApi";
-import { recoverySettingsApi } from "@/lib/recoverySettingsApi";
+import { useRecoveryWindow } from "@/hooks/useRecoveryWindow";
 
 // Constants
 
 const STATUS_OPTION_LABELS: Record<RecoveryRequestStatus, string> = {
-  PENDING: "Pendiente (cierre)",
-  APPROVED: "Aceptada (proceso)",
+  PENDING: "Pendiente",
+  APPROVED: "Aprobada (en proceso)",
   REJECTED: "Rechazada",
-  COMPLETED: "Aprobaste",
+  COMPLETED: "Completada",
 };
 
 const STATUS_COLORS: Record<RecoveryRequestStatus, string> = {
@@ -95,10 +97,10 @@ function fmtDateTime(iso: string | null | undefined) {
 }
 
 function getStatusLabel(status: RecoveryRequestStatus, respondedAt?: string | null) {
-  if (status === "PENDING") return respondedAt ? "Pendiente (cierre)" : "Pendiente de revision";
+  if (status === "PENDING") return respondedAt ? "Pendiente (cierre)" : "Pendiente de revisión";
   if (status === "APPROVED") return "Aceptada";
   if (status === "REJECTED") return "Rechazada";
-  return "Aprobaste";
+  return "Completada";
 }
 
 // Sub-components
@@ -139,10 +141,7 @@ export default function DocenteRecuperacionesPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const [periodActive, setPeriodActive] = useState(true);
-  const [periodLoading, setPeriodLoading] = useState(true);
-  const [periodEndAt, setPeriodEndAt] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const { periodActive, periodLoading, periodEndAt, periodError, nowMs, retryPeriod } = useRecoveryWindow();
 
   // Request status form
   const [status, setStatus] = useState<RecoveryRequestStatus>("PENDING");
@@ -244,28 +243,7 @@ export default function DocenteRecuperacionesPage() {
     loadAssignments();
   }, [loadAssignments]);
 
-  useEffect(() => {
-    const run = async () => {
-      try {
-        const config = await recoverySettingsApi.getConfig();
-        setPeriodActive(config.active);
-        setPeriodEndAt(config.endAt ?? null);
-      } catch {
-        setPeriodActive(true);
-        setPeriodEndAt(null);
-      } finally {
-        setPeriodLoading(false);
-      }
-    };
-    run();
-  }, []);
 
-  useEffect(() => {
-    const id = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => clearInterval(id);
-  }, []);
 
   useEffect(() => {
     if (!selectedGroupId) {
@@ -307,7 +285,7 @@ export default function DocenteRecuperacionesPage() {
     if (!selectedRequestId) return;
     if (periodLoading || !periodActive) { setError("El periodo de recuperación está inactivo."); return; }
     if (status === "COMPLETED" && !finalScore) {
-      setError("Para marcar como 'Aprobaste' debes registrar una nota final.");
+      setError("Para marcar como 'Completada' debes registrar una nota final.");
       return;
     }
     try {
@@ -418,32 +396,19 @@ export default function DocenteRecuperacionesPage() {
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div
-        id="tour-rec-header"
-        className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border p-4 sm:p-6 text-rec-text-on-media"
-        style={{
-          borderColor: "var(--rec-soft)",
-          background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))",
-        }}
-      >
+      <header id="tour-rec-header" className="flex flex-col gap-3 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Recuperaciones</h1>
-          <p className="mt-1 text-sm text-rec-text-on-media/90">Gestiona solicitudes, asigna actividades y comunícate con estudiantes.</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi jornada</p>
+          <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Recuperaciones</h1>
+          <p className="mt-1 text-sm text-rec-text-muted">Solicitudes, actividades y mensajes con estudiantes.</p>
         </div>
-        {!periodLoading && (
-          <div className="flex flex-col items-end gap-1">
-            <span
-              className={`rounded-full border px-3 py-1 text-xs font-semibold ${periodActive ? "text-rec-text-on-media" : "border-rec-warning-border bg-rec-warning-bg text-rec-warning-text"}`}
-              style={periodActive ? { borderColor: "var(--rec-border-default)", background: "var(--rec-glass-bg)" } : undefined}
-            >
-              Periodo {periodActive ? "activo" : "inactivo"}
-            </span>
-            {periodCountdown && (
-              <span className="text-xs font-mono text-rec-text-on-media/85">Cierra en: {periodCountdown}</span>
-            )}
-          </div>
-        )}
-      </div>
+        {!periodLoading ? (
+          <p className="text-sm text-rec-text-secondary">
+            Periodo {periodError ? "sin verificar" : periodActive ? "activo" : "inactivo"}
+            {periodCountdown ? ` · cierra en ${periodCountdown}` : ""}
+          </p>
+        ) : null}
+      </header>
 
       {/* Notifications */}
       <div
@@ -461,9 +426,15 @@ export default function DocenteRecuperacionesPage() {
         {success && (
           <div className="rounded-lg px-4 py-3 text-sm" style={{ border: "1px solid var(--rec-soft)", background: "var(--rec-soft)", color: "var(--rec-primary-strong)" }}>{success}</div>
         )}
-        {!periodLoading && !periodActive && (
+        {periodError && (
+          <div role="alert" className="rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text">
+            No se pudo verificar el periodo. Puedes consultar tus datos, pero las acciones están deshabilitadas.
+            <button type="button" className="ml-2 min-h-11 underline font-semibold" onClick={retryPeriod}>Reintentar periodo</button>
+          </div>
+        )}
+        {!periodLoading && !periodError && !periodActive && (
           <div className="rounded-lg border border-rec-warning-border bg-rec-warning-bg px-4 py-3 text-sm text-rec-warning-text">
-            El periodo de recuperacion esta inactivo. Solo puedes consultar la informacion.
+            El periodo de recuperación está inactivo. Solo puedes consultar la información.
           </div>
         )}
         {!periodLoading && periodActive && periodRemainingMs > 0 && periodRemainingMs <= 86400000 && (
@@ -476,6 +447,11 @@ export default function DocenteRecuperacionesPage() {
             El periodo de recuperacion termina en menos de 3 dias.
           </div>
         )}
+      </div>
+
+      <div id="tour-rec-seguimiento" className="flex flex-col gap-2 rounded-lg border border-rec-border-default bg-rec-bg-elevated p-4 text-sm sm:flex-row sm:items-center sm:justify-between">
+        <p className="min-w-0 text-rec-text-muted">El acompañamiento académico puede continuar fuera de la ventana formal. Registra una observación individual con orientaciones para el estudiante.</p>
+        <Link href="/docente/feedback" prefetch={false} className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-rec-border-default px-3 text-center font-semibold text-rec-text-primary">Registrar seguimiento en Observaciones</Link>
       </div>
 
       {/* Group selector + KPIs */}
@@ -504,22 +480,12 @@ export default function DocenteRecuperacionesPage() {
               ))}
             </select>
           )}
-          {requests.length > 0 && (
-            <div className="flex flex-wrap gap-2">
-              {[
-                { label: "Total", value: kpis.total, color: "text-rec-text-secondary" },
-                { label: "Pendiente cierre", value: kpis.pending, color: "text-rec-warning-text" },
-                { label: "Aceptadas", value: kpis.approved, color: "text-[color:var(--rec-primary-strong)]" },
-                { label: "Aprobaste", value: kpis.completed, color: "text-[color:var(--rec-primary-strong)]" },
-                ...(kpis.rejected > 0 ? [{ label: "Rechazadas", value: kpis.rejected, color: "text-rec-danger-text" }] : []),
-              ].map((kpi) => (
-                <div key={kpi.label} className="rounded-lg border border-rec-border-default bg-rec-bg-elevated px-3 py-1.5 text-center min-w-[56px] sm:min-w-[64px]">
-                  <span className={`block text-lg font-bold ${kpi.color}`}>{kpi.value}</span>
-                  <span className="text-xs text-rec-text-subtle">{kpi.label}</span>
-                </div>
-              ))}
-            </div>
-          )}
+          {requests.length > 0 ? (
+            <p className="text-sm text-rec-text-secondary">
+              {kpis.total} solicitudes · {kpis.pending} pendientes de cierre · {kpis.approved} aceptadas · {kpis.completed} aprobadas
+              {kpis.rejected > 0 ? ` · ${kpis.rejected} rechazadas` : ""}
+            </p>
+          ) : null}
         </div>
       </div>
 
@@ -686,13 +652,13 @@ export default function DocenteRecuperacionesPage() {
                       <h4 className="font-medium text-rec-text-primary">Actualizar estado</h4>
                       <div className="rounded-lg px-3 py-2 text-xs" style={{ border: "1px solid var(--rec-soft)", background: "var(--rec-soft)", color: "var(--rec-primary-strong)" }}>
                         Flujo recomendado: primero usa <strong>Aceptada</strong> o <strong>Rechazada</strong> al responder la solicitud.
-                        Al final del proceso usa <strong>Pendiente (cierre)</strong> o <strong>Aprobaste</strong>.
+                        Al finalizar, registra la nota y marca <strong>Completada</strong>. La nota determina el resultado según las reglas del colegio.
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <button type="button" onClick={() => setStatus("APPROVED")} className="rounded-lg px-3 py-1.5 text-xs font-semibold hover:opacity-90" style={{ border: "1px solid var(--rec-soft)", background: "var(--rec-soft)", color: "var(--rec-primary-strong)" }}>Aceptar</button>
                         <button type="button" onClick={() => setStatus("REJECTED")} className="rounded-lg border border-rec-danger-border bg-rec-danger-bg px-3 py-1.5 text-xs font-semibold text-rec-danger-text hover:bg-rec-danger-bg-strong">Rechazar</button>
                         <button type="button" onClick={() => setStatus("PENDING")} className="rounded-lg border border-rec-warning-border bg-rec-warning-bg px-3 py-1.5 text-xs font-semibold text-rec-warning-text hover:bg-[var(--rec-bg-subtle)]">Pendiente cierre</button>
-                        <button type="button" onClick={() => setStatus("COMPLETED")} className="rounded-lg px-3 py-1.5 text-xs font-semibold hover:opacity-90" style={{ border: "1px solid var(--rec-soft)", background: "var(--rec-soft)", color: "var(--rec-primary-strong)" }}>Aprobaste</button>
+                        <button type="button" onClick={() => setStatus("COMPLETED")} className="rounded-lg px-3 py-1.5 text-xs font-semibold hover:opacity-90" style={{ border: "1px solid var(--rec-soft)", background: "var(--rec-soft)", color: "var(--rec-primary-strong)" }}>Completada</button>
                       </div>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>

@@ -52,7 +52,7 @@ export class CommunicationService extends TenantScopedService {
       const n = await this.prisma.notification.create({
         data: { userId, title, body, type },
       });
-      this.appGatewayService.emitToUser(userId, 'notification:new', n);
+      void this.appGatewayService.emitToUser(userId, 'notification:new', n);
       await this.pushToUser(userId, title, body, type);
     } catch {
       /* best-effort */
@@ -718,13 +718,13 @@ export class CommunicationService extends TenantScopedService {
       },
     });
     if (saved.userId) {
-      this.appGatewayService.emitToUser(
+      void this.appGatewayService.emitToUser(
         saved.userId,
         'notification:new',
         saved,
       );
     } else {
-      this.appGatewayService.emitToTenant(
+      void this.appGatewayService.emitToTenant(
         this.getActorInstitutionId(actor),
         'notification:new',
         saved,

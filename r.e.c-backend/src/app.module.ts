@@ -21,7 +21,6 @@ import { InstitutionsModule } from './institutions/institutions.module';
 import { TenantBoundaryGuard } from './common/guards/tenant-boundary.guard';
 import { MustChangePasswordGuard } from './auth/must-change-password.guard';
 import { CustomThrottlerGuard } from './common/guards/custom-throttler.guard';
-import { RedisCacheModule } from './common/cache/cache.module';
 import { HealthModule } from './health/health.module';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
@@ -61,6 +60,9 @@ async function redisThrottlerStorageOrUndefined(
 @Module({
   imports: [
     ConfigModule.forRoot({
+      // Tests must not inherit a developer's remote database/Redis/mail settings.
+      ignoreEnvFile:
+        process.env.NODE_ENV === 'test' || process.env.E2E_DATABASE === '1',
       isGlobal: true,
       validationSchema: Joi.object({
         JWT_SECRET: Joi.string().min(32).required(),
@@ -122,7 +124,6 @@ async function redisThrottlerStorageOrUndefined(
     InstitutionsModule,
     AuthModule,
     PrismaModule,
-    RedisCacheModule,
     HealthModule,
     CustomLoggerModule,
     RestoreModule,

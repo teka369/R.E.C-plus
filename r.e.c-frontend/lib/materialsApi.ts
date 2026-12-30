@@ -17,6 +17,25 @@ export type StudyMaterial = {
   downloads?: number;
   createdAt?: string;
   updatedAt?: string;
+  subject?: { id: number; nombre: string };
+  group?: { id: number; nombre: string; grade: { id: number; nombre: string } };
+};
+
+export type StudyListQuery = {
+  page?: number;
+  limit?: number;
+  q?: string;
+  mine?: true;
+  type?: StudyMaterial["type"];
+  visibility?: StudyMaterial["visibility"];
+  subjectId?: number;
+  groupId?: number;
+};
+
+export type StudyListPage = {
+  data: StudyMaterial[];
+  meta: { total: number; page: number; limit: number; totalPages: number };
+  studentGroup?: { groupId: number; gradeId: number; label: string; subjects: { id: number; nombre: string }[] };
 };
 
 export type UploadStudyFileResult = {
@@ -107,9 +126,13 @@ export const materialsApi = {
     return res.data;
   },
 
+  async listStudyPage(params: StudyListQuery, signal?: AbortSignal): Promise<StudyListPage> {
+    const res = await api.get<StudyListPage>("/materials/study", { params, signal });
+    return res.data;
+  },
+  // Legacy dashboard callers; migrate their counts to a scoped summary separately.
   async listStudy(): Promise<StudyMaterial[]> {
-    const res = await api.get<{ data: StudyMaterial[]; meta: unknown }>("/materials/study");
-    return res.data.data;
+    return (await materialsApi.listStudyPage({})).data;
   },
   async getStudy(id: number): Promise<StudyMaterial> {
     const res = await api.get<StudyMaterial>(`/materials/study/${id}`);

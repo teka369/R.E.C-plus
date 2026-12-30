@@ -43,33 +43,22 @@ export default function EstudiantePerfilPage() {
     : (user?.name || "").trim() || user?.email?.split("@")[0] || "Estudiante";
 
   const groupLabel = useMemo(() => {
-    if (!studentGroup?.group) return "Sin grupo asignado";
+    if (!studentGroup?.group?.grade?.nombre || !studentGroup.group.nombre) return "Sin grupo asignado";
     return `${studentGroup.group.grade.nombre} \u2014 ${studentGroup.group.nombre}`;
   }, [studentGroup]);
-
-  const initials = nombreCompleto
-    .split(" ")
-    .slice(0, 2)
-    .map((w: string) => w[0]?.toUpperCase() ?? "")
-    .join("");
 
   return (
     <>
       <Navbar />
       <main className="mx-auto max-w-5xl px-4 py-10">
       {/* Cabecera */}
-      <div className="mb-8 flex flex-col sm:flex-row sm:items-center gap-5">
-        <div
-          className="flex h-20 w-20 items-center justify-center rounded-2xl text-2xl font-extrabold text-rec-text-on-media flex-shrink-0 shadow-sm"
-          style={{ background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))" }}
-        >
-          {loading ? "…" : initials}
-        </div>
+      <header className="mb-8 flex flex-col gap-4 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="text-2xl font-extrabold" style={{ color: "var(--rec-title)" }}>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Estudiante</p>
+          <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">
             {loading ? "Cargando perfil…" : nombreCompleto}
           </h1>
-          <p className="text-sm font-medium mt-0.5" style={{ color: "var(--rec-primary)" }}>Estudiante</p>
+          <p className="mt-1 text-sm text-rec-text-muted">Tu cuenta</p>
           {!loading && (
             <p className="text-sm text-rec-text-subtle mt-1">{profile?.email || user?.email || ""}</p>
           )}
@@ -84,7 +73,7 @@ export default function EstudiantePerfilPage() {
             Cambiar contraseña
           </Link>
         </div>
-      </div>
+      </header>
 
       {error && (
         <div className="mb-6 rounded-xl px-5 py-4 text-sm font-medium" style={{ background: "var(--rec-alert-soft-bg)", color: "var(--rec-cta)" }}>

@@ -2,10 +2,10 @@
 // It will ensure minimal required data exists (grade, group, subject,
 // users, assignments) and then insert a Feedback record.
 
-const { PrismaClient } = require('@prisma/client');
+const { createPrismaClient } = require('./create-prisma-client');
 const bcrypt = require('bcryptjs');
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function main() {
   const ts = Date.now();

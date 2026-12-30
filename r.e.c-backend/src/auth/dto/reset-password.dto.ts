@@ -15,13 +15,13 @@ export class ResetPasswordDto {
   @IsString()
   @IsNotEmpty()
   @MinLength(8)
-  @MaxLength(128)
+  @MaxLength(72)
   password!: string;
 
   @IsString()
   @IsNotEmpty()
   @MinLength(8)
-  @MaxLength(128)
+  @MaxLength(72)
   @ValidateBy({
     name: 'matchPassword',
     validator: {

@@ -3,8 +3,8 @@
  * Crea o actualiza el periodo academico ACTIVE para la institución Miranda (ID: 2).
  */
 
-const { PrismaClient } = require('@prisma/client');
-const prisma = new PrismaClient();
+const { createPrismaClient } = require('./create-prisma-client');
+const prisma = createPrismaClient();
 
 const INSTITUTION_ID = 2; // Institución Miranda
 const CODIGO = 'PERIODO-2026-1';

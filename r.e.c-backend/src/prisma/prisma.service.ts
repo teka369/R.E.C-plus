@@ -1,6 +1,7 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { AuditContextService } from '../common/audit-context.service';
+import { createPgAdapter, resolvePrismaConnectionString } from './pg-adapter';
 import {
   concealSoftDeleted,
   injectSoftDeleteWhere,
@@ -61,7 +62,7 @@ export class PrismaService
   implements OnModuleInit, OnModuleDestroy
 {
   constructor(private readonly auditContext: AuditContextService) {
-    super();
+    super({ adapter: createPgAdapter(resolvePrismaConnectionString()) });
   }
 
   async onModuleInit() {
@@ -202,8 +203,7 @@ export class PrismaService
             const ctx = auditCtx.get();
             const resultObj = result as Record<string, unknown> | null;
             const argsWhere = args?.where as
-              | Record<string, unknown>
-              | undefined;
+              Record<string, unknown> | undefined;
             const recordId = String(resultObj?.id ?? argsWhere?.id ?? '');
 
             auditLogDelegate

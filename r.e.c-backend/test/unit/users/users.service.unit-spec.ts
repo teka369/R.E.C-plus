@@ -1,4 +1,8 @@
-import { BadRequestException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  ConflictException,
+} from '@nestjs/common';
 import * as bcrypt from 'bcryptjs';
 import { UsersService } from '../../../src/users/users.service';
 import { UserRole } from '../../../src/users/dto/user-role.enum';
@@ -17,9 +21,15 @@ describe('UsersService (unit)', () => {
       update: jest.fn(),
       delete: jest.fn(),
       findUnique: jest.fn(),
+      findFirst: jest.fn(),
       findMany: jest.fn(),
     },
+    studentGroup: { updateMany: jest.fn() },
+    pushToken: { deleteMany: jest.fn() },
+    authSession: { updateMany: jest.fn(), findFirst: jest.fn() },
+    passwordResetToken: { updateMany: jest.fn() },
     $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
   };
 
   let service: UsersService;
@@ -31,8 +41,52 @@ describe('UsersService (unit)', () => {
   };
   const superAdmin = { userId: 1, role: UserRole.SUPER_ADMIN };
 
+  const actorRow = {
+    id: 10,
+    institutionId: 1,
+    role: UserRole.SECRETARIA,
+    authVersion: 0,
+  };
+  const targetRow = {
+    id: 5,
+    institutionId: 1,
+    role: UserRole.ESTUDIANTE,
+    authVersion: 0,
+    password: '$2b$10$hashedOldPassword',
+    codigo: 'user-code-5',
+    email: 'e@test.edu',
+  };
+  const self = { userId: 5, role: UserRole.ESTUDIANTE, institutionId: 1 };
+
+  function mockLocks(users = [actorRow, targetRow], maxUsers = 100) {
+    prisma.$queryRaw.mockImplementation((query: TemplateStringsArray) =>
+      Promise.resolve(
+        query.join(' ').includes('FROM "User"')
+          ? users
+          : [
+              {
+                id: 1,
+                maxUsers,
+                activa: true,
+                authVersion: 0,
+                deletedAt: null,
+              },
+            ],
+      ),
+    );
+  }
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
+    (bcrypt.hash as jest.Mock).mockImplementation((value: string) =>
+      Promise.resolve(`hashed:${value}`),
+    );
+    prisma.$transaction.mockImplementation((fn) => fn(prisma));
+    mockLocks();
+    prisma.institution.findUnique.mockResolvedValue({
+      maxUsers: 100,
+      _count: { users: 0 },
+    });
+    prisma.user.count.mockResolvedValue(0);
     service = new UsersService(prisma as never);
   });
 
@@ -94,7 +148,7 @@ describe('UsersService (unit)', () => {
     });
 
     it('rechaza si se excede maxUsers de la institución', async () => {
-      prisma.institution.findUnique.mockResolvedValue({ maxUsers: 2 });
+      mockLocks([actorRow, targetRow], 2);
       prisma.user.count.mockResolvedValue(2);
 
       await expect(
@@ -107,7 +161,33 @@ describe('UsersService (unit)', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
+    it('evita bcrypt si el colegio ya está lleno antes de iniciar una escritura', async () => {
+      prisma.institution.findUnique.mockResolvedValue({
+        maxUsers: 2,
+        _count: { users: 2 },
+      });
+      await expect(
+        service.create(secretaria, {
+          nombres: 'Nuevo',
+          apellidos: 'User',
+          email: 'lleno@test.co',
+          role: UserRole.ESTUDIANTE,
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(bcrypt.hash).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
     it('SUPER_ADMIN puede crear otro SUPER_ADMIN', async () => {
+      mockLocks([
+        {
+          ...actorRow,
+          id: 1,
+          institutionId: null as unknown as number,
+          role: UserRole.SUPER_ADMIN,
+        },
+        targetRow,
+      ]);
       prisma.user.create.mockResolvedValue({
         id: 300,
         role: UserRole.SUPER_ADMIN,
@@ -174,17 +254,17 @@ describe('UsersService (unit)', () => {
   // =========================================
   describe('findOne', () => {
     it('retorna usuario dentro del tenant', async () => {
-      prisma.user.findUnique
-        .mockResolvedValueOnce({ institutionId: 1 }) // assertTenantVisibility
-        .mockResolvedValueOnce({ id: 5, nombres: 'Test' });
+      prisma.user.findFirst.mockResolvedValueOnce({ id: 5, nombres: 'Test' });
 
       const result = await service.findOne(secretaria, 5);
 
-      expect(result!.nombres).toBe('Test');
+      expect(result.nombres).toBe('Test');
+      expect(prisma.user.findFirst).toHaveBeenCalledTimes(1);
+      expect(prisma.user.findUnique).not.toHaveBeenCalled();
     });
 
     it('rechaza usuario fuera del tenant', async () => {
-      prisma.user.findUnique.mockResolvedValueOnce({ institutionId: 2 });
+      prisma.user.findFirst.mockResolvedValueOnce(null);
 
       await expect(service.findOne(secretaria, 5)).rejects.toThrow(
         BadRequestException,
@@ -192,14 +272,14 @@ describe('UsersService (unit)', () => {
     });
 
     it('SUPER_ADMIN puede ver cualquier usuario', async () => {
-      prisma.user.findUnique.mockResolvedValue({
+      prisma.user.findFirst.mockResolvedValue({
         publicId: 'uuid-5',
         nombres: 'X',
       });
 
       const result = await service.findOne(superAdmin, 5);
 
-      expect(result!.publicId).toBe('uuid-5');
+      expect(result.publicId).toBe('uuid-5');
     });
   });
 
@@ -208,7 +288,7 @@ describe('UsersService (unit)', () => {
   // =========================================
   describe('update', () => {
     it('actualiza usuario del mismo tenant', async () => {
-      prisma.user.findUnique.mockResolvedValue({ institutionId: 1 });
+      mockLocks();
       prisma.user.update.mockResolvedValue({
         id: 5,
         nombres: 'Actualizado',
@@ -241,16 +321,22 @@ describe('UsersService (unit)', () => {
   // =========================================
   describe('remove', () => {
     it('elimina usuario del tenant', async () => {
-      prisma.user.findUnique.mockResolvedValue({ institutionId: 1 });
-      prisma.user.delete.mockResolvedValue({ id: 5 });
+      mockLocks();
+      prisma.user.update.mockResolvedValue({ id: 5 });
 
       const result = await service.remove(secretaria, 5);
 
       expect(result.id).toBe(5);
+      expect(prisma.user.delete).not.toHaveBeenCalled();
+      expect(prisma.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ deletedAt: expect.any(Date) }),
+        }),
+      );
     });
 
     it('rechaza eliminar usuario de otro tenant', async () => {
-      prisma.user.findUnique.mockResolvedValue({ institutionId: 99 });
+      mockLocks([actorRow, { ...targetRow, institutionId: 99 }]);
 
       await expect(service.remove(secretaria, 5)).rejects.toThrow(
         BadRequestException,
@@ -328,72 +414,118 @@ describe('UsersService (unit)', () => {
   // =========================================
   // CHANGE PASSWORD
   // =========================================
-  describe('changePassword', () => {
-    it('cambia la contraseña hasheada', async () => {
-      prisma.user.update.mockResolvedValue({
-        publicId: 'uuid-5',
-        nombres: 'Test',
-      });
-
-      const result = await service.changePassword(5, 'NewPass123!');
-
-      expect(bcrypt.hash).toHaveBeenCalledWith('NewPass123!', 12);
-      expect(result.publicId).toBe('uuid-5');
-    });
-  });
-
-  // =========================================
-  // CHANGE PASSWORD WITH VALIDATION
-  // =========================================
-  describe('changePasswordWithValidation', () => {
-    it('cambia password si la actual es correcta', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        id: 5,
-        password: '$2b$10$hashedOldPassword',
-      });
+  describe('changePassword and credential revocation', () => {
+    beforeEach(() => {
+      prisma.user.findUnique.mockResolvedValue(targetRow);
+      mockLocks();
       (bcrypt.compare as jest.Mock).mockResolvedValue(true);
       prisma.user.update.mockResolvedValue({
         publicId: 'uuid-5',
         nombres: 'Test',
       });
-
-      const result = await service.changePasswordWithValidation(
-        5,
-        'OldPass',
-        'NewPass',
-      );
-
+    });
+    it('administrative reset uses temporary password, increments epoch and revokes credentials', async () => {
+      const result = await service.changePassword(secretaria, 5, {
+        newPassword: 'NewPass123!',
+      });
       expect(result.publicId).toBe('uuid-5');
+      expect(bcrypt.hash).toHaveBeenCalledWith('NewPass123!', 12);
+      expect(prisma.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            password: 'hashed:NewPass123!',
+            mustChangePassword: true,
+            authVersion: { increment: 1 },
+          },
+        }),
+      );
+      expect(prisma.authSession.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { userId: 5, revokedAt: null } }),
+      );
+      expect(prisma.passwordResetToken.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { userId: 5, usedAt: null } }),
+      );
     });
-
-    it('rechaza si usuario no existe', async () => {
-      prisma.user.findUnique.mockResolvedValue(null);
-
+    it('self change requires current password and clears temporary-password flag', async () => {
       await expect(
-        service.changePasswordWithValidation(5, 'old', 'new'),
-      ).rejects.toThrow(BadRequestException);
-    });
-
-    it('rechaza si la contraseña actual es incorrecta', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        id: 5,
-        password: '$2b$10$hashedOldPassword',
+        service.changePassword(self, 5, { newPassword: 'NewPass123!' }),
+      ).rejects.toThrow(ForbiddenException);
+      await service.changePassword(self, 5, {
+        currentPassword: 'OldPass',
+        newPassword: 'NewPass123!',
       });
-      (bcrypt.compare as jest.Mock).mockResolvedValue(false);
-
-      await expect(
-        service.changePasswordWithValidation(5, 'wrong', 'new'),
-      ).rejects.toThrow(BadRequestException);
+      expect(prisma.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: {
+            password: 'hashed:NewPass123!',
+            mustChangePassword: false,
+            authVersion: { increment: 1 },
+          },
+        }),
+      );
     });
-
-    it('rechaza si la contraseña almacenada no está hasheada', async () => {
-      prisma.user.findUnique.mockResolvedValue({
-        id: 5,
-        password: 'plaintext_password', // no empieza con $2
-      });
-
+    it('rejects wrong current password and invalid stored hashes', async () => {
+      (bcrypt.compare as jest.Mock).mockResolvedValueOnce(false);
       await expect(
-        service.changePasswordWithValidation(5, 'plain', 'new'),
+        service.changePassword(self, 5, {
+          currentPassword: 'wrong',
+          newPassword: 'NewPass123!',
+        }),
+      ).rejects.toThrow(BadRequestException);
+      prisma.user.findUnique.mockResolvedValue({
+        ...targetRow,
+        password: 'plaintext',
+      });
+      await expect(
+        service.changePassword(self, 5, {
+          currentPassword: 'plaintext',
+          newPassword: 'NewPass123!',
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+    it('rejects an outdated password snapshot instead of overwriting', async () => {
+      mockLocks([
+        actorRow,
+        { ...targetRow, password: 'changed', authVersion: 0 },
+      ]);
+      await expect(
+        service.changePassword(self, 5, {
+          currentPassword: 'old',
+          newPassword: 'NewPass123!',
+        }),
+      ).rejects.toThrow(ConflictException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+    it('rejects a self request whose actor epoch changed while hashing', async () => {
+      mockLocks([actorRow, { ...targetRow, authVersion: 1 }]);
+      await expect(
+        service.changePassword(self, 5, {
+          currentPassword: 'old',
+          newPassword: 'NewPass123!',
+        }),
+      ).rejects.toThrow('La cuenta cambió');
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+    it('rejects a transferred target under the row lock', async () => {
+      mockLocks([actorRow, { ...targetRow, institutionId: 2 }]);
+      await expect(
+        service.changePassword(secretaria, 5, { newPassword: 'NewPass123!' }),
+      ).rejects.toThrow(BadRequestException);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+    it('rejects bcrypt truncation and user code as new password', async () => {
+      await expect(
+        service.changePassword(self, 5, {
+          currentPassword: 'old',
+          newPassword: 'á'.repeat(40),
+        }),
+      ).rejects.toThrow(BadRequestException);
+      await expect(
+        service.changePassword(self, 5, {
+          currentPassword: 'old',
+          newPassword: targetRow.codigo,
+        }),
       ).rejects.toThrow(BadRequestException);
     });
   });

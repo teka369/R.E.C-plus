@@ -5,9 +5,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { materialsApi, type Syllabus } from "@/lib/materialsApi";
 import { academicApi, type Subject, type Group, type Grade } from "@/lib/academicApi";
-import { FiTarget, FiBookOpen, FiClipboard, FiCheckSquare, FiLink, FiFileText } from "react-icons/fi";
-import type { IconType } from "react-icons";
-
+import { getErrorMessage } from "@/lib/errors";
 const formatDate = (value?: string) => {
   if (!value) return "";
   const date = new Date(value);
@@ -67,15 +65,6 @@ const SECTION_TITLES: Record<keyof SyllabusSections, string> = {
   notas: "Notas",
 };
 
-const SECTION_ICONS: Record<keyof SyllabusSections, IconType> = {
-  objetivos: FiTarget,
-  contenidos: FiBookOpen,
-  actividades: FiClipboard,
-  evaluacion: FiCheckSquare,
-  recursos: FiLink,
-  notas: FiFileText,
-};
-
 const parseSyllabusContent = (content?: string | null): SyllabusSections => {
   if (!content?.trim()) return { ...EMPTY_SECTIONS };
   const lines = content.replace(/\r\n/g, "\n").split("\n");
@@ -131,7 +120,7 @@ export default function DocenteSyllabusDetailPage() {
   useEffect(() => {
     const load = async () => {
       if (!Number.isFinite(id) || id <= 0) {
-        setError("ID de temario invalido");
+        setError("El identificador del temario no es válido.");
         setLoading(false);
         return;
       }
@@ -147,7 +136,10 @@ export default function DocenteSyllabusDetailPage() {
         setSubjects(subjectsData);
         setGroups(groupsData);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "No se pudo cargar el temario");
+        const status = typeof err === "object" && err !== null && "response" in err
+          ? (err as { response?: { status?: number } }).response?.status
+          : undefined;
+        setError(status === 404 ? "No se encontró el temario." : getErrorMessage(err, "No se pudo cargar el temario"));
       } finally {
         setLoading(false);
       }
@@ -168,87 +160,56 @@ export default function DocenteSyllabusDetailPage() {
   const sections = hasStructuredContent ? parseSyllabusContent(syllabus?.content) : { ...EMPTY_SECTIONS };
   const singleFieldContent = (syllabus?.content ?? "").trim();
 
+  const statusLabel = STATUS_OPTIONS.find((s) => s.value === (syllabus?.status ?? "BORRADOR"))?.label ?? "Borrador";
+
   return (
-    <main className="p-4 sm:p-6">
-      <div className="mx-auto max-w-4xl space-y-4">
-        <div id="tour-tem-det-header" className="flex items-center justify-between gap-3">
-          <h1 className="text-2xl font-bold text-rec-text-primary">Detalle del temario</h1>
-          <Link href="/docente/temarios" className="px-3 py-2 rounded-lg border border-rec-border-strong text-sm text-rec-text-secondary hover:bg-rec-bg-muted">
-            Volver
-          </Link>
+    <section className="space-y-6">
+      <header id="tour-tem-det-header" className="flex flex-col gap-3 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mis temarios</p>
+          <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">{syllabus?.title || (loading ? "Cargando temario…" : "Temario")}</h1>
+          <p className="mt-1 text-sm text-rec-text-muted">
+            {syllabus ? `${subjectName} · ${groupName} · ${statusLabel}` : "Consulta del contenido guardado."}
+          </p>
         </div>
+        <Link href="/docente/temarios" className="inline-flex min-h-11 items-center text-sm font-semibold text-rec-primary">
+          Volver al listado
+        </Link>
+      </header>
 
-        {loading ? (
-          <div className="rounded-xl border border-rec-border-default bg-rec-bg-elevated p-4 text-sm text-rec-text-muted">Cargando temario...</div>
-        ) : error ? (
-          <div className="rounded-xl border border-rec-danger-border bg-rec-danger-bg p-4 text-sm text-rec-danger-text">{error}</div>
-        ) : syllabus ? (
-          <article className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 shadow-sm space-y-4">
-            <header>
-              <h2 className="text-xl font-semibold text-rec-text-primary">{syllabus.title}</h2>
-              <p className="text-sm text-rec-text-muted mt-1">{subjectName} | {groupName}</p>
-            </header>
+      {loading ? (
+        <p className="text-sm text-rec-text-muted">Cargando temario…</p>
+      ) : error ? (
+        <p className="rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text" role="alert">{error}</p>
+      ) : syllabus ? (
+        <article className="space-y-6">
+          <p id="tour-tem-det-meta" className="text-sm text-rec-text-secondary">
+            Periodo {syllabus.period?.trim() || "no definido"} · duración {syllabus.duration?.trim() || "no especificada"} · {statusLabel}
+          </p>
+          <p id="tour-tem-det-fechas" className="text-xs text-rec-text-muted">
+            Creado {formatDate(syllabus.createdAt) || "sin fecha"} · actualizado {formatDate(syllabus.updatedAt) || "sin fecha"}
+          </p>
 
-            <div id="tour-tem-det-meta" className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
-              <div className="rounded-lg border border-rec-border-default p-3">
-                <p className="text-xs uppercase tracking-wide text-rec-text-subtle">Periodo</p>
-                <p className="mt-1 font-medium text-rec-text-primary">{syllabus.period?.trim() || "No definido"}</p>
-              </div>
-              <div className="rounded-lg border border-rec-border-default p-3">
-                <p className="text-xs uppercase tracking-wide text-rec-text-subtle">Duración</p>
-                <p className="mt-1 font-medium text-rec-text-primary">{syllabus.duration?.trim() || "No especificada"}</p>
-              </div>
-              <div className="rounded-lg border border-rec-border-default p-3">
-                <p className="text-xs uppercase tracking-wide text-rec-text-subtle">Estado</p>
-                <p className="mt-1 font-medium text-rec-text-primary">{STATUS_OPTIONS.find((s) => s.value === (syllabus.status ?? "BORRADOR"))?.label ?? "Borrador"}</p>
-              </div>
-            </div>
+          <section id="tour-tem-det-contenido" className="space-y-4">
+            <h2 className="text-sm font-semibold text-rec-text-primary">Contenido</h2>
 
-            <div id="tour-tem-det-fechas" className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-              <div className="rounded-lg border border-rec-border-default p-3">
-                <p className="text-xs uppercase tracking-wide text-rec-text-subtle">Creado</p>
-                <p className="mt-1 font-medium text-rec-text-primary">{formatDate(syllabus.createdAt) || "-"}</p>
-              </div>
-              <div className="rounded-lg border border-rec-border-default p-3">
-                <p className="text-xs uppercase tracking-wide text-rec-text-subtle">Actualizado</p>
-                <p className="mt-1 font-medium text-rec-text-primary">{formatDate(syllabus.updatedAt) || "-"}</p>
-              </div>
-            </div>
-
-            <section id="tour-tem-det-contenido" className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-rec-text-primary uppercase tracking-wide">Contenido del temario</h3>
-                <span className="text-xs text-rec-text-subtle">{hasStructuredContent ? "Vista por secciones" : "Vista de campo unico"}</span>
-              </div>
-
-              {hasStructuredContent ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  {(Object.keys(sections) as Array<keyof SyllabusSections>).map((key) => {
-                    const Icon = SECTION_ICONS[key];
-                    const wide = key === "recursos" || key === "notas";
-                    const fallback = key === "notas" ? "Sin notas adicionales" : "Sin registro";
-                    return (
-                      <div key={key} className={`rounded-lg border border-rec-border-default bg-rec-bg-base p-3 ${wide ? "md:col-span-2" : ""}`}>
-                        <p className="text-xs uppercase text-rec-text-subtle flex items-center gap-1.5">
-                          <Icon className="text-rec-text-subtle" />
-                          {SECTION_TITLES[key]}
-                        </p>
-                        <p className="text-sm text-rec-text-primary whitespace-pre-wrap mt-1">{sections[key] || fallback}</p>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <div className="rounded-lg border border-rec-border-default bg-rec-bg-base p-4 text-sm text-rec-text-primary whitespace-pre-wrap max-h-[55vh] overflow-y-auto">
-                  {singleFieldContent || "Sin contenido detallado."}
-                </div>
-              )}
-            </section>
-          </article>
-        ) : (
-          <div className="rounded-xl border border-rec-border-default bg-rec-bg-elevated p-4 text-sm text-rec-text-muted">No se encontro el temario.</div>
-        )}
-      </div>
-    </main>
+            {hasStructuredContent ? (
+              (Object.keys(sections) as Array<keyof SyllabusSections>)
+                .filter((key) => sections[key].trim().length > 0)
+                .map((key) => (
+                  <section key={key}>
+                    <h3 className="text-sm font-semibold text-rec-text-primary">{SECTION_TITLES[key]}</h3>
+                    <p className="mt-1 whitespace-pre-wrap text-sm text-rec-text-secondary">{sections[key]}</p>
+                  </section>
+                ))
+            ) : (
+              <p className="whitespace-pre-wrap text-sm text-rec-text-secondary">{singleFieldContent || "Sin contenido detallado."}</p>
+            )}
+          </section>
+        </article>
+      ) : (
+        <p className="text-sm text-rec-text-muted">No se encontró el temario.</p>
+      )}
+    </section>
   );
 }

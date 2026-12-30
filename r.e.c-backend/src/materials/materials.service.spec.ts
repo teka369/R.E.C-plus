@@ -1,6 +1,8 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { MaterialsService } from './materials.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { AppGatewayService } from '../gateway/app-gateway.service';
+import { FirebaseAdminService } from '../services/firebase-admin.service';
 import { UserRole } from '../users/dto/user-role.enum';
 
 describe('MaterialsService', () => {
@@ -26,7 +28,11 @@ describe('MaterialsService', () => {
       group: { findUnique: jest.fn() },
     };
 
-    service = new MaterialsService(prisma as unknown as PrismaService);
+    service = new MaterialsService(
+      prisma as unknown as PrismaService,
+      {} as AppGatewayService,
+      {} as FirebaseAdminService,
+    );
   });
 
   it('should be defined', () => {
@@ -40,11 +46,17 @@ describe('MaterialsService', () => {
       subjectId: 5,
       teacherId: 99,
       visibility: 'GROUP',
-      group: { id: 3, gradeId: 2 },
+      group: { id: 3, gradeId: 2, institutionId: 1 },
     });
     prisma.studentGroup.findFirst.mockResolvedValue({
       studentId: 20,
-      groupId: 3,
+      group: {
+        id: 3,
+        gradeId: 2,
+        nombre: 'A',
+        grade: { nombre: 'Grado' },
+        subjects: [],
+      },
     });
     prisma.group.findUnique.mockResolvedValue({ id: 3, gradeId: 2 });
     prisma.studyMaterial.update.mockResolvedValue({
@@ -55,7 +67,7 @@ describe('MaterialsService', () => {
 
     await expect(
       service.incrementStudyViews(
-        { userId: 20, role: UserRole.ESTUDIANTE },
+        { userId: 20, role: UserRole.ESTUDIANTE, institutionId: 1 },
         10,
       ),
     ).resolves.toEqual({ id: 10, views: 4, downloads: 1 });
@@ -68,17 +80,23 @@ describe('MaterialsService', () => {
       subjectId: 5,
       teacherId: 99,
       visibility: 'GROUP',
-      group: { id: 99, gradeId: 8 },
+      group: { id: 99, gradeId: 8, institutionId: 1 },
     });
     prisma.studentGroup.findFirst.mockResolvedValue({
       studentId: 20,
-      groupId: 3,
+      group: {
+        id: 3,
+        gradeId: 2,
+        nombre: 'A',
+        grade: { nombre: 'Grado' },
+        subjects: [],
+      },
     });
     prisma.group.findUnique.mockResolvedValue({ id: 3, gradeId: 2 });
 
     await expect(
       service.incrementStudyViews(
-        { userId: 20, role: UserRole.ESTUDIANTE },
+        { userId: 20, role: UserRole.ESTUDIANTE, institutionId: 1 },
         10,
       ),
     ).rejects.toThrow(ForbiddenException);
@@ -91,7 +109,7 @@ describe('MaterialsService', () => {
       subjectId: 5,
       teacherId: 99,
       visibility: 'GROUP',
-      group: { id: 3, gradeId: 2 },
+      group: { id: 3, gradeId: 2, institutionId: 1 },
     });
     prisma.teacherAssignment.findUnique.mockResolvedValue({
       teacherId: 40,
@@ -106,7 +124,7 @@ describe('MaterialsService', () => {
 
     await expect(
       service.incrementStudyDownloads(
-        { userId: 40, role: UserRole.PROFESOR },
+        { userId: 40, role: UserRole.PROFESOR, institutionId: 1 },
         10,
       ),
     ).resolves.toEqual({ id: 10, views: 4, downloads: 2 });
@@ -117,7 +135,7 @@ describe('MaterialsService', () => {
 
     await expect(
       service.incrementStudyDownloads(
-        { userId: 1, role: UserRole.SECRETARIA },
+        { userId: 1, role: UserRole.SECRETARIA, institutionId: 1 },
         999,
       ),
     ).rejects.toThrow(NotFoundException);

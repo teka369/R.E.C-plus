@@ -179,10 +179,11 @@ export default function EditarMaterialPage() {
 
   return (
     <section className="space-y-4">
-      <div id="tour-mat-ed-header" className="flex flex-wrap items-center justify-between gap-2">
+      <header id="tour-mat-ed-header" className="flex flex-col gap-3 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="text-xl font-semibold" style={{ color: "var(--rec-title)" }}>Editar material</h2>
-          <p className="text-sm text-rec-text-muted">Actualiza contenido, recurso, miniatura y visibilidad del material.</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mis materiales</p>
+          <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">{item?.title ? `Editar «${item.title}»` : "Editar material"}</h1>
+          <p className="mt-1 text-sm text-rec-text-muted">Actualiza contenido, recurso, miniatura y visibilidad. El grupo y la materia no cambian aquí.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -193,9 +194,9 @@ export default function EditarMaterialPage() {
             Guía del formulario
           </button>
           <Link href={`/materiales/${idNum}`} prefetch={false} className="px-3 py-1.5 rounded-md text-sm border text-rec-text-secondary hover:bg-rec-bg-muted" style={{ borderColor: "var(--rec-soft)" }}>Ver</Link>
-          <Link href={`/docente/materiales`} prefetch={false} className="px-3 py-1.5 rounded-md text-sm border text-rec-text-secondary hover:bg-rec-bg-muted" style={{ borderColor: "var(--rec-soft)" }}>Volver</Link>
+          <Link href={`/docente/materiales`} prefetch={false} className="inline-flex min-h-11 items-center text-sm font-semibold text-rec-primary">Volver</Link>
         </div>
-      </div>
+      </header>
       {!isProfessor && <p className="text-sm text-rec-danger-text">No autorizado. Solo docentes pueden editar/eliminar materiales.</p>}
       {loading && (
         <div className="space-y-4 animate-pulse" aria-label="Cargando material">
