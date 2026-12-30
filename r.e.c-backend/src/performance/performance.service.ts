@@ -12,6 +12,7 @@ import {
   SyllabusStatus,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { hasTeacherCurriculum } from '../common/teacher-curriculum';
 import { UserRole } from '../users/dto/user-role.enum';
 import { UpsertGradePerformanceDto } from './dto/performance.dto';
 import {
@@ -127,13 +128,12 @@ export class PerformanceService extends TenantScopedService {
       });
       if (isDirector) return;
 
-      const assign = await this.prisma.teacherAssignment.findFirst({
-        where: {
-          groupId,
-          teacherId: actor.userId,
-          group: this.scopeToInstitution(actor),
-        },
-      });
+      const assign = await hasTeacherCurriculum(
+        this.prisma,
+        this.getActorInstitutionId(actor),
+        actor.userId,
+        { groupId },
+      );
       if (assign) return;
     }
 
@@ -166,14 +166,12 @@ export class PerformanceService extends TenantScopedService {
       });
       if (isDirector) return;
 
-      const assignment = await this.prisma.teacherAssignment.findFirst({
-        where: {
-          groupId,
-          teacherId: actor.userId,
-          group: this.scopeToInstitution(actor),
-        },
-        select: { id: true },
-      });
+      const assignment = await hasTeacherCurriculum(
+        this.prisma,
+        this.getActorInstitutionId(actor),
+        actor.userId,
+        { groupId },
+      );
       if (assignment) return;
     }
 
@@ -215,13 +213,12 @@ export class PerformanceService extends TenantScopedService {
       });
       if (directorGroup) return;
 
-      const assignment = await this.prisma.teacherAssignment.findFirst({
-        where: {
-          teacherId: actor.userId,
-          group: { gradeId, ...this.scopeToInstitution(actor) },
-        },
-        select: { id: true },
-      });
+      const assignment = await hasTeacherCurriculum(
+        this.prisma,
+        this.getActorInstitutionId(actor),
+        actor.userId,
+        { gradeId },
+      );
       if (assignment) return;
     }
 

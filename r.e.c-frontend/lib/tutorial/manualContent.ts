@@ -253,7 +253,7 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
       {
         type: "tip",
         title: "Flujo recomendado",
-        text: "Crea o actualiza docentes aquí. Primero configura las materias del grupo en **Académico** y después asigna al docente desde **Ver asignaciones**. Retirar una asignación revoca su acceso operativo, no borra notas anteriores.",
+        text: "Busca por nombre, correo o código en todo el colegio y usa las páginas para recorrer la planta. Primero configura las materias del grupo en **Académico**; después elige grupo y materia en la fila del docente. **Ver asignaciones** recarga sus vínculos. La asignación masiva solo aplica a los seleccionados de esta página, conserva los existentes y deja seleccionados los fallidos para reintentar. Si aparece un vínculo sin materia vigente, revísalo o retíralo: no concede acceso. Retirar una asignación revoca acceso operativo y conserva las notas anteriores.",
       },
     ],
   },

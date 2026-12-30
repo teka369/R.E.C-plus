@@ -479,6 +479,8 @@ model TeacherAssignment {
 
   @@unique([teacherId, groupId, subjectId])
   @@index([academicOfferingId])
+  // Pair-leading access complements the teacher-leading unique key.
+  @@index([groupId, subjectId, teacherId])
 }
 
 // Fase 4FN: relación canónica Docente <-> Oferta (sin redundancia grupo/materia)

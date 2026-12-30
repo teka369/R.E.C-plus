@@ -22,6 +22,7 @@ import {
 } from '../common/current-enrollment';
 
 import { Actor } from '../common/tenant';
+import { hasTeacherCurriculum } from '../common/teacher-curriculum';
 import { TenantScopedService } from '../common/tenant-scoped.service';
 import { AppGatewayService } from '../gateway/app-gateway.service';
 import { FirebaseAdminService } from '../services/firebase-admin.service';
@@ -129,13 +130,12 @@ export class ScheduleService extends TenantScopedService {
         },
       });
       if (isDirector) return;
-      const assign = await this.prisma.teacherAssignment.findFirst({
-        where: {
-          teacherId: actor.userId,
-          groupId,
-          group: { institutionId: this.getActorInstitutionId(actor) },
-        },
-      });
+      const assign = await hasTeacherCurriculum(
+        this.prisma,
+        this.getActorInstitutionId(actor),
+        actor.userId,
+        { groupId },
+      );
       if (!assign)
         throw new ForbiddenException('No autorizado a ver este grupo');
       return;

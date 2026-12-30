@@ -34,7 +34,7 @@ jest.mock('node:crypto', () => {
 
 describe('MaterialsService (unit)', () => {
   const prisma = {
-    teacherAssignment: { findUnique: jest.fn(), findMany: jest.fn() },
+    $queryRaw: jest.fn(),
     studentGroup: { findFirst: jest.fn() },
     group: { findFirst: jest.fn(), findMany: jest.fn() },
     studyMaterial: {
@@ -93,6 +93,7 @@ describe('MaterialsService (unit)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prisma.$queryRaw.mockReset().mockResolvedValue([]);
     service = new MaterialsService(prisma as never);
   });
 
@@ -111,10 +112,9 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('sube archivo válido', async () => {
-      prisma.teacherAssignment.findUnique.mockResolvedValue({
-        id: 1,
-        group: { institutionId: 1 },
-      });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
+      ]);
 
       const result = await service.uploadStudyFile(profesor, 5, 3, {
         originalname: 'material.pdf',
@@ -127,10 +127,9 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('rechaza archivo demasiado grande', async () => {
-      prisma.teacherAssignment.findUnique.mockResolvedValue({
-        id: 1,
-        group: { institutionId: 1 },
-      });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
+      ]);
 
       await expect(
         service.uploadStudyFile(profesor, 5, 3, {
@@ -142,10 +141,9 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('rechaza tipo MIME no permitido', async () => {
-      prisma.teacherAssignment.findUnique.mockResolvedValue({
-        id: 1,
-        group: { institutionId: 1 },
-      });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
+      ]);
 
       await expect(
         service.uploadStudyFile(profesor, 5, 3, {
@@ -157,10 +155,9 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('rechaza archivo inválido (sin buffer)', async () => {
-      prisma.teacherAssignment.findUnique.mockResolvedValue({
-        id: 1,
-        group: { institutionId: 1 },
-      });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
+      ]);
 
       await expect(
         service.uploadStudyFile(profesor, 5, 3, {
@@ -172,7 +169,7 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('rechaza si no está asignado al grupo/materia', async () => {
-      prisma.teacherAssignment.findUnique.mockResolvedValue(null);
+      prisma.$queryRaw.mockResolvedValue([]);
 
       await expect(
         service.uploadStudyFile(profesor, 5, 3, {
@@ -189,10 +186,9 @@ describe('MaterialsService (unit)', () => {
   // ======================================================
   describe('createStudyMaterial', () => {
     it('crea material de estudio', async () => {
-      prisma.teacherAssignment.findUnique.mockResolvedValue({
-        id: 1,
-        group: { institutionId: 1 },
-      });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
+      ]);
       prisma.studyMaterial.create.mockResolvedValue({
         id: 1,
         title: 'Guía Cap 1',
@@ -211,10 +207,9 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('enlaza a offering si hay período activo', async () => {
-      prisma.teacherAssignment.findUnique.mockResolvedValue({
-        id: 1,
-        group: { institutionId: 1 },
-      });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
+      ]);
       prisma.studyMaterial.create.mockResolvedValue({ id: 1 });
       prisma.academicPeriod.findFirst.mockResolvedValue({ id: 10 });
       prisma.academicOffering.findUnique.mockResolvedValue({ id: 20 });
@@ -235,10 +230,9 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('rechaza filePath enviado por el cliente sin token de upload', async () => {
-      prisma.teacherAssignment.findUnique.mockResolvedValue({
-        id: 1,
-        group: { institutionId: 1 },
-      });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
+      ]);
 
       await expect(
         service.createStudyMaterial(profesor, {
@@ -263,7 +257,9 @@ describe('MaterialsService (unit)', () => {
         groupId: 5,
         subjectId: 3,
       });
-      prisma.teacherAssignment.findUnique.mockResolvedValue({ id: 1 });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
+      ]);
       prisma.studyMaterial.update.mockResolvedValue({
         id: 1,
         title: 'Editado',
@@ -309,7 +305,9 @@ describe('MaterialsService (unit)', () => {
         subjectId: 3,
         filePath: null,
       });
-      prisma.teacherAssignment.findUnique.mockResolvedValue({ id: 1 });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
+      ]);
       prisma.studyMaterial.delete.mockResolvedValue({});
 
       const result = await service.deleteStudyMaterial(profesor, 1);
@@ -326,7 +324,9 @@ describe('MaterialsService (unit)', () => {
         subjectId: 3,
         filePath: 'study-materials/teacher-5/2026-01/file.pdf',
       });
-      prisma.teacherAssignment.findUnique.mockResolvedValue({ id: 1 });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
+      ]);
       prisma.studyMaterial.delete.mockResolvedValue({});
 
       const result = await service.deleteStudyMaterial(profesor, 1);
@@ -368,9 +368,7 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('retorna materiales del profesor por asignaciones', async () => {
-      prisma.teacherAssignment.findMany.mockResolvedValue([
-        { groupId: 5, subjectId: 3 },
-      ]);
+      prisma.$queryRaw.mockResolvedValue([{ groupId: 5, subjectId: 3 }]);
       prisma.studyMaterial.findMany.mockResolvedValue([]);
       prisma.studyMaterial.count.mockResolvedValue(0);
 
@@ -451,7 +449,9 @@ describe('MaterialsService (unit)', () => {
         groupId: 5,
         subjectId: 3,
       });
-      prisma.teacherAssignment.findUnique.mockResolvedValue({ id: 1 });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
+      ]);
 
       const result = await service.getStudyMaterial(profesor, 1);
 
@@ -465,7 +465,7 @@ describe('MaterialsService (unit)', () => {
         groupId: 5,
         subjectId: 3,
       });
-      prisma.teacherAssignment.findUnique.mockResolvedValue(null);
+      prisma.$queryRaw.mockResolvedValue([]);
 
       await expect(service.getStudyMaterial(profesor, 1)).rejects.toThrow(
         ForbiddenException,
@@ -549,10 +549,9 @@ describe('MaterialsService (unit)', () => {
   // ======================================================
   describe('createSyllabus', () => {
     it('crea temario', async () => {
-      prisma.teacherAssignment.findUnique.mockResolvedValue({
-        id: 1,
-        group: { institutionId: 1 },
-      });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
+      ]);
       prisma.syllabus.create.mockResolvedValue({
         id: 1,
         title: 'Temario Mat',
@@ -581,8 +580,13 @@ describe('MaterialsService (unit)', () => {
 
   describe('updateSyllabus', () => {
     it('actualiza temario propio', async () => {
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
+      ]);
       prisma.syllabus.findUnique.mockResolvedValue({
         id: 1,
+        groupId: 5,
+        subjectId: 3,
         teacherId: profesor.userId,
         group: { institutionId: profesor.institutionId },
       });
@@ -644,8 +648,13 @@ describe('MaterialsService (unit)', () => {
 
   describe('deleteSyllabus', () => {
     it('elimina temario propio', async () => {
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
+      ]);
       prisma.syllabus.findUnique.mockResolvedValue({
         id: 1,
+        groupId: 5,
+        subjectId: 3,
         teacherId: profesor.userId,
         group: { institutionId: profesor.institutionId },
       });
@@ -701,9 +710,7 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('retorna temarios del profesor por asignaciones', async () => {
-      prisma.teacherAssignment.findMany.mockResolvedValue([
-        { groupId: 5, subjectId: 3 },
-      ]);
+      prisma.$queryRaw.mockResolvedValue([{ groupId: 5, subjectId: 3 }]);
       prisma.syllabus.findMany.mockResolvedValue([]);
 
       const result = await service.listSyllabi(profesor);

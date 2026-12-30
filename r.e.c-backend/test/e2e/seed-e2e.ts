@@ -329,6 +329,23 @@ async function main() {
       },
     });
 
+    // Directory pagination fixture: enough teachers to prove server-side
+    // search beyond both the default page and a 100-item catalog page.
+    await prisma.user.createMany({
+      data: Array.from({ length: fixture.catalog.total }, (_, i) => {
+        const suffix = String(i + 1).padStart(3, '0');
+        return {
+          institutionId: catalogInstitution.id,
+          nombres: 'Docente Catálogo',
+          apellidos: suffix,
+          email: `catalog-teacher-${suffix}@e2e.test`,
+          password,
+          role: 'PROFESOR' as const,
+          mustChangePassword: false,
+        };
+      }),
+    });
+
     // Dedicated school and platform account for period-lifecycle browser QA.
     // This fixture is recreated only after the same disposable-DB guard.
     const previousRollover = await prisma.institution.findUnique({

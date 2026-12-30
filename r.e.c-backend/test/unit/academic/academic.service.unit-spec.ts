@@ -1572,6 +1572,9 @@ describe('AcademicService (unit)', () => {
   describe('listTeacherAssignments', () => {
     it('retorna asignaciones del profesor actual', async () => {
       prisma.user.findFirst.mockResolvedValue({ institutionId: 100 });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 30, groupId: 10, subjectId: 1, curriculumActive: true },
+      ]);
       prisma.teacherAssignment.findMany.mockResolvedValue([
         { id: 30, teacherId: 5 },
       ]);

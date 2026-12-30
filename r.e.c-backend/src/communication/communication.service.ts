@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -25,6 +26,11 @@ import {
 import { FirebaseAdminService } from '../services/firebase-admin.service';
 import { UsersService } from '../users/users.service';
 import { currentEnrollment } from '../common/current-enrollment';
+import {
+  hasTeacherCurriculum,
+  readTeacherCurriculum,
+  teacherCurriculumScope,
+} from '../common/teacher-curriculum';
 
 @Injectable()
 export class CommunicationService extends TenantScopedService {
@@ -79,14 +85,12 @@ export class CommunicationService extends TenantScopedService {
     if (actor.role !== UserRole.PROFESOR) {
       throw new ForbiddenException('Solo profesores pueden crear feedback');
     }
-    const assignment = await this.prisma.teacherAssignment.findFirst({
-      where: {
-        teacherId: actor.userId,
-        groupId: dto.groupId,
-        group: { institutionId: this.getActorInstitutionId(actor) },
-        ...(dto.subjectId ? { subjectId: dto.subjectId } : {}),
-      },
-    });
+    const assignment = await hasTeacherCurriculum(
+      this.prisma,
+      this.getActorInstitutionId(actor),
+      actor.userId,
+      { groupId: dto.groupId, subjectId: dto.subjectId },
+    );
     if (!assignment) {
       throw new ForbiddenException(
         'No puede crear feedback para este grupo/materia',
@@ -209,9 +213,26 @@ export class CommunicationService extends TenantScopedService {
     }
 
     // Validación de autoría: solo el profesor que creó el feedback puede editarlo
-    if (existing.teacherId !== actor.userId) {
+    if (
+      actor.role !== UserRole.PROFESOR ||
+      existing.teacherId !== actor.userId
+    ) {
       throw new ForbiddenException('Solo el autor puede editar este feedback');
     }
+    if (
+      !(await hasTeacherCurriculum(
+        this.prisma,
+        this.getActorInstitutionId(actor),
+        actor.userId,
+        {
+          groupId: existing.groupId,
+          subjectId: existing.subjectId ?? undefined,
+        },
+      ))
+    )
+      throw new ForbiddenException(
+        'Ya no está asignado al currículo vigente de este feedback',
+      );
     if (dto.strengths !== undefined) {
       await this.prisma.feedbackStrength.deleteMany({ where: { feedbackId } });
       if (dto.strengths.items.length > 0) {
@@ -286,8 +307,23 @@ export class CommunicationService extends TenantScopedService {
       throw new ForbiddenException('Feedback fuera de su institucion');
     }
 
-    if (
-      existing.teacherId !== actor.userId &&
+    if (actor.role === UserRole.PROFESOR) {
+      if (
+        existing.teacherId !== actor.userId ||
+        !(await hasTeacherCurriculum(
+          this.prisma,
+          this.getActorInstitutionId(actor),
+          actor.userId,
+          {
+            groupId: existing.groupId,
+            subjectId: existing.subjectId ?? undefined,
+          },
+        ))
+      )
+        throw new ForbiddenException(
+          'No autorizado para eliminar este feedback',
+        );
+    } else if (
       actor.role !== UserRole.SECRETARIA &&
       actor.role !== UserRole.SUPER_ADMIN
     ) {
@@ -342,13 +378,12 @@ export class CommunicationService extends TenantScopedService {
       );
     }
     if (actor.role === UserRole.PROFESOR) {
-      const teaches = await this.prisma.teacherAssignment.findFirst({
-        where: {
-          teacherId: actor.userId,
-          groupId,
-          group: { institutionId: this.getActorInstitutionId(actor) },
-        },
-      });
+      const teaches = await hasTeacherCurriculum(
+        this.prisma,
+        this.getActorInstitutionId(actor),
+        actor.userId,
+        { groupId },
+      );
       if (!teaches) throw new ForbiddenException('No enseña en este grupo');
       const where = {
         groupId,
@@ -445,10 +480,12 @@ export class CommunicationService extends TenantScopedService {
     if (groupIds.length === 0) {
       return buildPaginatedResult([], 0, page, limit);
     }
-    const teacherGroups = await this.prisma.teacherAssignment.findMany({
-      where: { teacherId: actor.userId, groupId: { in: groupIds } },
-      select: { groupId: true },
-    });
+    const teacherGroups = await readTeacherCurriculum(
+      this.prisma,
+      this.getActorInstitutionId(actor),
+      actor.userId,
+      { groupIds },
+    );
     const allowedGroupIds = teacherGroups.map((row) => row.groupId);
     if (allowedGroupIds.length === 0) {
       throw new ForbiddenException(
@@ -570,34 +607,57 @@ export class CommunicationService extends TenantScopedService {
     actor: Actor,
     limit: number,
   ): Promise<ActivityFeedItemDto[]> {
+    if (actor.role !== UserRole.SECRETARIA)
+      throw new ForbiddenException(
+        'No autorizado para consultar la actividad institucional',
+      );
+    if (!Number.isInteger(limit) || limit < 1 || limit > 20)
+      throw new BadRequestException('Límite de actividad inválido');
     const institutionId = this.getActorInstitutionId(actor);
 
     const [students, teacherAssignments, groups, recoveries] =
       await Promise.all([
         this.prisma.user.findMany({
-          where: { institutionId, role: UserRole.ESTUDIANTE },
+          where: { institutionId, role: UserRole.ESTUDIANTE, deletedAt: null },
           orderBy: { createdAt: 'desc' },
           take: limit,
           select: { id: true, nombres: true, apellidos: true, createdAt: true },
         }),
-        this.prisma.teacherAssignment.findMany({
-          where: { group: { institutionId } },
-          orderBy: { createdAt: 'desc' },
-          take: limit,
-          include: {
-            teacher: { select: { nombres: true, apellidos: true } },
-            group: { select: { nombre: true } },
-            subject: { select: { nombre: true } },
-          },
-        }),
+        this.prisma.$queryRaw<
+          {
+            teacherName: string;
+            groupName: string;
+            subjectName: string;
+            createdAt: Date;
+          }[]
+        >`
+          SELECT trim(concat_ws(' ',u.nombres,u.apellidos)) AS "teacherName",
+                 g.nombre AS "groupName",s.nombre AS "subjectName",a."createdAt"
+          ${teacherCurriculumScope(institutionId)}
+          AND gs.id IS NOT NULL
+          ORDER BY a."createdAt" DESC,a.id DESC LIMIT ${limit}
+        `,
         this.prisma.group.findMany({
-          where: { institutionId },
+          where: { institutionId, grade: { institutionId } },
           orderBy: { createdAt: 'desc' },
           take: limit,
           select: { id: true, nombre: true, createdAt: true },
         }),
         this.prisma.recoveryRequest.findMany({
-          where: { group: { institutionId } },
+          where: {
+            group: { institutionId, grade: { institutionId } },
+            student: {
+              institutionId,
+              role: UserRole.ESTUDIANTE,
+              deletedAt: null,
+            },
+            teacher: {
+              institutionId,
+              role: UserRole.PROFESOR,
+              deletedAt: null,
+            },
+            subject: { institutionId, deletedAt: null },
+          },
           orderBy: { requestedAt: 'desc' },
           take: limit,
           include: {
@@ -609,15 +669,15 @@ export class CommunicationService extends TenantScopedService {
 
     const studentItems: ActivityFeedItemDto[] = students.map((student) => ({
       type: 'STUDENT_ENROLLED',
-      description: `Estudiante ${student.nombres} ${student.apellidos} matriculado`,
+      description: `Cuenta de estudiante ${student.nombres} ${student.apellidos} registrada`,
       date: student.createdAt.toISOString(),
-      href: `/secretaria/estudiantes/${student.id}`,
+      href: '/secretaria/estudiantes',
     }));
 
     const teacherAssignmentItems: ActivityFeedItemDto[] =
       teacherAssignments.map((assignment) => ({
         type: 'TEACHER_ASSIGNED',
-        description: `${assignment.teacher.nombres} ${assignment.teacher.apellidos} asignado a ${assignment.group.nombre} — ${assignment.subject.nombre}`,
+        description: `${assignment.teacherName} asignado a ${assignment.groupName} — ${assignment.subjectName}`,
         date: assignment.createdAt.toISOString(),
         href: '/secretaria/docentes',
       }));

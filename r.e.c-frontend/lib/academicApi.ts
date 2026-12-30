@@ -18,6 +18,7 @@ export type TeacherAssignment = {
   teacherId?: number;
   groupId?: number;
   subjectId?: number;
+  curriculumActive?: boolean;
   group: { id: number; nombre: string; gradeId?: number; grade?: { id: number; nombre: string } | null };
   subject: { id: number; nombre: string; codigo?: string | null };
 };
@@ -169,8 +170,8 @@ export const academicApi = {
     const res = await api.get<TeacherAssignment[]>(`/academic/teachers/${teacherId}/assignments`);
     return res.data;
   },
-  async getTeacherLoadSummary(): Promise<TeacherLoadSummary[]> {
-    const res = await api.get<TeacherLoadSummary[]>(`/academic/teachers/load-summary`);
+  async getTeacherLoadSummary(limit?: number): Promise<TeacherLoadSummary[]> {
+    const res = await api.get<TeacherLoadSummary[]>(`/academic/teachers/load-summary`, {params:limit===undefined?undefined:{limit}});
     return res.data;
   },
   async getStudentGroup(studentId: number): Promise<StudentGroup | null> {

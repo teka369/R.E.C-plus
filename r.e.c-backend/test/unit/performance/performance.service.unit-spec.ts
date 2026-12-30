@@ -122,7 +122,7 @@ describe('PerformanceService (unit)', () => {
       prisma.group.findFirst
         .mockResolvedValueOnce({ id: 10, nombre: 'Primero' }) // findGroupByGradeName
         .mockResolvedValueOnce(null); // ensureWriteAccess — not director
-      prisma.teacherAssignment.findFirst.mockResolvedValue({ id: 30 });
+      prisma.$queryRaw.mockResolvedValue([{ allowed: true }]);
       setupRecompute();
 
       await expect(
@@ -134,7 +134,7 @@ describe('PerformanceService (unit)', () => {
       prisma.group.findFirst
         .mockResolvedValueOnce({ id: 10, nombre: 'Primero' })
         .mockResolvedValueOnce(null); // not director
-      prisma.teacherAssignment.findFirst.mockResolvedValue(null);
+      prisma.$queryRaw.mockResolvedValue([{ allowed: false }]);
 
       await expect(
         service.upsertByGrade(profesorActor, 'Primero', {}),
@@ -388,7 +388,7 @@ describe('PerformanceService (unit)', () => {
 
     it('rechaza ESTUDIANTE sin grupo en el grado', async () => {
       prisma.group.findFirst.mockResolvedValue(null); // skip SECRETARIA/SA
-      prisma.teacherAssignment.findFirst.mockResolvedValue(null); // skip PROFESOR
+      prisma.$queryRaw.mockResolvedValue([{ allowed: false }]); // skip PROFESOR
       prisma.studentGroup.findFirst.mockResolvedValue({
         group: { gradeId: 99 },
       });
@@ -645,7 +645,7 @@ describe('PerformanceService (unit)', () => {
 
     it('rechaza PROFESOR sin asignación al grupo', async () => {
       prisma.group.findFirst.mockResolvedValue(null); // not director
-      prisma.teacherAssignment.findFirst.mockResolvedValue(null);
+      prisma.$queryRaw.mockResolvedValue([]);
 
       await expect(
         service.getGroupAcademicOverview(profesorActor, 10),
