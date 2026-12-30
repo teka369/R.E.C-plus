@@ -221,7 +221,7 @@ export const PANEL_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Barra «Guía estudiante»",
       description:
-        "Esta tarjeta está al final del panel. Decide si ves la barra al pie en el resto de secciones: progreso, «Ver guía otra vez» y el tour automático la primera vez en cada módulo. Si la ocultas, reactiva aquí cuando quieras.",
+        "Desde esta tarjeta puedes mostrar u ocultar la barra de guía. Si está visible, pulsa Repetir para recorrer la pantalla o abre las secciones para ajustar la voz y ver tu progreso.",
       side: "top",
       align: "start",
     },
@@ -232,7 +232,7 @@ export const PANEL_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "¡Listo para estudiar con Recedu!",
       description:
-        "Ya conoces el panel y el menú. Con la barra visible verás el progreso y podrás repetir guías. Cada sección tiene su tour la primera vez que entras. Si prefieres no ver la barra, desactívala en la tarjeta anterior.",
+        "Ya conoces el panel y el menú. La guía compacta muestra tu progreso; usa Repetir para explorar la pantalla actual y despliega las secciones para continuar. Si prefieres ocultarla, vuelve a la tarjeta al final del panel.",
       align: "center",
     },
     voice:

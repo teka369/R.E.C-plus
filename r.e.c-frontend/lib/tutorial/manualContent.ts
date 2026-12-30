@@ -15,7 +15,7 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
         type: "list",
         items: [
           "Usa **Panel** en el menú para volver siempre al tablero principal.",
-          "La barra **Guía docente** (si la activaste en el panel) muestra el progreso por sección y permite repetir el tour interactivo en cada pantalla.",
+          "La barra **Guía docente** (si la activaste en el panel) muestra el progreso. Pulsa **Repetir** para recorrer la pantalla actual y abre el desplegable para ver las secciones y ajustar la voz.",
           "Desde el pie del panel tienes atajos a materiales, temarios, gestión académica y recuperaciones.",
         ],
       },
@@ -389,8 +389,8 @@ export const ESTUDIANTE_MANUAL: ManualChapter[] = [
         type: "list",
         items: [
           "**Panel** en el menú lateral te devuelve siempre al resumen.",
-          "La barra **Guía estudiante** (activable al final del panel) muestra el progreso por sección y dispara el tour la primera vez que entras a cada módulo.",
-          "Desde el pie del panel puedes silenciar la voz del tour o repetir la guía de la pantalla actual.",
+          "La barra **Guía estudiante** (activable al final del panel) muestra el progreso por sección. Pulsa **Repetir** para explorar la pantalla actual; abre el desplegable para ver las demás guías y ajustar la voz.",
+          "Si prefieres más espacio, oculta la barra desde la tarjeta de preferencias al final del panel.",
         ],
       },
       {

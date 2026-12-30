@@ -372,14 +372,14 @@ button {
 	color: var(--rec-text-primary) !important;
 }
 
-/* Barra «Guía docente» (debajo del tour Driver.js) */
-.docente-tour-toolbar {
-	position: relative;
-	z-index: 30;
+/* Espacio real de la guía sticky, solo mientras está montada. */
+html {
+    scroll-padding-bottom: var(--rec-guide-scroll-space, 0px);
 }
 
-/* Barra «Guía estudiante» */
-.estudiante-tour-toolbar {
-	position: relative;
-	z-index: 30;
+/* Con poca altura (horizontal/teclado móvil), no bloquear el contenido. */
+@media (max-height: 480px) {
+    .rec-guide-dock {
+        position: static;
+    }
 }

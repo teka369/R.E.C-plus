@@ -73,7 +73,7 @@ export const MATERIALES_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Materiales listos",
       description:
-        "Cuando subas contenido, tus estudiantes lo verán según la visibilidad que elijas. Puedes repetir esta guía cuando quieras desde la barra «Guía docente» (si la tienes visible en el panel) o desde «Ver guía otra vez».",
+        "Cuando subas contenido, tus estudiantes lo verán según la visibilidad que elijas. Puedes repetir esta guía cuando quieras con el botón «Repetir» de la barra «Guía docente» (si la tienes visible).",
       align: "center",
     },
     voice:

@@ -1603,3 +1603,115 @@ automático existente; medidas reales antes/después y teclado,
 touch, reduced motion. No quitar acceso al tutorial ni
 duplicar estado de recorrido. Después Materiales (lints y
 precedencia filtros) y demás P0 logout/refresh, límites WS.
+
+## 2026-12-30 04:23 COT — Ciclo 17, UX de guías interactivas
+
+### Verificación del ciclo anterior
+
+CI #118 (a9558b17, run 52714300801) completado: ambos guards de
+secretos, lint/build backend, 651 unitarias, 169 integración,
+2 Redis, 4 Nest y 70 Playwright aprobados. Único job rojo:
+ESLint frontend (37 errores / 46 avisos), build frontend verde.
+Sin merge ni despliegue; main permanece 3319d7bd.
+
+### Guía compacta compartida para docente y estudiante
+
+- Baseline reproducido con fixture oficial, PostgreSQL 15 + Redis 7
+  desechables y Chromium real: a 320×760 el dock anterior mide
+  237.5px en los dos roles, a 390×760 221px docente / 194px
+  estudiante. La captura anterior muestra los chips y controles
+  ocupando cerca de un tercio del viewport.
+- Nuevo GuideToolbar genérico y wrappers tipados mínimos; se
+  elimina la duplicación de los docks y las dos vistas casi
+  idénticas. Progreso y botón Repetir siempre visibles, «Más»
+  abre las secciones, voz, sección actual y sugerencia; «Menos»
+  cierra. Links sin prefetch, estados completado/pendiente y
+  activo legibles por lectores de pantalla, hit targets de 44px,
+  aria-expanded/controls y Escape con retorno de foco. Se
+  conservan providers, preferencias, reglas y rutas de los tours.
+- ResizeObserver reserva el alto sticky real en scroll-padding
+  inferior solo mientras se monta; focusin recupera el control
+  académico realmente cubierto. Con altura <=480px (paisaje o
+  viewport reducido) dock no sticky, de modo que no tapa contenido.
+  Desactivar preferencia desmonta todo el dock, sin borde/espacio
+  vacío; reactivar sigue disponible desde tarjeta del panel.
+- Textos de preferencias, manual de lectura y pasos interactivos
+  actualizados a Repetir/Más. Se elimina promesa incorrecta de
+  disparar siempre el tour en cada primera visita: los providers
+  usan un permiso de autolanzamiento inicial único, condicionado
+  a la selección de formato al empezar, no a cada ruta.
+- Resultado real final en ambos roles: dock compacto **69px**
+  en 320/390/768/1024/1440 a 760 de altura. En 320 se liberan
+  168.5px (70.9% menos alto); en 390 se liberan 152px docente
+  (68.8%) y 125px estudiante (64.4%). Capturas claro y oscuro
+  inspeccionadas. Indicador de Next dev visible solo en QA.
+- Suite específica 4/4 (37.2s), después de corregir el selector
+  de prueba que buscaba el nombre anterior de botón tras silenciar.
+  Verifica contraste computado >=4.5:1 de textos del botón,
+  desplegable, progreso, chips activo/pendiente y voz en claro y
+  oscuro (no es certificación WCAG global), toque, teclado,
+  cambio de sección, foco real con elementFromPoint tras colocar
+  enlace académico debajo del dock, preferencia persistente,
+  guía Driver.js real y landscape. TypeScript y ESLint de
+  archivos tocados pasan. No se modifica la lógica de avance.
+
+### Hallazgos adicionales para el backlog (sin cambios aún)
+
+- P0 seguridad: AuthContext.logout llama clearSession bajo Web
+  Lock, pero DELETE /api/auth/session solo borra cookies; no
+  revoca refresh token en Nest. refresh/logout verifican JWT
+  sin capturar verifyAsync, logout no comprueba type/sub/hash.
+  Priorizar reproducción con API real + BFF y pruebas de sesión
+  paralela/rota, revocación limitada a familia de sesión y
+  respuesta controlada ante token expirado/malformado. No
+  revocar sesiones ajenas ni usar credenciales reales.
+- P1 tour: ambos providers programan boot por voiceschanged
+  y timeout alternativo sin cancelación mutua, y el retry
+  de selectores no está vinculado a la ruta vigente. Además
+  onDestroyStarted marca módulo completo incluso al cerrar.
+  Reproducir cancelación, navegación rápida y cierre temprano;
+  corregir semántica de progreso y deduplicar ejecución sin
+  romper los tres formatos.
+- P1 identidad/3D (investigación inicial): BackgroundCarousel
+  rota 14 fotos escritorio (2,414,776 bytes originales) o 10
+  compactas (851,422 bytes), cada 5.2s incluso fuera de pantalla,
+  asume escritorio desde SSR y cambia en hidratación. Nombres
+  iStock y fotos de terceros sin ficha de licencias individual
+  localizada en el código revisado; no afirmar infracción sin
+  evidencia. Reemplazar por activos propios/atribución rastreable.
+  Dos pares Lottie son byte a byte idénticos (696,068 bytes
+  redundantes en disco: isometric-data-analysis.json / Isometric
+  data analysis.json; businessman-rocket.json / login-character.json).
+  Solo los primeros nombres tienen consumidores encontrados;
+  verificar referencias externas antes de limpiar.
+- Propuesta técnica: escena de entrada con manzana REC original
+  y recorrido de la jornada escolar en capas/profundidad; una
+  primera imagen estática responsive desde SSR y CTA/accesos
+  inmediatos (nunca bloquear login con intro), animación
+  progresiva controlada por scroll, no scroll-jacking. Probar
+  CSS scroll-driven + transform/opacity primero, WebGL solo
+  carga diferida si mejora la experiencia y pasa medición en
+  dispositivos modestos. Fallback sin JS/WebGL, opción de
+  reducir movimiento, nada de loops en dashboard operativo.
+  Medir LCP/INP/CLS, bytes, JS, frames y CPU antes/después;
+  presupuesto no empeorar baseline, verificar redes lentas
+  y teclado/touch. Fuentes primarias consultadas:
+  https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions
+  https://www.w3.org/WAI/WCAG22/Techniques/css/C39.html
+  https://web.dev/articles/optimize-lcp
+  https://web.dev/articles/animations-guide
+  https://developer.mozilla.org/en-US/docs/Web/CSS/Guides/Scroll-driven_animations
+  Es una hipótesis de diseño, no una escena implementada todavía.
+
+### Verificación y siguiente ciclo
+
+Full Playwright **74/74** (4.5 min, fixture recién recreado,
+config local Chromium alternativo, vídeo off; CI mantiene su
+configuración). Suite Nest E2E **4/4** desde DB real desechable;
+TypeScript y build Next exit 0. ESLint frontend global permanece
+37 errores / 46 avisos previos, sin regresión; no desactivar reglas.
+NO-GO hasta cerrar P0 y todos los checks. Priorizar siguiente
+ciclo cierre de sesión seguro BFF + Nest y refresh malformado;
+alternar luego corrección de motor de tutoriales, Materiales,
+lint y diseño de marca/intro de alto impacto. Ninguna modificación
+a main, producción, dependencias ni datos reales en este ciclo.
