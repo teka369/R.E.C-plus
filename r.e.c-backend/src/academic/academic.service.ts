@@ -24,6 +24,11 @@ import { lockUserSecurity } from '../auth/user-security-lock';
 import { lockInstitution } from '../common/institution-lock';
 import { matchesAuthVersion } from '../auth/institution-auth-version';
 import { currentSchoolUserScope } from '../common/current-school-user-scope';
+import {
+  currentEnrollment,
+  currentGroupRecipients,
+} from '../common/current-enrollment';
+import { PromoteGradeDto } from './dto/promote-grade.dto';
 import { StudentDirectoryQuery } from './dto/student-directory.dto';
 import { RemoveStudentGroupQuery } from './dto/update-student-group.dto';
 
@@ -94,16 +99,6 @@ interface AssignTeacherDto {
   teacherId: number;
   groupId: number;
   subjectId: number;
-}
-
-interface PromoteGradeDto {
-  sourceGradeId: number;
-  targetGradeId: number;
-  mappings: {
-    sourceGroupId: number;
-    targetGroupId: number;
-    repeatStudentIds: number[];
-  }[];
 }
 
 type PromotionSummaryItem = {
@@ -187,13 +182,13 @@ export class AcademicService extends TenantScopedService {
       | 'FEEDBACK',
   ) {
     try {
-      const students = await this.prisma.studentGroup.findMany({
-        where: { groupId, status: EnrollmentStatus.ACTIVE },
-        select: { studentId: true },
-      });
-      await Promise.all(
-        students.map((s) => this.notify(s.studentId, title, body, type)),
-      );
+      const students = await currentGroupRecipients(this.prisma, groupId);
+      for (let i = 0; i < students.length; i += 20)
+        await Promise.all(
+          students
+            .slice(i, i + 20)
+            .map((id) => this.notify(id, title, body, type)),
+        );
     } catch {
       /* best-effort */
     }
@@ -746,16 +741,28 @@ export class AcademicService extends TenantScopedService {
     );
   }
 
-  private currentEnrollment(school: number): Prisma.StudentGroupWhereInput {
+  private enrollmentAuditData(
+    actor: Actor,
+    school: number,
+    before: StudentGroup | null,
+    after: StudentGroup,
+  ): Prisma.AuditLogCreateManyInput {
+    const snapshot = (row: StudentGroup) => ({
+      studentId: row.studentId,
+      groupId: row.groupId,
+      academicPeriodId: row.academicPeriodId,
+      status: row.status,
+      endedAt: row.endedAt?.toISOString() ?? null,
+      deletedAt: row.deletedAt?.toISOString() ?? null,
+    });
     return {
-      deletedAt: null,
-      status: EnrollmentStatus.ACTIVE,
-      endedAt: null,
-      academicPeriod: {
-        institutionId: school,
-        estado: AcademicPeriodStatus.ACTIVE,
-      },
-      group: { institutionId: school },
+      userId: actor.userId,
+      institutionId: school,
+      tableName: 'StudentGroup',
+      recordId: String(after.id),
+      action: before ? 'UPDATE' : 'CREATE',
+      oldValues: before ? snapshot(before) : Prisma.JsonNull,
+      newValues: snapshot(after),
     };
   }
 
@@ -766,24 +773,8 @@ export class AcademicService extends TenantScopedService {
     before: StudentGroup | null,
     after: StudentGroup,
   ) {
-    const snapshot = (row: StudentGroup) => ({
-      studentId: row.studentId,
-      groupId: row.groupId,
-      academicPeriodId: row.academicPeriodId,
-      status: row.status,
-      endedAt: row.endedAt?.toISOString() ?? null,
-      deletedAt: row.deletedAt?.toISOString() ?? null,
-    });
     await tx.auditLog.create({
-      data: {
-        userId: actor.userId,
-        institutionId: school,
-        tableName: 'StudentGroup',
-        recordId: String(after.id),
-        action: before ? 'UPDATE' : 'CREATE',
-        oldValues: before ? snapshot(before) : Prisma.JsonNull,
-        newValues: snapshot(after),
-      },
+      data: this.enrollmentAuditData(actor, school, before, after),
     });
   }
 
@@ -839,7 +830,7 @@ export class AcademicService extends TenantScopedService {
           where: {
             studentId: dto.studentId,
             academicPeriodId: periodId,
-            ...this.currentEnrollment(school),
+            ...currentEnrollment(school),
           },
           take: 2,
         });
@@ -939,7 +930,7 @@ export class AcademicService extends TenantScopedService {
     return this.prisma.studentGroup.findFirst({
       where: {
         studentId,
-        ...this.currentEnrollment(school),
+        ...currentEnrollment(school),
         student: {
           institutionId: school,
           role: UserRole.ESTUDIANTE,
@@ -975,7 +966,7 @@ export class AcademicService extends TenantScopedService {
           where: {
             studentId,
             academicPeriodId: periodId,
-            ...this.currentEnrollment(school),
+            ...currentEnrollment(school),
           },
           take: 2,
         });
@@ -1008,7 +999,7 @@ export class AcademicService extends TenantScopedService {
     if (actor.role !== UserRole.SECRETARIA)
       throw new ForbiddenException('No autorizado');
     const school = this.getActorInstitutionId(actor);
-    const current = this.currentEnrollment(school);
+    const current = currentEnrollment(school);
     const base: Prisma.UserWhereInput = {
       ...currentSchoolUserScope(actor),
       role: UserRole.ESTUDIANTE,
@@ -1396,21 +1387,8 @@ export class AcademicService extends TenantScopedService {
     });
     if (!group) throw new BadRequestException('Grupo no encontrado');
     const sg = await this.prisma.studentGroup.findMany({
-      where: {
-        groupId,
-        status: EnrollmentStatus.ACTIVE,
-        endedAt: null,
-        deletedAt: null,
-        academicPeriod: {
-          estado: AcademicPeriodStatus.ACTIVE,
-          institutionId: group.institutionId,
-        },
-        student: {
-          institutionId: group.institutionId,
-          role: UserRole.ESTUDIANTE,
-          deletedAt: null,
-        },
-      },
+      where: { groupId, ...currentEnrollment(group.institutionId) },
+      distinct: ['studentId'],
       select: {
         student: {
           select: {
@@ -1434,83 +1412,212 @@ export class AcademicService extends TenantScopedService {
     }));
   }
 
-  // Promoción de grado (mover estudiantes entre grupos de grados consecutivos)
-  async previewPromoteGrade(actor: Actor, dto: PromoteGradeDto) {
-    if (dto.sourceGradeId === dto.targetGradeId) {
+  // Promotion keeps the existing institutional decision (selected
+  // repeaters), but only operates on current enrollment and never changes old periods.
+  private async promotionSchool(actor: Actor, dto: PromoteGradeDto) {
+    if (!this.isAdminActor(actor))
+      throw new ForbiddenException('No autorizado');
+    if (dto.sourceGradeId === dto.targetGradeId)
       throw new BadRequestException(
         'El grado de origen y destino no pueden ser iguales',
       );
-    }
-
     const sourceGrade = await this.prisma.grade.findFirst({
       where: { id: dto.sourceGradeId, ...this.scopeToInstitution(actor) },
     });
+    if (!sourceGrade)
+      throw new BadRequestException('Grado origen no encontrado');
     const targetGrade = await this.prisma.grade.findFirst({
       where: { id: dto.targetGradeId, ...this.scopeToInstitution(actor) },
     });
-    if (!sourceGrade)
-      throw new BadRequestException('Grado origen no encontrado');
     if (!targetGrade)
       throw new BadRequestException('Grado destino no encontrado');
+    if (sourceGrade.institutionId !== targetGrade.institutionId)
+      throw new ForbiddenException(
+        'Los grados pertenecen a instituciones distintas',
+      );
+    if (
+      !dto.mappings.length ||
+      new Set(dto.mappings.map((m) => m.sourceGroupId)).size !==
+        dto.mappings.length
+    )
+      throw new BadRequestException(
+        'Selecciona cada grupo de origen una sola vez',
+      );
+    return { school: sourceGrade.institutionId, sourceGrade, targetGrade };
+  }
 
+  private sameIds(a: number[], b: number[]) {
+    const sortedB = [...b].sort((x, y) => x - y);
+    return (
+      a.length === b.length &&
+      [...a].sort((x, y) => x - y).every((id, i) => id === sortedB[i])
+    );
+  }
+
+  private async promotionPlan(
+    tx: Prisma.TransactionClient,
+    school: number,
+    dto: PromoteGradeDto,
+  ) {
+    const period = await tx.academicPeriod.findFirst({
+      where: { institutionId: school, estado: AcademicPeriodStatus.ACTIVE },
+      select: { id: true, nombre: true },
+    });
+    if (!period)
+      throw new BadRequestException('No hay período académico activo');
+    if (
+      dto.expectedPeriodId !== undefined &&
+      dto.expectedPeriodId !== period.id
+    )
+      throw new ConflictException(
+        'El período cambió; vuelve a simular la promoción',
+      );
+    const groupIds = [
+      ...new Set(
+        dto.mappings.flatMap((m) => [m.sourceGroupId, m.targetGroupId]),
+      ),
+    ];
+    const groups = await tx.group.findMany({
+      where: { id: { in: groupIds }, institutionId: school },
+      select: { id: true, nombre: true, gradeId: true },
+    });
+    const byId = new Map(groups.map((g) => [g.id, g]));
+    for (const mapping of dto.mappings) {
+      if (
+        byId.get(mapping.sourceGroupId)?.gradeId !== dto.sourceGradeId ||
+        byId.get(mapping.targetGroupId)?.gradeId !== dto.targetGradeId
+      )
+        throw new BadRequestException(
+          'Los grupos no corresponden a los grados de esta institución',
+        );
+    }
+    const current = await tx.studentGroup.findMany({
+      where: {
+        ...currentEnrollment(school),
+        academicPeriodId: period.id,
+        groupId: { in: groupIds },
+      },
+    });
+    const byGroup = new Map<number, StudentGroup[]>();
+    for (const row of current) {
+      const list = byGroup.get(row.groupId) ?? [];
+      list.push(row);
+      byGroup.set(row.groupId, list);
+    }
+    const sourceRows = dto.mappings.flatMap(
+      (m) => byGroup.get(m.sourceGroupId) ?? [],
+    );
+    if (sourceRows.length > 1000)
+      throw new BadRequestException(
+        'Promueve hasta 1000 estudiantes por operación. Divide los grupos en lotes.',
+      );
+    const sourceStudentIds = sourceRows.map((r) => r.studentId);
+    const allMemberships = sourceStudentIds.length
+      ? await tx.studentGroup.findMany({
+          where: {
+            ...currentEnrollment(school),
+            academicPeriodId: period.id,
+            studentId: { in: sourceStudentIds },
+          },
+          select: { studentId: true },
+        })
+      : [];
+    if (
+      new Set(sourceStudentIds).size !== sourceStudentIds.length ||
+      allMemberships.length !== sourceStudentIds.length
+    )
+      throw new ConflictException(
+        'Hay matrículas activas incompatibles; revisa el directorio antes de promover',
+      );
     const summary: PromotionSummaryItem[] = [];
-
-    for (const map of dto.mappings) {
-      const src = await this.prisma.group.findFirst({
-        where: { id: map.sourceGroupId, ...this.scopeToInstitution(actor) },
-      });
-      const dst = await this.prisma.group.findFirst({
-        where: { id: map.targetGroupId, ...this.scopeToInstitution(actor) },
-      });
-      if (!src)
+    const moves: { before: StudentGroup; targetGroupId: number }[] = [];
+    const added = new Map<number, number>();
+    for (const mapping of dto.mappings) {
+      const src = byId.get(mapping.sourceGroupId)!;
+      const dst = byId.get(mapping.targetGroupId)!;
+      const enrollments = byGroup.get(src.id) ?? [];
+      const allIds = enrollments.map((row) => row.studentId);
+      const repeatSet = new Set(mapping.repeatStudentIds);
+      if (
+        repeatSet.size !== mapping.repeatStudentIds.length ||
+        mapping.repeatStudentIds.some((id) => !allIds.includes(id))
+      )
         throw new BadRequestException(
-          `Grupo origen ${map.sourceGroupId} no existe`,
+          'Hay repetidores que no pertenecen a la matrícula actual del grupo',
         );
-      if (!dst)
-        throw new BadRequestException(
-          `Grupo destino ${map.targetGroupId} no existe`,
+      if (
+        mapping.expectedStudentIds &&
+        !this.sameIds(allIds, mapping.expectedStudentIds)
+      )
+        throw new ConflictException(
+          'La matrícula cambió; vuelve a cargar el grupo y simular',
         );
-      if (src.gradeId !== dto.sourceGradeId)
-        throw new BadRequestException(
-          `Grupo origen ${src.id} no pertenece al grado origen`,
-        );
-      if (dst.gradeId !== dto.targetGradeId)
-        throw new BadRequestException(
-          `Grupo destino ${dst.id} no pertenece al grado destino`,
-        );
-
-      const current = await this.prisma.studentGroup.findMany({
-        where: { groupId: src.id },
-      });
-      const allIds = current.map((c) => c.studentId);
-      const repeatSet = new Set(map.repeatStudentIds || []);
-      const toPromote = allIds.filter((id) => !repeatSet.has(id));
-
-      const promotedCount = toPromote.length;
-      const beforeCount = await this.prisma.studentGroup.count({
-        where: { groupId: dst.id },
-      });
-      const afterCount = beforeCount + promotedCount;
+      const selected = enrollments.filter(
+        (row) => !repeatSet.has(row.studentId),
+      );
+      moves.push(
+        ...selected.map((before) => ({ before, targetGroupId: dst.id })),
+      );
+      const beforeCount =
+        (byGroup.get(dst.id)?.length ?? 0) + (added.get(dst.id) ?? 0);
+      added.set(dst.id, (added.get(dst.id) ?? 0) + selected.length);
       summary.push({
         sourceGroupId: src.id,
         sourceGroupName: src.nombre,
         targetGroupId: dst.id,
         targetGroupName: dst.nombre,
-        promotedCount,
+        promotedCount: selected.length,
         repeatCount: repeatSet.size,
-        promotedStudentIds: toPromote,
-        repeatStudentIds: Array.from(repeatSet),
+        promotedStudentIds: selected.map((x) => x.studentId),
+        repeatStudentIds: [...repeatSet],
         beforeCount,
-        afterCount,
+        afterCount: beforeCount + selected.length,
       });
     }
+    // A target enrollment in the same period (even archived) may have
+    // grades/history. Never silently skipDuplicates after closing the source.
+    if (moves.length) {
+      const destinationRows = await tx.studentGroup.findMany({
+        where: {
+          academicPeriodId: period.id,
+          studentId: { in: moves.map((m) => m.before.studentId) },
+          groupId: { in: [...new Set(moves.map((m) => m.targetGroupId))] },
+        },
+        select: { studentId: true, groupId: true },
+      });
+      const existing = new Set(
+        destinationRows.map((r) => `${r.studentId}:${r.groupId}`),
+      );
+      if (
+        moves.some((m) =>
+          existing.has(`${m.before.studentId}:${m.targetGroupId}`),
+        )
+      )
+        throw new ConflictException(
+          'Ya existe una matrícula en el grupo destino para este período. Revisa el historial antes de promover.',
+        );
+    }
+    return { period, sourceRows, summary, moves };
+  }
 
-    return {
-      ok: true,
-      sourceGrade: { id: sourceGrade.id, nombre: sourceGrade.nombre },
-      targetGrade: { id: targetGrade.id, nombre: targetGrade.nombre },
-      summary,
-    };
+  async previewPromoteGrade(actor: Actor, dto: PromoteGradeDto) {
+    const { school, sourceGrade, targetGrade } = await this.promotionSchool(
+      actor,
+      dto,
+    );
+    return this.prisma.$transaction(
+      async (tx) => {
+        const plan = await this.promotionPlan(tx, school, dto);
+        return {
+          ok: true,
+          sourceGrade: { id: sourceGrade.id, nombre: sourceGrade.nombre },
+          targetGrade: { id: targetGrade.id, nombre: targetGrade.nombre },
+          period: plan.period,
+          summary: plan.summary,
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   }
 
   // ─── Períodos Académicos ────────────────────────────────────────────────────
@@ -1976,103 +2083,114 @@ export class AcademicService extends TenantScopedService {
   }
 
   async promoteGrade(actor: Actor, dto: PromoteGradeDto) {
-    if (dto.sourceGradeId === dto.targetGradeId) {
-      throw new BadRequestException(
-        'El grado de origen y destino no pueden ser iguales',
-      );
-    }
-
-    const sourceGrade = await this.prisma.grade.findFirst({
-      where: { id: dto.sourceGradeId, ...this.scopeToInstitution(actor) },
-    });
-    const targetGrade = await this.prisma.grade.findFirst({
-      where: { id: dto.targetGradeId, ...this.scopeToInstitution(actor) },
-    });
-    if (!sourceGrade)
-      throw new BadRequestException('Grado origen no encontrado');
-    if (!targetGrade)
-      throw new BadRequestException('Grado destino no encontrado');
-
-    // Resolver período activo (NOT NULL en StudentGroup)
-    const activePeriod = await this.prisma.academicPeriod.findFirst({
-      where: {
-        estado: AcademicPeriodStatus.ACTIVE,
-        ...this.scopeToInstitution(actor),
-      },
-      select: { id: true },
-    });
-    if (!activePeriod)
-      throw new BadRequestException('No hay período académico activo');
-
-    const summary: PromotionSummaryItem[] = [];
-
-    await this.prisma.$transaction(async (tx) => {
-      for (const map of dto.mappings) {
-        const src = await tx.group.findFirst({
-          where: { id: map.sourceGroupId, ...this.scopeToInstitution(actor) },
-        });
-        const dst = await tx.group.findFirst({
-          where: { id: map.targetGroupId, ...this.scopeToInstitution(actor) },
-        });
-        if (!src)
-          throw new BadRequestException(
-            `Grupo origen ${map.sourceGroupId} no existe`,
+    const { school, sourceGrade, targetGrade } = await this.promotionSchool(
+      actor,
+      dto,
+    );
+    const initial = await this.prisma.$transaction(
+      (tx) => this.promotionPlan(tx, school, dto),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+    return this.prisma.$transaction(
+      async (tx) => {
+        // Same lock order as account and enrollment writes: sorted user rows
+        // first, institution second. Verify the roster again after taking locks.
+        const locked = await lockUserSecurity(tx, [
+          actor.userId,
+          ...initial.sourceRows.map((row) => row.studentId),
+        ]);
+        const staff = locked.find((u) => u.id === actor.userId);
+        if (
+          !staff ||
+          staff.deletedAt ||
+          staff.role !== actor.role ||
+          staff.institutionId !== (actor.institutionId ?? null) ||
+          !matchesAuthVersion(staff.authVersion, actor.userAuthVersion)
+        )
+          throw new UnauthorizedException(
+            'La cuenta cambió; vuelve a iniciar sesión',
           );
-        if (!dst)
-          throw new BadRequestException(
-            `Grupo destino ${map.targetGroupId} no existe`,
+        const inst = await lockInstitution(tx, school);
+        if (
+          !inst.activa ||
+          (actor.role !== UserRole.SUPER_ADMIN &&
+            !matchesAuthVersion(inst.authVersion, actor.institutionAuthVersion))
+        )
+          throw new UnauthorizedException(
+            'La institución cambió; vuelve a iniciar sesión',
           );
-        if (src.gradeId !== dto.sourceGradeId)
-          throw new BadRequestException(
-            `Grupo origen ${src.id} no pertenece al grado origen`,
+        if (
+          actor.sessionFamilyId &&
+          !(await tx.authSession.findFirst({
+            where: {
+              userId: actor.userId,
+              familyId: actor.sessionFamilyId,
+              revokedAt: null,
+              expiresAt: { gt: new Date() },
+            },
+            select: { id: true },
+          }))
+        )
+          throw new UnauthorizedException('Sesión revocada');
+        const plan = await this.promotionPlan(tx, school, dto);
+        if (
+          initial.period.id !== plan.period.id ||
+          !this.sameIds(
+            initial.sourceRows.map((r) => r.id),
+            plan.sourceRows.map((r) => r.id),
+          )
+        )
+          throw new ConflictException(
+            'La matrícula cambió; vuelve a simular la promoción',
           );
-        if (dst.gradeId !== dto.targetGradeId)
-          throw new BadRequestException(
-            `Grupo destino ${dst.id} no pertenece al grado destino`,
-          );
-
-        const current = await tx.studentGroup.findMany({
-          where: { groupId: src.id },
-          select: { studentId: true },
-        });
-        const allIds = current.map((c) => c.studentId);
-        const repeatSet = new Set(map.repeatStudentIds || []);
-        const toPromote = allIds.filter((id) => !repeatSet.has(id));
-
-        if (toPromote.length > 0) {
-          // Cerrar matrículas antiguas
-          await tx.studentGroup.updateMany({
-            where: { groupId: src.id, studentId: { in: toPromote } },
-            data: { status: EnrollmentStatus.PROMOTED, endedAt: new Date() },
+        if (plan.moves.length) {
+          const now = new Date();
+          const updated = await tx.studentGroup.updateMany({
+            where: {
+              id: { in: plan.moves.map((m) => m.before.id) },
+              ...currentEnrollment(school),
+              academicPeriodId: plan.period.id,
+            },
+            data: { status: EnrollmentStatus.PROMOTED, endedAt: now },
           });
-          // Crear nuevas matrículas en grupo destino con período activo
-          await tx.studentGroup.createMany({
-            data: toPromote.map((studentId) => ({
-              studentId,
-              groupId: dst.id,
-              academicPeriodId: activePeriod.id,
+          if (updated.count !== plan.moves.length)
+            throw new ConflictException(
+              'La matrícula cambió durante la promoción',
+            );
+          const created = await tx.studentGroup.createManyAndReturn({
+            data: plan.moves.map((m) => ({
+              studentId: m.before.studentId,
+              groupId: m.targetGroupId,
+              academicPeriodId: plan.period.id,
               status: EnrollmentStatus.ACTIVE,
             })),
-            skipDuplicates: true,
+          });
+          // Existing rows and evaluations remain. Audit records are committed
+          // together with the two sets of enrollment changes, not asynchronously.
+          await tx.auditLog.createMany({
+            data: [
+              ...plan.moves.map(({ before }) =>
+                this.enrollmentAuditData(actor, school, before, {
+                  ...before,
+                  status: EnrollmentStatus.PROMOTED,
+                  endedAt: now,
+                }),
+              ),
+              ...created.map((row) =>
+                this.enrollmentAuditData(actor, school, null, row),
+              ),
+            ],
           });
         }
-
-        summary.push({
-          sourceGroupId: src.id,
-          sourceGroupName: src.nombre,
-          targetGroupId: dst.id,
-          targetGroupName: dst.nombre,
-          promotedCount: toPromote.length,
-          repeatCount: repeatSet.size,
-        });
-      }
-    });
-
-    return {
-      ok: true,
-      sourceGrade: { id: sourceGrade.id, nombre: sourceGrade.nombre },
-      targetGrade: { id: targetGrade.id, nombre: targetGrade.nombre },
-      summary,
-    };
+        return {
+          ok: true,
+          sourceGrade: { id: sourceGrade.id, nombre: sourceGrade.nombre },
+          targetGrade: { id: targetGrade.id, nombre: targetGrade.nombre },
+          period: plan.period,
+          summary: plan.summary,
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
   }
 }

@@ -3,6 +3,7 @@ import {
   Injectable,
   NotFoundException,
   BadRequestException,
+  ConflictException,
 } from '@nestjs/common';
 import { EvaluacionTipo, GradingMode, SyllabusStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -75,6 +76,7 @@ type RecomputedGradePerformance = GradePerformanceRow & {
 
 import { Actor } from '../common/tenant';
 import { TenantScopedService } from '../common/tenant-scoped.service';
+import { currentEnrollment } from '../common/current-enrollment';
 
 @Injectable()
 export class PerformanceService extends TenantScopedService {
@@ -167,7 +169,7 @@ export class PerformanceService extends TenantScopedService {
       const studentGroup = await this.prisma.studentGroup.findFirst({
         where: {
           studentId: actor.userId,
-          group: this.scopeToInstitution(actor),
+          ...currentEnrollment(this.getActorInstitutionId(actor)),
         },
         select: { groupId: true },
       });
@@ -215,7 +217,7 @@ export class PerformanceService extends TenantScopedService {
       const studentGroup = await this.prisma.studentGroup.findFirst({
         where: {
           studentId: actor.userId,
-          group: this.scopeToInstitution(actor),
+          ...currentEnrollment(this.getActorInstitutionId(actor)),
         },
         include: { group: true },
       });
@@ -363,7 +365,27 @@ export class PerformanceService extends TenantScopedService {
     );
 
     const records = await this.prisma.studentAcademicRecord.findMany({
-      where: { groupId },
+      where: {
+        groupId,
+        OR: [
+          { academicOfferingId: null },
+          {
+            academicOffering: {
+              academicPeriodId: activePeriod.id,
+              deletedAt: null,
+            },
+          },
+        ],
+        student: {
+          studentGroups: {
+            some: {
+              groupId,
+              ...currentEnrollment(group.institutionId),
+              academicPeriodId: activePeriod.id,
+            },
+          },
+        },
+      },
       include: {
         subject: true,
         student: {
@@ -378,7 +400,11 @@ export class PerformanceService extends TenantScopedService {
 
     // Batch-fetch evaluation grades para calcular promedios (reemplaza parcial1-4)
     const studentGroups = await this.prisma.studentGroup.findMany({
-      where: { groupId },
+      where: {
+        groupId,
+        ...currentEnrollment(group.institutionId),
+        academicPeriodId: activePeriod.id,
+      },
       select: { id: true, studentId: true },
     });
     const sgByStudentId = new Map(
@@ -811,7 +837,10 @@ export class PerformanceService extends TenantScopedService {
     }
 
     const assignment = await this.prisma.studentGroup.findFirst({
-      where: { studentId, group: this.scopeToInstitution(actor) },
+      where: {
+        studentId,
+        ...currentEnrollment(this.getActorInstitutionId(actor)),
+      },
       select: { groupId: true },
     });
     if (!assignment)
@@ -992,53 +1021,60 @@ export class PerformanceService extends TenantScopedService {
       throw new ForbiddenException('No autorizado');
     }
 
-    const studentGroup = await this.prisma.studentGroup.findFirst({
-      where: { studentId },
-      include: { group: { include: { grade: true } } },
+    if (!student.institutionId)
+      throw new NotFoundException('Estudiante sin institución');
+    const institutionIdStudent = student.institutionId;
+    const periodSelect = {
+      id: true,
+      nombre: true,
+      codigo: true,
+      tipo: true,
+      estado: true,
+      fechaInicio: true,
+      fechaFin: true,
+      fechaCierre: true,
+    } as const;
+    const activePeriod = await this.prisma.academicPeriod.findFirst({
+      where: { estado: 'ACTIVE', institutionId: institutionIdStudent },
+      select: periodSelect,
     });
-
+    const studentGroup = await this.prisma.studentGroup.findFirst({
+      where: {
+        studentId,
+        ...(activePeriod
+          ? {
+              ...currentEnrollment(institutionIdStudent),
+              academicPeriodId: activePeriod.id,
+            }
+          : {
+              deletedAt: null,
+              group: { institutionId: institutionIdStudent },
+              student: {
+                institutionId: institutionIdStudent,
+                role: 'ESTUDIANTE',
+                deletedAt: null,
+              },
+              academicPeriod: {
+                institutionId: institutionIdStudent,
+                estado: 'CLOSED',
+              },
+            }),
+      },
+      include: { group: { include: { grade: true } } },
+      orderBy: [{ academicPeriod: { fechaFin: 'desc' } }, { id: 'desc' }],
+    });
     if (!studentGroup)
-      throw new NotFoundException('Estudiante sin grupo asignado');
-
-    const institutionIdStudent =
-      actor.role === UserRole.SUPER_ADMIN
-        ? (student.institutionId ?? 0)
-        : this.getActorInstitutionId(actor);
-
+      throw new NotFoundException('Estudiante sin matrícula para este período');
     const activeAcademicPeriodV2 =
       version === 2
-        ? ((await this.prisma.academicPeriod.findFirst({
-            where: {
-              estado: 'ACTIVE',
-              institutionId: institutionIdStudent,
-            },
-            select: {
-              id: true,
-              nombre: true,
-              codigo: true,
-              tipo: true,
-              estado: true,
-              fechaInicio: true,
-              fechaFin: true,
-              fechaCierre: true,
-            },
-          })) ??
+        ? (activePeriod ??
           (await this.prisma.academicPeriod.findFirst({
             where: {
-              estado: 'CLOSED',
+              id: studentGroup.academicPeriodId,
               institutionId: institutionIdStudent,
+              estado: 'CLOSED',
             },
-            orderBy: { fechaCierre: 'desc' },
-            select: {
-              id: true,
-              nombre: true,
-              codigo: true,
-              tipo: true,
-              estado: true,
-              fechaInicio: true,
-              fechaFin: true,
-              fechaCierre: true,
-            },
+            select: periodSelect,
           })))
         : null;
 
@@ -1053,6 +1089,15 @@ export class PerformanceService extends TenantScopedService {
       where: {
         studentId,
         groupId: studentGroup.groupId,
+        OR: [
+          { academicOfferingId: null },
+          {
+            academicOffering: {
+              academicPeriodId: studentGroup.academicPeriodId,
+              deletedAt: null,
+            },
+          },
+        ],
       },
       include: {
         subject: true,
@@ -1250,7 +1295,7 @@ export class PerformanceService extends TenantScopedService {
     }
 
     const students = await this.prisma.studentGroup.findMany({
-      where: { groupId },
+      where: { groupId, ...currentEnrollment(group.institutionId) },
       include: {
         student: {
           select: { id: true, nombres: true, apellidos: true, email: true },
@@ -1260,7 +1305,22 @@ export class PerformanceService extends TenantScopedService {
     });
 
     const records = await this.prisma.studentAcademicRecord.findMany({
-      where: { groupId },
+      where: {
+        groupId,
+        studentId: { in: students.map((row) => row.studentId) },
+        OR: [
+          { academicOfferingId: null },
+          {
+            academicOffering: {
+              academicPeriod: {
+                estado: 'ACTIVE',
+                institutionId: group.institutionId,
+              },
+              deletedAt: null,
+            },
+          },
+        ],
+      },
       include: { subject: true },
     });
 
@@ -1493,7 +1553,11 @@ export class PerformanceService extends TenantScopedService {
     await this.ensureCanUpdateSubject(actor, groupId, subjectId);
 
     const studentGroup = await this.prisma.studentGroup.findFirst({
-      where: { studentId, groupId },
+      where: {
+        studentId,
+        groupId,
+        ...currentEnrollment(this.getActorInstitutionId(actor)),
+      },
       select: { id: true },
     });
     if (!studentGroup) {
@@ -1520,9 +1584,7 @@ export class PerformanceService extends TenantScopedService {
     const activePeriod = await this.prisma.academicPeriod.findFirst({
       where: {
         estado: 'ACTIVE',
-        ...(actor.role === UserRole.SUPER_ADMIN
-          ? {}
-          : { institutionId: this.getActorInstitutionId(actor) }),
+        institutionId,
       },
       select: { id: true },
     });
@@ -1542,6 +1604,21 @@ export class PerformanceService extends TenantScopedService {
         })
       : null;
 
+    if (!offering)
+      throw new BadRequestException(
+        'No hay período académico activo u offering asociado',
+      );
+    const previousRecord = await this.prisma.studentAcademicRecord.findUnique({
+      where: { studentId_groupId_subjectId: { studentId, groupId, subjectId } },
+      select: { academicOfferingId: true },
+    });
+    if (
+      previousRecord?.academicOfferingId != null &&
+      previousRecord.academicOfferingId !== offering.id
+    )
+      throw new ConflictException(
+        'Existe un registro de otro período. Se conserva el historial; contacta a Secretaría.',
+      );
     if (
       offering?.academicPeriod?.estado === 'CLOSED' &&
       !policy.allowClosedPeriodEdits
@@ -1696,12 +1773,6 @@ export class PerformanceService extends TenantScopedService {
     });
 
     // ── Guardado de evaluaciones ───────────────────────────────────────────────
-    if (!offering) {
-      throw new BadRequestException(
-        'No hay período académico activo u offering asociado',
-      );
-    }
-
     if (isV2 && Array.isArray(dto.evaluations)) {
       // v2 tiene prioridad
       for (const evInput of dto.evaluations) {

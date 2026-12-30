@@ -15,7 +15,11 @@ import {
   CreateScheduleEventDto,
   UpdateScheduleEventDto,
 } from './dto/event.dto';
-import { EnrollmentStatus, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
+import {
+  currentEnrollment,
+  currentGroupRecipients,
+} from '../common/current-enrollment';
 
 import { Actor } from '../common/tenant';
 import { TenantScopedService } from '../common/tenant-scoped.service';
@@ -79,13 +83,13 @@ export class ScheduleService extends TenantScopedService {
       | 'FEEDBACK',
   ) {
     try {
-      const students = await this.prisma.studentGroup.findMany({
-        where: { groupId, status: EnrollmentStatus.ACTIVE },
-        select: { studentId: true },
-      });
-      await Promise.all(
-        students.map((s) => this.notify(s.studentId, title, body, type)),
-      );
+      const students = await currentGroupRecipients(this.prisma, groupId);
+      for (let i = 0; i < students.length; i += 20)
+        await Promise.all(
+          students
+            .slice(i, i + 20)
+            .map((id) => this.notify(id, title, body, type)),
+        );
     } catch {
       /* best-effort */
     }
@@ -141,7 +145,7 @@ export class ScheduleService extends TenantScopedService {
       where: {
         groupId,
         studentId: actor.userId,
-        group: { institutionId: this.getActorInstitutionId(actor) },
+        ...currentEnrollment(this.getActorInstitutionId(actor)),
       },
     });
     if (!sg) throw new ForbiddenException('No autorizado');

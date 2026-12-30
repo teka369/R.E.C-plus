@@ -23,6 +23,7 @@ describe('PerformanceService (unit)', () => {
     academicPeriod: { findFirst: jest.fn() },
     studentAcademicRecord: {
       findMany: jest.fn(),
+      findUnique: jest.fn().mockResolvedValue(null),
       upsert: jest.fn(),
     },
     evaluationGrade: {

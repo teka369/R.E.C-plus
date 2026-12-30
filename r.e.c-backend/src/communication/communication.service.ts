@@ -24,6 +24,7 @@ import {
 } from '../common/dto/pagination.dto';
 import { FirebaseAdminService } from '../services/firebase-admin.service';
 import { UsersService } from '../users/users.service';
+import { currentEnrollment } from '../common/current-enrollment';
 
 @Injectable()
 export class CommunicationService extends TenantScopedService {
@@ -68,25 +69,6 @@ export class CommunicationService extends TenantScopedService {
     try {
       const tokens = await this.usersService.getPushTokensByUser(userId);
       await this.firebaseAdmin.sendToTokens(tokens, title, body, { type });
-    } catch {
-      /* best-effort */
-    }
-  }
-
-  private async pushToGroup(
-    groupId: number,
-    title: string,
-    body: string,
-    type: string,
-  ) {
-    try {
-      const students = await this.prisma.studentGroup.findMany({
-        where: { groupId, status: 'ACTIVE' },
-        select: { studentId: true },
-      });
-      await Promise.all(
-        students.map((s) => this.pushToUser(s.studentId, title, body, type)),
-      );
     } catch {
       /* best-effort */
     }
@@ -148,7 +130,7 @@ export class CommunicationService extends TenantScopedService {
       where: {
         studentId: dto.studentId,
         groupId: dto.groupId,
-        status: 'ACTIVE',
+        ...currentEnrollment(group.institutionId),
       },
       select: { id: true },
     });
@@ -448,11 +430,14 @@ export class CommunicationService extends TenantScopedService {
         limit,
       );
     }
-    // Profesor: solo puede ver feedback de grupos donde efectivamente enseña.
+    // Only teachers can inspect another student's current assigned groups.
+    // Students retain their own historical observations in the branch above.
+    if (actor.role !== UserRole.PROFESOR)
+      throw new ForbiddenException('No autorizado');
     const studentGroups = await this.prisma.studentGroup.findMany({
       where: {
         studentId,
-        group: { institutionId: this.getActorInstitutionId(actor) },
+        ...currentEnrollment(this.getActorInstitutionId(actor)),
       },
       select: { groupId: true },
     });

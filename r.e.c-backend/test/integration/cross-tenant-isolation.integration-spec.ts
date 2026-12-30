@@ -204,6 +204,188 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
     await app?.close();
   });
 
+  describe('Matrícula vigente en horarios, seguimiento y rendimiento', () => {
+    async function moveWithHistory() {
+      const old = tenantA.group;
+      const currentGroup = await prisma.group.create({
+        data: {
+          institutionId: tenantA.institution.id,
+          gradeId: tenantA.grade.id,
+          nombre: 'Grupo actual',
+          directorId: tenantA.profesor.id,
+        },
+      });
+      const currentPeriod = await prisma.academicPeriod.create({
+        data: {
+          institutionId: tenantA.institution.id,
+          nombre: 'Nuevo',
+          codigo: 'nuevo',
+          estado: 'DRAFT',
+          fechaInicio: new Date('2026-01-01'),
+          fechaFin: new Date('2026-12-31'),
+        },
+      });
+      await prisma.academicPeriod.update({
+        where: { id: tenantA.period.id },
+        data: { estado: 'CLOSED' },
+      });
+      await prisma.academicPeriod.update({
+        where: { id: currentPeriod.id },
+        data: { estado: 'ACTIVE' },
+      });
+      // Legacy row remains ACTIVE in a closed period; it must not grant access.
+      await prisma.studentGroup.create({
+        data: {
+          studentId: tenantA.estudiante.id,
+          groupId: currentGroup.id,
+          academicPeriodId: currentPeriod.id,
+        },
+      });
+      await prisma.teacherAssignment.create({
+        data: {
+          teacherId: tenantA.profesor.id,
+          groupId: currentGroup.id,
+          subjectId: tenantA.subject.id,
+        },
+      });
+      await prisma.group.update({
+        where: { id: old.id },
+        data: { directorId: tenantA.profesor.id },
+      });
+      return { old, currentGroup, currentPeriod };
+    }
+    it('niega horarios de la matrícula histórica, permite el grupo actual y no notifica al exalumno', async () => {
+      const f = await moveWithHistory();
+      const get = (gid: number) =>
+        request(app.getHttpServer())
+          .get(`/schedule/groups/${gid}/entries`)
+          .set('Authorization', `Bearer ${tenantA.estudianteToken}`);
+      expect((await get(f.old.id)).status).toBe(403);
+      expect((await get(f.currentGroup.id)).status).toBe(200);
+      const post = (gid: number) =>
+        request(app.getHttpServer())
+          .post(`/schedule/groups/${gid}/entries`)
+          .set('Authorization', `Bearer ${tenantA.profesorToken}`)
+          .send({
+            dayOfWeek: 1,
+            startMinutes: 480,
+            endMinutes: 540,
+            title: 'Clase sintética',
+          });
+      const before = await prisma.notification.count({
+        where: { userId: tenantA.estudiante.id, type: 'SCHEDULE' },
+      });
+      expect((await post(f.old.id)).status).toBe(201);
+      expect(
+        await prisma.notification.count({
+          where: { userId: tenantA.estudiante.id, type: 'SCHEDULE' },
+        }),
+      ).toBe(before);
+      expect((await post(f.currentGroup.id)).status).toBe(201);
+      expect(
+        await prisma.notification.count({
+          where: { userId: tenantA.estudiante.id, type: 'SCHEDULE' },
+        }),
+      ).toBe(before + 1);
+    });
+    it('no crea una observación nueva en un grupo histórico y conserva la lectura personal', async () => {
+      const f = await moveWithHistory();
+      const post = (gid: number) =>
+        request(app.getHttpServer())
+          .post('/communication/feedback')
+          .set('Authorization', `Bearer ${tenantA.profesorToken}`)
+          .send({
+            studentId: tenantA.estudiante.id,
+            groupId: gid,
+            subjectId: tenantA.subject.id,
+            title: 'Seguimiento',
+            content: 'Observación sintética',
+          });
+      expect((await post(f.old.id)).status).toBe(403);
+      expect((await post(f.currentGroup.id)).status).toBe(201);
+      const own = await request(app.getHttpServer())
+        .get(`/communication/feedback/student/${tenantA.estudiante.id}`)
+        .set('Authorization', `Bearer ${tenantA.estudianteToken}`);
+      expect(own.status).toBe(200);
+      expect(own.body.meta.total).toBe(1);
+    });
+    it('muestra el grupo actual en el expediente y rechaza notas sin oferta antes de cualquier escritura', async () => {
+      const f = await moveWithHistory();
+      const own = await request(app.getHttpServer())
+        .get(`/performance/students/${tenantA.estudiante.id}/academic?v=2`)
+        .set('Authorization', `Bearer ${tenantA.estudianteToken}`);
+      expect(own.status).toBe(200);
+      expect(own.body.group.id).toBe(f.currentGroup.id);
+      expect(own.body.academicPeriod.id).toBe(f.currentPeriod.id);
+      await prisma.groupSubject.create({
+        data: { groupId: f.currentGroup.id, subjectId: tenantA.subject.id },
+      });
+      const path = (gid: number) =>
+        `/performance/groups/${gid}/students/${tenantA.estudiante.id}/subjects/${tenantA.subject.id}/academic`;
+      const write = (gid: number) =>
+        request(app.getHttpServer())
+          .post(path(gid))
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+          .send({ parcial1: 4.5 });
+      expect((await write(f.old.id)).status).toBe(404);
+      expect((await write(f.currentGroup.id)).status).toBe(400);
+      expect(
+        await prisma.studentAcademicRecord.count({
+          where: { studentId: tenantA.estudiante.id },
+        }),
+      ).toBe(0);
+      // Simulate a retained record from a previous offering for the same group/subject.
+      const historicalOffering = await prisma.academicOffering.create({
+        data: {
+          groupId: f.currentGroup.id,
+          subjectId: tenantA.subject.id,
+          academicPeriodId: tenantA.period.id,
+        },
+      });
+      const historical = await prisma.studentAcademicRecord.create({
+        data: {
+          studentId: tenantA.estudiante.id,
+          groupId: f.currentGroup.id,
+          subjectId: tenantA.subject.id,
+          academicOfferingId: historicalOffering.id,
+          notaFinal: 3.1,
+        },
+      });
+      await prisma.academicOffering.create({
+        data: {
+          groupId: f.currentGroup.id,
+          subjectId: tenantA.subject.id,
+          academicPeriodId: f.currentPeriod.id,
+        },
+      });
+      expect((await write(f.currentGroup.id)).status).toBe(409);
+      expect(
+        await prisma.studentAcademicRecord.findUnique({
+          where: { id: historical.id },
+        }),
+      ).toEqual(historical);
+      const current = await request(app.getHttpServer())
+        .get(`/performance/students/${tenantA.estudiante.id}/academic?v=2`)
+        .set('Authorization', `Bearer ${tenantA.estudianteToken}`);
+      expect(current.status).toBe(200);
+      expect(current.body.records).toEqual([]);
+    });
+    it('no autoriza rendimiento de grupo a partir de matrícula histórica ni enumera exalumnos en el grupo operativo', async () => {
+      const f = await moveWithHistory();
+      const get = (gid: number) =>
+        request(app.getHttpServer())
+          .get(`/performance/groups/${gid}`)
+          .set('Authorization', `Bearer ${tenantA.estudianteToken}`);
+      expect((await get(f.old.id)).status).toBe(403);
+      expect((await get(f.currentGroup.id)).status).toBe(200);
+      const roster = await request(app.getHttpServer())
+        .get(`/performance/groups/${f.old.id}/students-academic`)
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      expect(roster.status).toBe(200);
+      expect(roster.body.students).toEqual([]);
+    });
+  });
+
   // ─── USERS ────────────────────────────────────────────────────────
   describe('Users: Secretaria A no ve usuarios de B', () => {
     it('GET /users no devuelve usuarios de B', async () => {

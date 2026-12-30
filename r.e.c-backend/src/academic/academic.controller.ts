@@ -26,7 +26,7 @@ import {
 } from './dto/update-student-group.dto';
 import { StudentDirectoryQuery } from './dto/student-directory.dto';
 import { AssignGroupDirectorDto } from './dto/assign-group-director.dto';
-import type { PromoteGradeDto } from './dto/promote-grade.dto';
+import { PromoteGradeDto } from './dto/promote-grade.dto';
 import { PaginationQuery } from '../common/dto/pagination.dto';
 import { UpdateGradingPolicyDto } from './dto/update-grading-policy.dto';
 import { TeacherLoadSummaryDto } from './dto/teacher-load-summary.dto';

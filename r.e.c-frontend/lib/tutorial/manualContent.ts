@@ -343,11 +343,11 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
     blocks: [
       {
         type: "p",
-        text: "**Promociones** apoya el cierre o simulación de **cambio de grado** según las reglas del colegio. Úsalo con datos cerrados y respaldo previo.",
+        text: "**Promociones** permite revisar y ejecutar el cambio de grado en el período académico activo, según la decisión de la institución. No determina quién aprueba por sí sola; conserva las matrículas anteriores.",
       },
       {
         type: "note",
-        text: "Ejecuta primero una simulación o revisión en entorno de pruebas si tu institución la tiene; los movimientos masivos impactan a muchos estudiantes a la vez.",
+        text: "Selecciona origen, destino y estudiantes que repiten; pulsa Simular y revisa los nombres y cantidades antes de confirmar. Si cambia la matrícula o el período, actualiza la lista y simula otra vez. Divide operaciones de más de 1000 estudiantes y confirma solo con respaldo y autorización del colegio.",
       },
     ],
   },
