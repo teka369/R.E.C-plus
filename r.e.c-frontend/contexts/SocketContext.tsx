@@ -11,6 +11,7 @@ import {
 } from "react";
 import { io, type Socket } from "socket.io-client";
 import { useAuth } from "@/hooks/useAuth";
+import { readSession } from "@/lib/client-session";
 
 type SocketContextValue = {
   socket: Socket | null;
@@ -38,8 +39,7 @@ function resolveSocketBaseUrl(): string {
 }
 
 async function fetchAccessTokenForSocket(): Promise<string | null> {
-  const res = await fetch("/api/auth/session?socket=1", { credentials: "same-origin" });
-  const data = (await res.json()) as { ok?: boolean; accessToken?: string };
+  const data = await readSession(true);
   if (!data?.ok || typeof data.accessToken !== "string") return null;
   const jwt = data.accessToken.trim();
   return jwt.length > 0 ? jwt : null;

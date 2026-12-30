@@ -955,3 +955,121 @@ Sin cambio frontend ni navegador este ciclo.
 - Tras cerrar estos P0, atacar Materiales (10 lint)
   y usuarios paginados, además de prioridades de UI,
   investigación funcional, logo y 3D. NO-GO; PR borrador.
+
+## Ciclo 12 — 29 dic 2026, 23:23 COT — P0 renovación en navegador/BFF
+
+Base `be333fafe0a8eacfa452b85396d348d1f3af6ff0`.
+[CI #112](https://github.com/teka369/R.E.C-plus/actions/runs/52672064838)
+confirmó 157 integración, 597 unitarias, 2 Redis,
+53 Playwright, 4 Nest E2E, guards/backend/builds verdes.
+Sólo lint frontend rojo: mismos 39 errores/55 avisos.
+
+### Reproducción real
+
+Chromium, Next BFF, Nest y PostgreSQL 15.20 local
+con fixture oficial y guard E2E (47 migrations, seed):
+3/3 regresiones fallaron antes del cambio.
+- Dos POST de refresh con las mismas cookies: 200/401
+  (backend ya garantiza uso único), pero la respuesta 401
+  ordenaba borrar cuatro cookies y podía destruir la
+  sesión ganadora, según el orden de llegada.
+- GET /api/auth/session?socket=1 sin access cookie
+  consumía refresh, devolvía ok:true y modificaba cookies.
+- Dos pestañas con la misma sesión y access cookie
+  ausente, al montar AuthProvider, perdieron sesión:
+  consulta no volvió a ok en 20s. Se observó el efecto
+  completo en navegador, no sólo un mock.
+
+### Corrección y diseño
+
+- GET session ahora es consulta no mutante (no-store);
+  responde si requiere renovación y si hay refresh cookie.
+  Sólo POST /refresh rota. Elimina toda la segunda
+  implementación server-side de renovación; AuthContext,
+  SocketContext y Axios comparten `lib/client-session.ts`.
+- Web Locks por origen (HTTPS/loopback), exclusión para
+  mutaciones de login, refresh y logout local, y
+  single-flight dentro de cada tab. Se reconsulta el estado
+  después de adquirir el lock: si otra pestaña renovó, se
+  usa cookie actual, no se emite otro refresh.
+  [W3C Web Locks](https://www.w3.org/TR/web-locks/)
+  permite coordinar pestañas de un mismo origen y libera el
+  lock al terminar. No dependencia nueva. Fallback sin
+  Web Locks: cola por tab, verificación acotada de si otra
+  ganó y sin borrar cookies en un error. No afirmar
+  exclusión cross-tab absoluta en navegadores sin soporte.
+- Cookie httpOnly de revisión aleatoria (familia de login
+  + versión de rotación), NO es credencial ni se deriva de
+  tokens. Sirve sólo para detectar cambio de sesión;
+  ningún secreto en localStorage, BroadcastChannel o Redis,
+  ni caché server-side de tokens ganadores. No se devuelve
+  un sucesor de refresh a solicitudes perdedoras. El
+  backend conserva su garantía de consumo único.
+- `session-cookies.ts` centraliza escritura y limpieza,
+  conserva SameSite y Secure. Login sin refresh elimina
+  refresh anterior para no heredar otra cuenta.
+- Error de renovación NO envía Set-Cookie que limpie la
+  sesión, ni en 401, ni 429, ni 502. 429 conserva
+  Retry-After, error temporal no manda al login. Rechazo
+  definitivo permite volver a autenticarse mediante
+  `?reauth=1` sin borrar cookies que otra pestaña pudo
+  renovar. El proxy sólo permite mostrar el formulario
+  público, no autoriza el acceso a datos. Login explícito
+  reemplaza cookies. Límite de espera de peticiones y lock;
+  abort controller compatible con navegador sin
+  AbortSignal.timeout.
+- La sesión de aplicación puede incluir un access token
+  aún vigente cuando API 401 indica cambio de permisos;
+  Axios exige refresh en ese caso si la revisión no cambió,
+  reintenta solicitud original una sola vez y no reintenta
+  si detecta cambio de familia de login.
+
+Medición: escenario de 2 pestañas, versión final
+**1 POST de renovación** (antes dos GET intentaban
+renovar con efecto destructivo). No prometer latencia
+p95; inspección adicional en 401/expiración y ahorro
+de duplicación de rotaciones/fallos. GET normal no llama
+al backend para renovar. Código de errores/BFF centralizado.
+
+### Verificación
+
+Tres pruebas iniciales corregidas, 3/3 (21.4 s).
+11/11 matriz de rutas/roles local (55.5 s).
+Suite dirigida ampliada 7/7 (34.5 s), con pruebas
+adicionales de red 502 simulada (sin logout), rechazo
+401 simulado (formulario permite volver a ingresar),
+navegador Web Locks deshabilitado (conserva sesión),
+login sin refresh no hereda anterior.
+Casos principales con Nest y base real; 502/401 de
+interceptor son simulaciones explícitas de red, no afirmar
+que hubo outage real. No se accedió a datos reales.
+TypeScript y build final del frontend exit 0; lint de
+archivos tocados exit 0 sin avisos. Lint completo conserva
+39 errores / 55 avisos previos, sin ocultar reglas. No se
+modificó backend ni se afirma repetir sus suites este ciclo.
+Chromium local alternativo y vídeo off únicamente para
+QA local; configuración CI intacta.
+Suite Playwright completa versión final: **60/60**
+(incluye 7 nuevas, 3.1 min), exit 0. Se confirma el
+aviso preexistente de hidratación por botón anidado en
+StudentSubjectCard/InfoTooltip, aún pendiente (P0 UI).
+
+### Siguiente P0
+
+Reproducir access JWT anterior válido tras reactivación y
+tenant actual null vs JWT antiguo; evaluar generación de
+autorización por institución con migración aditiva
+y compatibilidad de tokens preexistentes, reclamos
+validados en JWT HTTP y WebSocket. No usar updatedAt
+para revocar al editar nombre/cupo, no depender de Redis
+ni UI. Revisar estrategia de revocación de usuario,
+logout backend y socket, expiración y refresh malformado
+(actual verifyAsync puede producir 500, reproducir);
+backend revocación en logout todavía no es llamada por
+DELETE de cookies. Guard integration antes de TRUNCATE
+sigue P0. Cambio de login de otra pestaña entre envío de
+mutación y retry requiere auditoría adicional; revisión
+sólo mitiga cambio observado, no es barrera de seguridad.
+Probar más navegadores/dispositivos reales más adelante.
+Después, Materiales con duplicación/lint y UI funcional.
+Sin merge ni deploy. NO-GO.

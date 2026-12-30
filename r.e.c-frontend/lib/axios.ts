@@ -2,6 +2,7 @@
 import axios from "axios";
 import type { AxiosError, InternalAxiosRequestConfig } from "axios";
 import { API_BASE_URL } from "./constants";
+import { renewAfterUnauthorized } from "./client-session";
 
 export const api = axios.create({
   baseURL: API_BASE_URL,
@@ -10,8 +11,6 @@ export const api = axios.create({
 
 // ── Interceptor de respuesta: refresh silencioso en 401 ──────────────
 
-let isRefreshing = false;
-let refreshPromise: Promise<boolean> | null = null;
 
 /**
  * Rutas del BFF proxy que no deben disparar un refresh al recibir 401
@@ -43,23 +42,6 @@ function isNetworkError(error: AxiosError): boolean {
   return !error.response;
 }
 
-/**
- * Llama al BFF endpoint de refresh (lee rec_refresh de cookies httpOnly,
- * renueva tokens en el backend y actualiza las cookies de sesión).
- * Retorna `true` si el refresh fue exitoso.
- */
-async function doRefresh(): Promise<boolean> {
-  try {
-    const res = await fetch("/api/auth/refresh", {
-      method: "POST",
-      credentials: "include",
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
 function postLogoutRedirectPath(): string {
   if (typeof window === "undefined") return "/login";
   const p = window.location.pathname;
@@ -88,18 +70,14 @@ function isProtectedClientPath(): boolean {
 function redirectToLogin() {
   // Una página pública no debe ir al login porque un aviso global recibió 401.
   if (!isProtectedClientPath()) return;
-  const target = postLogoutRedirectPath();
-  const targetPath = target.split("?")[0];
-  fetch("/api/auth/session", { method: "DELETE" })
-    .catch(() => {})
-    .finally(() => {
-      if (typeof window === "undefined") return;
-      // Ya en login / acceso-secretaria: solo limpiar cookies; assign() repetido causa bucle infinito
-      if (window.location.pathname === targetPath) {
-        return;
-      }
-      window.location.assign(target);
-    });
+  // Do not DELETE cookies on a failed refresh: a different tab may have
+  // received a new session. A reauthentication page is explicitly public.
+  const target = new URL(postLogoutRedirectPath(), window.location.origin);
+  target.searchParams.set("reauth", "1");
+  if (window.location.pathname !== target.pathname) {
+    // Full navigation is intentional: discard stale protected page state.
+    window.location.assign(target.href);
+  }
 }
 
 api.interceptors.response.use(
@@ -133,19 +111,9 @@ api.interceptors.response.use(
 
     originalRequest._retried = true;
 
-    // Si ya hay un refresh en curso, reutilizar la misma promesa (evitar múltiples refreshes)
-    if (!isRefreshing) {
-      isRefreshing = true;
-      refreshPromise = doRefresh().finally(() => {
-        isRefreshing = false;
-        refreshPromise = null;
-      });
-    }
-
-    const refreshed = await refreshPromise;
-
-    if (!refreshed) {
-      redirectToLogin();
+    const renewal = await renewAfterUnauthorized();
+    if (renewal !== "ready") {
+      if (renewal === "expired") redirectToLogin();
       return Promise.reject(error);
     }
 

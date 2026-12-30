@@ -75,7 +75,7 @@ export function proxy(request: NextRequest) {
   const isSuperAdmin = pathname.startsWith("/super-admin");
   const isProfile = pathname.startsWith("/profile");
 
-  if (token && isLogin) {
+  if (token && isLogin && request.nextUrl.searchParams.get("reauth") !== "1") {
     const url = request.nextUrl.clone();
     url.pathname = panelFor(role);
     return setSecurityHeaders(NextResponse.redirect(url), nonce);

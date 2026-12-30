@@ -1,6 +1,7 @@
 "use client";
 import React, { createContext, useContext, useEffect, useState } from "react";
 import { usersApi } from "@/lib/usersApi";
+import { readSession, persistSession, clearSession } from "@/lib/client-session";
 
 type Role = "SUPER_ADMIN" | "SECRETARIA" | "PROFESOR" | "ESTUDIANTE";
 export type AuthUser = {
@@ -48,8 +49,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   // Hidratar estado de autenticación desde cookies (httpOnly) en el servidor
   useEffect(() => {
     let mounted = true;
-    fetch("/api/auth/session", { method: "GET" })
-      .then((r) => r.json())
+    if (new URLSearchParams(window.location.search).get("reauth") === "1" &&
+        ["/login", "/acceso-secretaria"].includes(window.location.pathname)) return;
+    readSession()
       .then((data) => {
         if (!mounted) return;
         if (data?.ok) {
@@ -104,11 +106,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const login = async (u: AuthUser | LoginApiUser, t: string, refreshToken?: string) => {
     // Primero las cookies httpOnly: si setUser/setToken van antes, el effect de perfil
     // puede llamar a /api/rec antes de que exista rec_token → 401 → refresh → redirect.
-    const res = await fetch("/api/auth/session", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: t, refreshToken }),
-    });
+    const res = await persistSession(t, refreshToken);
     if (!res.ok) {
       const data = (await res.json().catch(() => null)) as { message?: string } | null;
       throw new Error(
@@ -128,7 +126,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ? "/acceso-secretaria"
         : "/login";
     // Borrar cookies y navegación completa para que el proxy aplique rutas públicas
-    fetch("/api/auth/session", { method: "DELETE" })
+    clearSession()
       .catch(() => {})
       .finally(() => {
         if (typeof window !== "undefined") {
