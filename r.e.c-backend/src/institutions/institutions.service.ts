@@ -143,6 +143,7 @@ export class InstitutionsService {
             codigo: dto.codigo,
             dominio: dto.dominio,
             activa: dto.activa,
+            authVersion: dto.activa === false ? { increment: 1 } : undefined,
             maxUsers: dto.maxUsers,
           },
           select: this.institutionSelect,

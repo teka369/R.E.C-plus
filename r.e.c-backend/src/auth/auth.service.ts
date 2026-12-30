@@ -25,6 +25,7 @@ type AuthInstitution = {
   nombre: string;
   slug: string;
   activa: boolean;
+  authVersion: number;
 };
 
 type AuthUser = {
@@ -48,7 +49,7 @@ type AuthUserView = {
   email: string;
   role: string;
   institutionId: number | null;
-  institution: AuthInstitution | null;
+  institution: Omit<AuthInstitution, 'authVersion'> | null;
   mustChangePassword: boolean;
 };
 
@@ -57,6 +58,7 @@ type TokenPayload = {
   role: string;
   email: string;
   institutionId: number | null;
+  institutionAuthVersion?: number;
   mustChangePassword?: boolean;
 };
 
@@ -188,6 +190,7 @@ export class AuthService {
       role: user.role,
       email: user.email,
       institutionId: user.institutionId ?? null,
+      institutionAuthVersion: user.institution?.authVersion,
       mustChangePassword: user.mustChangePassword === true,
     };
     const accessToken = await this.issueAccessToken(accessPayload);
@@ -232,6 +235,11 @@ export class AuthService {
           );
           if (!institution.activa) {
             throw new UnauthorizedException('La institución está inactiva');
+          }
+          if (institution.authVersion !== user.institution?.authVersion) {
+            throw new UnauthorizedException(
+              'La institución cambió; vuelve a iniciar sesión',
+            );
           }
         }
         const created = await tx.authSession.create({
@@ -286,6 +294,7 @@ export class AuthService {
             nombre: true,
             slug: true,
             activa: true,
+            authVersion: true,
           },
         },
       },
@@ -365,6 +374,7 @@ export class AuthService {
             nombre: true,
             slug: true,
             activa: true,
+            authVersion: true,
           },
         },
       },

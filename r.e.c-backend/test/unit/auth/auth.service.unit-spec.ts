@@ -77,7 +77,13 @@ describe('AuthService (unit)', () => {
     password: 'hash-db',
     role: 'SECRETARIA',
     institutionId: 2,
-    institution: { id: 2, nombre: 'Colegio', slug: 'colegio', activa: true },
+    institution: {
+      id: 2,
+      nombre: 'Colegio',
+      slug: 'colegio',
+      activa: true,
+      authVersion: 0,
+    },
   };
 
   const setupTokenIssuance = () => {
@@ -100,7 +106,7 @@ describe('AuthService (unit)', () => {
       Promise.resolve(
         query.join('').includes('FROM "User"')
           ? [fakeUser]
-          : [{ id: 2, activa: true, maxUsers: 500 }],
+          : [{ id: 2, activa: true, maxUsers: 500, authVersion: 0 }],
       ),
     );
     prisma.authSession.updateMany.mockResolvedValue({ count: 1 });
@@ -137,6 +143,21 @@ describe('AuthService (unit)', () => {
         role: 'SECRETARIA',
         institutionId: 2,
       });
+    });
+
+    it('rechaza emisión si el colegio se suspendió y reactivó durante el login', async () => {
+      prisma.user.findUnique.mockResolvedValue(fakeUser);
+      compareMock.mockResolvedValue(true);
+      setupTokenIssuance();
+      prisma.$queryRaw
+        .mockResolvedValueOnce([fakeUser])
+        .mockResolvedValueOnce([
+          { id: 2, activa: true, maxUsers: 500, authVersion: 1 },
+        ]);
+      await expect(
+        service.login('ana@test.dev', 'Password!', tr),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(prisma.authSession.create).not.toHaveBeenCalled();
     });
 
     it('normaliza email con trim y toLowerCase', async () => {

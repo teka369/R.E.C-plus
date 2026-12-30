@@ -16,8 +16,8 @@ export async function lockInstitution(
   const clause =
     mode === 'shared' ? Prisma.sql`FOR SHARE` : Prisma.sql`FOR NO KEY UPDATE`;
   const [institution] = await tx.$queryRaw<
-    { id: number; maxUsers: number; activa: boolean }[]
-  >`SELECT id, "maxUsers", activa FROM "Institution" WHERE id = ${institutionId} ${clause}`;
+    { id: number; maxUsers: number; activa: boolean; authVersion: number }[]
+  >`SELECT id, "maxUsers", activa, "authVersion" FROM "Institution" WHERE id = ${institutionId} ${clause}`;
   if (!institution) throw new NotFoundException('Institución no encontrada');
   return institution;
 }

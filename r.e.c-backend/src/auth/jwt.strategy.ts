@@ -6,12 +6,14 @@ import type { Request } from 'express';
 import { extractAccessTokenFromRequest } from './jwt-from-request.util';
 import { UserRole } from '../users/dto/user-role.enum';
 import { PrismaService } from '../prisma/prisma.service';
+import { matchesInstitutionAuthVersion } from './institution-auth-version';
 
 type JwtPayload = {
   sub: number;
   role: UserRole;
   email: string;
   institutionId?: number | null;
+  institutionAuthVersion?: number;
 };
 
 @Injectable()
@@ -55,10 +57,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
           'Sesión inválida o usuario desactivado',
         );
       }
-      if (
-        user.institutionId &&
-        user.institutionId !== (payload.institutionId ?? null)
-      ) {
+      if (user.institutionId !== (payload.institutionId ?? null)) {
         throw new UnauthorizedException('Contexto de institución obsoleto');
       }
       if (String(user.role) !== String(payload.role)) {
@@ -70,10 +69,18 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       if (user.institutionId) {
         const inst = await this.prisma.institution.findUnique({
           where: { id: user.institutionId },
-          select: { activa: true },
+          select: { activa: true, authVersion: true },
         });
         if (!inst?.activa) {
           throw new UnauthorizedException('Institución desactivada');
+        }
+        if (
+          !matchesInstitutionAuthVersion(
+            inst.authVersion,
+            payload.institutionAuthVersion,
+          )
+        ) {
+          throw new UnauthorizedException('Sesión institucional revocada');
         }
       }
     }
@@ -83,6 +90,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       role: payload.role,
       email: payload.email,
       institutionId: payload.institutionId ?? null,
+      institutionAuthVersion: payload.institutionAuthVersion,
     };
   }
 }

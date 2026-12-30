@@ -6,6 +6,7 @@ import { AppModule } from '../../src/app.module';
 import { cleanTestDb } from '../helpers/db-cleanup';
 import { prismaTestClient as prisma } from '../helpers/prisma-test-client';
 import * as bcrypt from 'bcryptjs';
+import { JwtService } from '@nestjs/jwt';
 
 const TEST_PASSWORD = 'Test1234!';
 const HASHED_PASSWORD = bcrypt.hashSync(TEST_PASSWORD, 10);
@@ -85,6 +86,103 @@ describe('Auth integration', () => {
 
     const activeSessions = (userId: number) =>
       prisma.authSession.count({ where: { userId, revokedAt: null } });
+
+    // Exercise the real production JWT validation against synthetic data.
+    async function me(token: string, cookie = false) {
+      const previous = process.env.NODE_ENV;
+      process.env.NODE_ENV = 'development';
+      try {
+        const req = request(app!.getHttpServer()).get('/users/me');
+        return await (cookie
+          ? req.set('Cookie', `rec_token=${token}`)
+          : req.set('Authorization', `Bearer ${token}`));
+      } finally {
+        process.env.NODE_ENV = previous;
+      }
+    }
+
+    it('P0 access: reactivation never restores old bearer or cookie JWTs', async () => {
+      const { user, institution } = await createAuthTestData();
+      const other = await prisma.institution.create({
+        data: { nombre: 'Otro', slug: 'other-access-school' },
+      });
+      const otherUser = await prisma.user.create({
+        data: {
+          institutionId: other.id,
+          nombres: 'Otro',
+          apellidos: 'Docente',
+          email: 'other-access@test.edu',
+          password: HASHED_PASSWORD,
+          role: 'PROFESOR',
+        },
+      });
+      const old = await login(user.email);
+      const unaffected = await login(otherUser.email);
+      const adminToken = await platform();
+      const url = `/institutions/${institution.publicId}`;
+      const patch = (data: object) =>
+        request(app!.getHttpServer())
+          .patch(url)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send(data);
+      expect((await me(old.access_token)).status).toBe(200);
+      expect((await me(old.access_token, true)).status).toBe(200);
+      expect(
+        (await patch({ nombre: 'Nuevo nombre', maxUsers: 500 })).status,
+      ).toBe(200);
+      expect((await me(old.access_token)).status).toBe(200);
+      expect((await patch({ activa: false })).status).toBe(200);
+      expect((await me(old.access_token)).status).toBe(401);
+      expect((await patch({ activa: true })).status).toBe(200);
+      expect((await me(old.access_token)).status).toBe(401);
+      expect((await me(old.access_token, true)).status).toBe(401);
+      expect((await me(unaffected.access_token)).status).toBe(200);
+      expect(
+        (
+          await request(app!.getHttpServer())
+            .get('/institutions')
+            .set('Authorization', `Bearer ${adminToken}`)
+        ).status,
+      ).toBe(200);
+      const fresh = await login(user.email);
+      expect((await me(fresh.access_token)).status).toBe(200);
+      expect((await me(fresh.access_token, true)).status).toBe(200);
+    });
+
+    it('P0 access: old tenant JWT cannot authorize a detached user', async () => {
+      const { user } = await createAuthTestData();
+      const old = await login(user.email);
+      expect((await me(old.access_token)).status).toBe(200);
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { institutionId: null },
+      });
+      expect((await me(old.access_token)).status).toBe(401);
+    });
+
+    it('P0 access: legacy JWT without version works only before first suspension', async () => {
+      const { user, institution } = await createAuthTestData();
+      const jwt = app!.get(JwtService);
+      const legacy = await jwt.signAsync(
+        {
+          sub: user.id,
+          role: user.role,
+          email: user.email,
+          institutionId: institution.id,
+        },
+        { issuer: process.env.JWT_ISSUER, audience: process.env.JWT_AUDIENCE },
+      );
+      const adminToken = await platform();
+      const patch = (activa: boolean) =>
+        request(app!.getHttpServer())
+          .patch(`/institutions/${institution.publicId}`)
+          .set('Authorization', `Bearer ${adminToken}`)
+          .send({ activa });
+      expect((await me(legacy)).status).toBe(200);
+      expect((await patch(false)).status).toBe(200);
+      expect((await patch(true)).status).toBe(200);
+      expect((await me(legacy)).status).toBe(401);
+    });
 
     it('P0 sesión: refresh simultáneo solo puede crear un sucesor', async () => {
       const { user } = await createAuthTestData();

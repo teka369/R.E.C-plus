@@ -24,6 +24,7 @@ const baseUser = {
     nombre: 'Colegio Test',
     slug: 'colegio-test',
     activa: true,
+    authVersion: 0,
   },
 };
 
@@ -73,7 +74,7 @@ describe('AuthService', () => {
       Promise.resolve(
         query.join('').includes('FROM "User"')
           ? [baseUser]
-          : [{ id: 10, activa: true, maxUsers: 500 }],
+          : [{ id: 10, activa: true, maxUsers: 500, authVersion: 0 }],
       ),
     );
     jwt = makeJwt();

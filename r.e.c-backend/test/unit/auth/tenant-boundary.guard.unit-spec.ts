@@ -15,7 +15,7 @@ describe('TenantBoundaryGuard', () => {
 
   const mockPrisma = {
     institution: {
-      findUnique: jest.fn().mockResolvedValue({ activa: true }),
+      findUnique: jest.fn().mockResolvedValue({ activa: true, authVersion: 0 }),
     },
   };
 
@@ -27,7 +27,10 @@ describe('TenantBoundaryGuard', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockPrisma.institution.findUnique.mockResolvedValue({ activa: true });
+    mockPrisma.institution.findUnique.mockResolvedValue({
+      activa: true,
+      authVersion: 0,
+    });
   });
 
   function buildContext(
@@ -35,6 +38,7 @@ describe('TenantBoundaryGuard', () => {
       userId: number;
       role: UserRole;
       institutionId?: number | null;
+      institutionAuthVersion?: number;
     },
     requestOverrides?: {
       params?: Record<string, unknown>;
@@ -100,7 +104,10 @@ describe('TenantBoundaryGuard', () => {
   });
 
   it('debe rechazar si la institución está inactiva', async () => {
-    mockPrisma.institution.findUnique.mockResolvedValue({ activa: false });
+    mockPrisma.institution.findUnique.mockResolvedValue({
+      activa: false,
+      authVersion: 1,
+    });
     await expect(
       guard.canActivate(
         buildContext({
@@ -112,6 +119,23 @@ describe('TenantBoundaryGuard', () => {
     ).rejects.toThrow(UnauthorizedException);
   });
 
+  it('rechaza epoch anterior y acepta el actual aunque el colegio esté activo', async () => {
+    mockPrisma.institution.findUnique.mockResolvedValue({
+      activa: true,
+      authVersion: 2,
+    });
+    const actor = { userId: 5, role: UserRole.PROFESOR, institutionId: 10 };
+    await expect(guard.canActivate(buildContext(actor))).rejects.toThrow(
+      UnauthorizedException,
+    );
+    await expect(
+      guard.canActivate(buildContext({ ...actor, institutionAuthVersion: 1 })),
+    ).rejects.toThrow(UnauthorizedException);
+    await expect(
+      guard.canActivate(buildContext({ ...actor, institutionAuthVersion: 2 })),
+    ).resolves.toBe(true);
+  });
+
   it('consulta de nuevo el estado de la institución para cada solicitud', async () => {
     const context = buildContext({
       userId: 5,
@@ -119,8 +143,8 @@ describe('TenantBoundaryGuard', () => {
       institutionId: 10,
     });
     mockPrisma.institution.findUnique
-      .mockResolvedValueOnce({ activa: true })
-      .mockResolvedValueOnce({ activa: false });
+      .mockResolvedValueOnce({ activa: true, authVersion: 0 })
+      .mockResolvedValueOnce({ activa: false, authVersion: 1 });
     await expect(guard.canActivate(context)).resolves.toBe(true);
     await expect(guard.canActivate(context)).rejects.toThrow(
       UnauthorizedException,

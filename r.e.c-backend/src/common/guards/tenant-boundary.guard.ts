@@ -10,12 +10,14 @@ import { UserRole } from '../../users/dto/user-role.enum';
 import { AppLoggerService } from '../../logger/logger.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { Request } from 'express';
+import { matchesInstitutionAuthVersion } from '../../auth/institution-auth-version';
 import { extractAccessTokenFromRequest } from '../../auth/jwt-from-request.util';
 
 type Actor = {
   userId: number;
   role: UserRole;
   institutionId?: number | null;
+  institutionAuthVersion?: number;
 };
 
 type RequestWithActor = {
@@ -81,25 +83,38 @@ export class TenantBoundaryGuard implements CanActivate {
         sub: number;
         role: UserRole;
         institutionId?: number | null;
+        institutionAuthVersion?: number;
       }>(token);
       return {
         userId: payload.sub,
         role: payload.role,
         institutionId: payload.institutionId ?? null,
+        institutionAuthVersion: payload.institutionAuthVersion,
       };
     } catch {
       return undefined;
     }
   }
 
-  // Una decisión de acceso no debe depender de un estado cacheado.
-  // La consulta por clave primaria sólo recupera la columna necesaria.
-  private async isInstitutionActive(institutionId: number): Promise<boolean> {
+  // Fresh primary-key lookup; no cached authorization state.
+  private async assertInstitutionAccess(actor: Actor, institutionId: number) {
     const inst = await this.prisma.institution.findUnique({
       where: { id: institutionId },
-      select: { activa: true },
+      select: { activa: true, authVersion: true },
     });
-    return inst?.activa ?? false;
+    if (!inst?.activa) {
+      throw new UnauthorizedException(
+        'La institución ha sido desactivada. Tu sesión ha finalizado.',
+      );
+    }
+    if (
+      !matchesInstitutionAuthVersion(
+        inst.authVersion,
+        actor.institutionAuthVersion,
+      )
+    ) {
+      throw new UnauthorizedException('Sesión institucional revocada');
+    }
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -112,6 +127,9 @@ export class TenantBoundaryGuard implements CanActivate {
     }
 
     if (actor.role === UserRole.SUPER_ADMIN) {
+      if (actor.institutionId != null) {
+        await this.assertInstitutionAccess(actor, actor.institutionId);
+      }
       return true;
     }
 
@@ -121,13 +139,7 @@ export class TenantBoundaryGuard implements CanActivate {
       );
     }
 
-    // Verificar que la institución siga activa en CADA request
-    const active = await this.isInstitutionActive(actor.institutionId);
-    if (!active) {
-      throw new UnauthorizedException(
-        'La institución ha sido desactivada. Tu sesión ha finalizado.',
-      );
-    }
+    await this.assertInstitutionAccess(actor, actor.institutionId);
 
     const requestedInstitutionIds =
       this.collectRequestedInstitutionIds(request);

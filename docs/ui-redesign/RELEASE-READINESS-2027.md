@@ -1073,3 +1073,126 @@ sólo mitiga cambio observado, no es barrera de seguridad.
 Probar más navegadores/dispositivos reales más adelante.
 Después, Materiales con duplicación/lint y UI funcional.
 Sin merge ni deploy. NO-GO.
+
+## 2026-12-30 00:23 COT — Ciclo 13, P0 revocación HTTP por institución
+
+Base: 40f0ce015da497471702de615bf642d7d9bd059d; main
+3319d7bdb79add0dcc304a3772beaa035d2151fa intacta. CI #113
+del ciclo previo: guards, backend lint, unitarias, integración y
+E2E exitosos (60 Playwright, 4 Nest E2E); lint frontend sigue
+pendiente, no es release verde.
+
+### Evidencia y decisión
+
+Tres regresiones HTTP nuevas, ejecutadas con PostgreSQL 15
+desechable y JWT real; en GET /users/me se activa explícitamente
+la rama de validación de JWT usada fuera de NODE_ENV=test.
+Antes: 3/3 fallaban: token anterior de colegio suspendido y
+reactivado devolvía 200, JWT legacy sin versión también 200;
+usuario desvinculado (institutionId null) llegaba al servicio
+y devolvía 400 en lugar de rechazo de identidad 401. No afirmar
+que ese último caso permitió leer datos. Después: 3/3 verdes.
+Verificación adicional: cookies y Bearer, edición nombre/cupo sin
+revocación, otra institución y administrador global no afectados,
+nuevo login después de reactivación válido.
+
+- `Institution.authVersion` entero monotónico, inicialmente 0.
+  Suspender incrementa la versión en la misma transacción que
+  cambia activa y revoca refresh, por el lock institucional
+  existente; reactivar no reinicia el contador. Repetir suspensión
+  también lo aumenta (reparación segura). No depender de
+  updatedAt, caché, Redis ni del reloj/segundo de emisión.
+- Auth firma versión del snapshot y comprueba de nuevo bajo lock
+  compartido, incluso si suspendieron y reactivaron mientras se
+  calculaba el hash. La versión no cambia el contrato de user.
+- Guard global y Passport comparten comparación estricta;
+  agregan una columna al lookup existente, sin nuevo round trip.
+  Passport compara tenant incluso null. SUPER_ADMIN global
+  conserva acceso a administración; si tiene colegio asociado,
+  está sujeto a estado/versión de ese colegio.
+- Compatibility: claim ausente se acepta sólo con versión 0;
+  no coerce strings/null. Tokens legacy de colegios que estaban
+  activos al migrar se conservan hasta expirar o suspender. No
+  hay historial suficiente para detectar una suspensión/reactivación
+  anterior a la migración de un colegio actualmente activo.
+- Migración aditiva, 47→48; comprobada en PostgreSQL local desde
+  esquema previo poblado: escuela activa conservó datos/estado,
+  versión 0; escuela inactiva conservó datos/estado, versión 1;
+  migraciones desde cero también exitosas (48). Guard E2E con
+  ambas URLs locales y flag antes de migrar. No tocar producción.
+  No revertir el esquema mientras el código nuevo use la columna.
+  En caso de fallo, preferir corrección hacia adelante; volver al
+  backend antiguo elimina la barrera de versión, requiere plan de
+  revocación/expiración de JWT antes de restaurar servicio.
+  Para instalaciones múltiples, aplicar migración primero y
+  evitar backend antiguo sirviendo tráfico durante la transición.
+- Sin medida de p95 ni claim de revocación absoluta: sockets
+  abiertos o nuevas conexiones por gateways todavía sólo verifican
+  firma y no authVersion; peticiones HTTP ya autorizadas en curso
+  no se cancelan retroactivamente. Test bypass de Passport para
+  fixtures históricos sigue pendiente de eliminar con ajuste
+  de fixtures, no se ha ampliado.
+
+### Investigación funcional diaria 30 dic — Secretaría y plataforma
+
+Fuentes primarias consultadas:
+- Colegio Parroquial Juan Pablo II:
+  https://coljuanpabloii.edu.co/secretaria-academica/
+  — funciones de registros reglamentarios, matrícula, notas,
+  recuperaciones, asistencia, listas, certificados, reportes.
+- Colegio del Santo Ángel Bogotá:
+  https://www.colegiodelsantoangel.edu.co/secretaria-academica/
+  — trámites de matrícula, constancias, certificados y SIMAT;
+  proceso particular del colegio, no regla universal de pagos.
+- Ministerio de Educación, SIMAT:
+  https://www.modernizacionsecretarias.gov.co/index.php/componentes/procesos/22-sistemas-de-informacion/69-matriculas?tmpl=component
+  — registro, actualización, traslado e informes para matrícula
+  oficial; REC no debe presentarse como sustituto ni afirmar
+  integración oficial sin verificar autorización/interfaz.
+- Ley 115 de 1994, art. 95:
+  https://www.mineducacion.gov.co/1621/articles-85906_archivo_pdf.pdf
+  — matrícula formaliza vínculo; pueden establecerse renovaciones.
+
+Contraste real: rutas Secretaría estudiantes, docentes, masivo,
+promociones, académico y recuperaciones; registro masivo descarga
+errores CSV/XLSX, académico cierra matrícula anterior y crea nueva
+en promoción. No hay controlador de certificados ni ruta dedicada
+de Secretaría encontrada, `/vs/q10` ya comunica que boletines y
+certificados no están activos. No inventar certificación ni
+prometer SIMAT. **P1 alta**: conservar y corregir inscripción,
+promoción/historial y listas; evaluar exportaciones autorizadas
+con campos mínimos, y un flujo de solicitud/expedición de
+constancias y certificados auditados, con identidad/rol y reglas
+configurables de institución, sin acceso a datos de menores desde
+plataforma. Antes de implementarlo, comprobar datos faltantes,
+validación documental, firma/aprobación institucional y volumen;
+no asumir pago obligatorio. Priorizar flujo de secretaría y
+reportes operativos sobre ligas/adorno por evidencia de uso.
+No agregar funcionalidad de certificados hasta diseñar el flujo,
+validar datos y probar trazabilidad. Mantener superadmin para
+estado, cupos, soporte y salud de colegio, no gestión académica.
+
+### Verificación y próximos riesgos
+
+- 599/599 unitarias (37 suites, 11.9 s; +2: carrera de
+  snapshot de login y epoch de guard). Spec histórico auth 18/18.
+- 160/160 integración real (10 suites, 317.9 s; +3 regresiones).
+  Preparación local con `E2E_DATABASE=1` y guardia de ambas URLs;
+  test HTTP real con validación de Passport fuera del bypass.
+- Lint backend sin errores/avisos (0), build Nest/Prisma exit 0
+  después de retirar configuración temporal usada sólo para
+  reproducir migración anterior; ningún cambio de config de build.
+- 60/60 Playwright locales, fixture oficial sobre base recién
+  migrada, Chromium alternativo y vídeo off sólo local, 3.2 min.
+  Permanece aviso de hidratación botón dentro de botón en
+  StudentSubjectCard/InfoTooltip. CI frontend previo 39 errores,
+  55 avisos, sin alterar lint. Sin merge/despliegue. NO-GO.
+
+Siguiente P0: reproducir sockets /app y /recovery con JWT antiguo,
+conexión ya abierta tras suspensión/reactivación, exp/role/tenant
+y emisiones entrantes/salientes. Validar identidad con fuente
+PostgreSQL y diseñar revocación multiinstancia sin depender de
+Redis caído ni polling costoso; medir y distinguir protección
+handshake vs sesiones abiertas. También guard antes de TRUNCATE
+integración y logout BFF/backend, refresh malformado; intercalar
+refactor frontend Materiales y aviso de botón anidado.
