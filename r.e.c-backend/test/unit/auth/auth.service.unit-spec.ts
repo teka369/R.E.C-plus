@@ -9,6 +9,10 @@ import {
   type AuthTokensResponse,
 } from '../../../src/auth/auth.service';
 import { hashPasswordResetToken } from '../../../src/auth/password-reset-token.util';
+import { hashRefreshToken } from '../../../src/auth/refresh-token-hash.util';
+const JTI = 'b534a9f0-9a3a-4b36-8177-1138201ab344';
+const GHOST_JTI = 'b534a9f0-9a3a-4b36-8177-1138201ab345';
+const expires = () => Math.floor(Date.now() / 1000) + 3600;
 
 jest.mock('bcryptjs', () => ({
   compare: jest.fn(),
@@ -32,6 +36,7 @@ describe('AuthService (unit)', () => {
     },
     $transaction: jest.fn(),
     $queryRaw: jest.fn(),
+    $executeRaw: jest.fn(),
   };
 
   const jwt = {
@@ -91,7 +96,6 @@ describe('AuthService (unit)', () => {
       .mockResolvedValueOnce('access-token-1')
       .mockResolvedValueOnce('refresh-token-1');
     jwt.decode.mockReturnValue({ exp: Math.floor(Date.now() / 1000) + 3600 });
-    hashMock.mockResolvedValue('refresh-hash-1');
     prisma.authSession.create.mockResolvedValue({ id: 999 });
   };
 
@@ -264,8 +268,8 @@ describe('AuthService (unit)', () => {
     const oldSession = {
       id: 50,
       userId: 10,
-      jti: 'old-jti',
-      tokenHash: 'old-hash',
+      jti: JTI,
+      tokenHash: '$2b$10$' + 'A'.repeat(53),
       revokedAt: null,
       expiresAt: new Date(Date.now() + 60_000),
     };
@@ -274,7 +278,8 @@ describe('AuthService (unit)', () => {
       jwt.verifyAsync.mockResolvedValue({
         sub: 10,
         type: 'refresh',
-        jti: 'old-jti',
+        jti: JTI,
+        exp: expires(),
       });
       prisma.authSession.findUnique.mockResolvedValueOnce(oldSession);
       compareMock.mockResolvedValue(true);
@@ -285,12 +290,14 @@ describe('AuthService (unit)', () => {
       jwt.decode.mockReturnValue({
         exp: Math.floor(Date.now() / 1000) + 3600,
       });
-      hashMock.mockResolvedValue('refresh-hash-2');
 
       const result = await service.refresh('old-refresh-token');
 
       expect(result.access_token).toBe('access-token-2');
       expect(result.refresh_token).toBe('new-refresh-token');
+      expect(prisma.authSession.create.mock.calls[0][0].data.tokenHash).toBe(
+        hashRefreshToken('new-refresh-token'),
+      );
       expect(prisma.authSession.updateMany).toHaveBeenCalled();
       const updateCall = prisma.authSession.updateMany.mock.calls[0][0];
       expect(updateCall.where.id).toBe(50);
@@ -325,7 +332,8 @@ describe('AuthService (unit)', () => {
       jwt.verifyAsync.mockResolvedValue({
         sub: 10,
         type: 'refresh',
-        jti: 'ghost-jti',
+        jti: GHOST_JTI,
+        exp: expires(),
       });
       prisma.authSession.findUnique.mockResolvedValue(null);
 
@@ -338,7 +346,8 @@ describe('AuthService (unit)', () => {
       jwt.verifyAsync.mockResolvedValue({
         sub: 999,
         type: 'refresh',
-        jti: 'old-jti',
+        jti: JTI,
+        exp: expires(),
       });
       prisma.authSession.findUnique.mockResolvedValue(oldSession);
 
@@ -351,7 +360,8 @@ describe('AuthService (unit)', () => {
       jwt.verifyAsync.mockResolvedValue({
         sub: 10,
         type: 'refresh',
-        jti: 'old-jti',
+        jti: JTI,
+        exp: expires(),
       });
       prisma.authSession.findUnique.mockResolvedValue({
         ...oldSession,
@@ -367,7 +377,8 @@ describe('AuthService (unit)', () => {
       jwt.verifyAsync.mockResolvedValue({
         sub: 10,
         type: 'refresh',
-        jti: 'old-jti',
+        jti: JTI,
+        exp: expires(),
       });
       prisma.authSession.findUnique.mockResolvedValue({
         ...oldSession,
@@ -383,7 +394,8 @@ describe('AuthService (unit)', () => {
       jwt.verifyAsync.mockResolvedValue({
         sub: 10,
         type: 'refresh',
-        jti: 'old-jti',
+        jti: JTI,
+        exp: expires(),
       });
       prisma.authSession.findUnique.mockResolvedValue(oldSession);
       compareMock.mockResolvedValue(false);
@@ -397,7 +409,8 @@ describe('AuthService (unit)', () => {
       jwt.verifyAsync.mockResolvedValue({
         sub: 10,
         type: 'refresh',
-        jti: 'old-jti',
+        jti: JTI,
+        exp: expires(),
       });
       prisma.authSession.findUnique.mockResolvedValue(oldSession);
       compareMock.mockResolvedValue(true);
@@ -412,65 +425,78 @@ describe('AuthService (unit)', () => {
   // ─── logout ────────────────────────────────────────────────────────────
 
   describe('logout', () => {
-    it('revoca la sesión activa del refresh token', async () => {
+    const token = 'old-refresh-token';
+    const session = { id: 50, userId: 10, tokenHash: hashRefreshToken(token) };
+    beforeEach(() => {
       jwt.verifyAsync.mockResolvedValue({
         sub: 10,
         type: 'refresh',
-        jti: 'old-jti',
+        jti: JTI,
+        exp: expires(),
       });
-      prisma.authSession.findUnique.mockResolvedValue({
-        id: 50,
-        userId: 10,
-        jti: 'old-jti',
-        revokedAt: null,
-        expiresAt: new Date(Date.now() + 60_000),
-      });
+      prisma.authSession.findUnique.mockResolvedValue(session);
+    });
 
-      await service.logout('old-refresh-token');
-
-      expect(prisma.authSession.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 50 },
-          data: expect.objectContaining({ revokedAt: expect.any(Date) }),
-        }),
+    it('revoca la cadena bajo el bloqueo de usuario', async () => {
+      await service.logout(token);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$queryRaw.mock.calls[0][0].join('')).toContain(
+        'FOR NO KEY UPDATE',
       );
+      expect(prisma.$executeRaw.mock.calls[0][0].join('')).toContain(
+        'WITH RECURSIVE chain',
+      );
+      expect(prisma.$executeRaw.mock.calls[0].slice(1)).toEqual([
+        50, 10, 10, 10,
+      ]);
     });
 
     it('no hace update si la sesión no existe', async () => {
-      jwt.verifyAsync.mockResolvedValue({
-        sub: 10,
-        type: 'refresh',
-        jti: 'ghost',
-      });
       prisma.authSession.findUnique.mockResolvedValue(null);
-
-      await service.logout('token');
-
-      expect(prisma.authSession.update).not.toHaveBeenCalled();
+      await service.logout(token);
+      expect(prisma.$executeRaw).not.toHaveBeenCalled();
     });
 
-    it('no hace update si la sesión ya estaba revocada', async () => {
-      jwt.verifyAsync.mockResolvedValue({
-        sub: 10,
-        type: 'refresh',
-        jti: 'old-jti',
+    it('rechaza identidad incorrecta o token diferente al almacenado', async () => {
+      prisma.authSession.findUnique.mockResolvedValueOnce({
+        ...session,
+        userId: 11,
       });
-      prisma.authSession.findUnique.mockResolvedValue({
-        id: 50,
-        revokedAt: new Date(),
-      });
-
-      await service.logout('token');
-
-      expect(prisma.authSession.update).not.toHaveBeenCalled();
-    });
-
-    it('lanza si el token es inválido (sin jti)', async () => {
-      jwt.verifyAsync.mockResolvedValue({ sub: 10, type: 'refresh' });
-
-      await expect(service.logout('bad-token')).rejects.toThrow(
+      await expect(service.logout(token)).rejects.toThrow(
         UnauthorizedException,
       );
+      await expect(service.logout('wrong-token')).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(prisma.$executeRaw).not.toHaveBeenCalled();
+    });
+
+    it('JWT malformado o expira: 401 antes de consultar DB', async () => {
+      jwt.verifyAsync.mockRejectedValue(new Error('invalid JWT'));
+      await expect(service.logout(token)).rejects.toThrow(
+        UnauthorizedException,
+      );
+      await expect(service.refresh(token)).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(prisma.authSession.findUnique).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { sub: 0, type: 'refresh', jti: JTI, exp: expires() },
+      { sub: '10', type: 'refresh', jti: JTI, exp: expires() },
+      { sub: 10, type: 'access', jti: JTI, exp: expires() },
+      { sub: 10, type: 'refresh', jti: JTI },
+      { sub: 10, type: 'refresh', jti: 'invalid', exp: expires() },
+    ])('rechaza claims incorrectos sin consultar DB: %j', async (payload) => {
+      jwt.verifyAsync.mockResolvedValue(payload);
+      await expect(service.logout(token)).rejects.toThrow(
+        UnauthorizedException,
+      );
+      await expect(service.refresh(token)).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(prisma.authSession.findUnique).not.toHaveBeenCalled();
     });
   });
 

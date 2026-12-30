@@ -19,6 +19,10 @@ import {
 } from './password-reset-token.util';
 import type { StringValue } from 'ms';
 import { LoginAttemptsService } from './login-attempts.service';
+import {
+  hashRefreshToken,
+  matchesRefreshToken,
+} from './refresh-token-hash.util';
 
 type AuthInstitution = {
   id: number;
@@ -154,7 +158,7 @@ export class AuthService {
       refreshToken,
       jti,
       expiresAt: new Date(decoded.exp * 1000),
-      tokenHash: await bcrypt.hash(refreshToken, 10),
+      tokenHash: hashRefreshToken(refreshToken),
     };
   }
 
@@ -336,14 +340,37 @@ export class AuthService {
     }
   }
 
-  async refresh(refreshToken: string): Promise<AuthTokensResponse> {
-    const payload = await this.jwt.verifyAsync<RefreshPayload>(refreshToken, {
-      secret: this.getRefreshSecret(),
-    });
-
-    if (payload.type !== 'refresh' || !payload.jti || !payload.sub) {
-      throw new UnauthorizedException('Token de refresh inválido');
+  private async verifyRefreshToken(token: string): Promise<RefreshPayload> {
+    let payload: Record<string, unknown>;
+    try {
+      payload = await this.jwt.verifyAsync<Record<string, unknown>>(token, {
+        secret: this.getRefreshSecret(),
+        algorithms: ['HS256'],
+      });
+    } catch {
+      throw new UnauthorizedException('Token de refresh inválido o expirado');
     }
+    if (
+      !payload ||
+      payload.type !== 'refresh' ||
+      typeof payload.sub !== 'number' ||
+      !Number.isSafeInteger(payload.sub) ||
+      payload.sub <= 0 ||
+      typeof payload.jti !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        payload.jti,
+      ) ||
+      typeof payload.exp !== 'number' ||
+      !Number.isSafeInteger(payload.exp) ||
+      payload.exp <= Math.floor(Date.now() / 1000)
+    ) {
+      throw new UnauthorizedException('Token de refresh inválido o expirado');
+    }
+    return { sub: payload.sub, type: 'refresh', jti: payload.jti };
+  }
+
+  async refresh(refreshToken: string): Promise<AuthTokensResponse> {
+    const payload = await this.verifyRefreshToken(refreshToken);
 
     const session = await this.prisma.authSession.findUnique({
       where: { jti: payload.jti },
@@ -360,7 +387,7 @@ export class AuthService {
     if (session.expiresAt.getTime() <= Date.now()) {
       throw new UnauthorizedException('Sesión expirada');
     }
-    const matches = await bcrypt.compare(refreshToken, session.tokenHash);
+    const matches = await matchesRefreshToken(refreshToken, session.tokenHash);
     if (!matches) {
       throw new UnauthorizedException('Sesión inválida');
     }
@@ -399,27 +426,46 @@ export class AuthService {
   }
 
   async logout(refreshToken: string): Promise<void> {
-    const payload = await this.jwt.verifyAsync<RefreshPayload>(refreshToken, {
-      secret: this.getRefreshSecret(),
-    });
-
-    if (!payload.jti) {
-      throw new UnauthorizedException('Token de refresh inválido');
-    }
-
+    const payload = await this.verifyRefreshToken(refreshToken);
     const session = await this.prisma.authSession.findUnique({
       where: { jti: payload.jti },
+      select: { id: true, userId: true, tokenHash: true },
     });
-    if (!session) {
-      return;
+    // A valid signed token for an already removed session is idempotent.
+    if (!session) return;
+    if (
+      session.userId !== payload.sub ||
+      !(await matchesRefreshToken(refreshToken, session.tokenHash))
+    ) {
+      throw new UnauthorizedException('Sesión inválida');
     }
 
-    if (!session.revokedAt) {
-      await this.prisma.authSession.update({
-        where: { id: session.id },
-        data: { revokedAt: new Date() },
-      });
-    }
+    // Same lock order as issuance: user row before AuthSession writes.
+    // A refresh that won the lock already linked its successor; a refresh
+    // that loses the lock fails the revokedAt compare-and-set. Traverse
+    // only the forward rotation chain, never another device or another user.
+    await this.prisma.$transaction(
+      async (tx) => {
+        const [owner] = await tx.$queryRaw<
+          { id: number }[]
+        >`SELECT id FROM "User"
+        WHERE id = ${payload.sub} FOR NO KEY UPDATE`;
+        if (!owner) return;
+        await tx.$executeRaw`
+        WITH RECURSIVE chain(id, "replacedById") AS (
+          SELECT id, "replacedById" FROM "AuthSession"
+          WHERE id = ${session.id} AND "userId" = ${payload.sub}
+          UNION
+          SELECT next.id, next."replacedById"
+          FROM "AuthSession" next JOIN chain ON next.id = chain."replacedById"
+          WHERE next."userId" = ${payload.sub}
+        )
+        UPDATE "AuthSession" SET "revokedAt" = NOW(), "updatedAt" = NOW()
+        WHERE "userId" = ${payload.sub} AND "revokedAt" IS NULL
+          AND id IN (SELECT id FROM chain)`;
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
   }
 
   /**

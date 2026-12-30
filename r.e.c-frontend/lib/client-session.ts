@@ -54,12 +54,29 @@ export function persistSession(token: string, refreshToken?: string) {
   }), 12_000));
 }
 
-export function clearSession() {
-  return withSessionLock(() => withTimeout(signal => fetch("/api/auth/session", {
-    method: "DELETE",
-    credentials: "same-origin",
-    signal,
-  }), 12_000));
+export type LogoutResult = "closed" | "local-only" | "changed" | "unavailable";
+
+export async function clearSession(expectedRevision?: string | null): Promise<LogoutResult> {
+  try {
+    // Capture the displayed login before waiting for a concurrent refresh or
+    // login. The BFF compares the stable family, not the rotated version.
+    const revision = expectedRevision ?? (await inspect()).revision;
+    return await withSessionLock(async () => {
+      const response = await withTimeout(signal => fetch("/api/auth/session", {
+        method: "DELETE",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: revision ? { "X-Rec-Session-Revision": revision } : {},
+        signal,
+      }), 12_000);
+      const result = await response.json().catch(() => null);
+      if (response.status === 409 && result?.changed) return "changed";
+      if (result?.localCleared === true) return response.ok ? "closed" : "local-only";
+      return "unavailable";
+    });
+  } catch {
+    return "unavailable";
+  }
 }
 
 async function inspect(socket = false): Promise<SessionState> {

@@ -1,7 +1,7 @@
 "use client";
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useEffect, useState, useRef, useCallback } from "react";
 import { usersApi } from "@/lib/usersApi";
-import { readSession, persistSession, clearSession } from "@/lib/client-session";
+import { readSession, persistSession, clearSession, type LogoutResult } from "@/lib/client-session";
 
 type Role = "SUPER_ADMIN" | "SECRETARIA" | "PROFESOR" | "ESTUDIANTE";
 export type AuthUser = {
@@ -45,6 +45,11 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [token, setToken] = useState<string | null>(null);
+  const revision = useRef<string | null>(null);
+  const logoutStarted = useRef(false);
+  const logoutInFlight = useRef(false);
+  const logoutTarget = useRef("/login");
+  const [logoutStatus, setLogoutStatus] = useState<"pending" | LogoutResult | null>(null);
 
   // Hidratar estado de autenticación desde cookies (httpOnly) en el servidor
   useEffect(() => {
@@ -53,8 +58,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ["/login", "/acceso-secretaria"].includes(window.location.pathname)) return;
     readSession()
       .then((data) => {
-        if (!mounted) return;
+        if (!mounted || logoutStarted.current) return;
         if (data?.ok) {
+          revision.current = data.revision ?? null;
           setToken((prev) => prev ?? "cookie");
           if (data?.userId && data?.role) {
             setUser((prev) => {
@@ -113,31 +119,69 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         typeof data?.message === "string" ? data.message : "No se pudo establecer la sesión",
       );
     }
+    if (logoutStarted.current) return;
+    revision.current = res.headers.get("X-Rec-Session-Revision");
     setUser(toAuthUser(u));
     setToken(t);
   };
 
-  const logout = () => {
-    const prevRole = user?.role;
+  const logout = useCallback(() => {
+    if (logoutInFlight.current) return;
+    if (!logoutStarted.current) {
+      const path = window.location.pathname;
+      logoutTarget.current =
+        user?.role === "SECRETARIA" || user?.role === "SUPER_ADMIN" ||
+        path.startsWith("/secretaria") || path.startsWith("/super-admin")
+          ? "/acceso-secretaria" : "/login";
+    }
+    logoutStarted.current = true;
+    logoutInFlight.current = true;
     setUser(null);
     setToken(null);
-    const target =
-      prevRole === "SECRETARIA" || prevRole === "SUPER_ADMIN"
-        ? "/acceso-secretaria"
-        : "/login";
-    // Borrar cookies y navegación completa para que el proxy aplique rutas públicas
-    clearSession()
-      .catch(() => {})
-      .finally(() => {
-        if (typeof window !== "undefined") {
-          window.location.assign(target);
-        }
-      });
-  };
+    setLogoutStatus("pending");
+    // Remove the protected UI immediately, then report the outcome honestly.
+    // Do not navigate back to a still-authenticated dashboard on network error.
+    clearSession(revision.current).then((result) => {
+      if (result === "closed") {
+        window.location.replace(logoutTarget.current);
+      } else {
+        setLogoutStatus(result);
+      }
+    }).finally(() => {
+      logoutInFlight.current = false;
+    });
+  }, [user?.role]);
 
   const value: AuthContextType = { user, token, login, logout };
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {logoutStatus ? (
+        <main className="flex min-h-dvh items-center justify-center bg-rec-bg-base p-4">
+          <section aria-labelledby="logout-title" className="w-full max-w-md rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-6 shadow-sm">
+            <h1 id="logout-title" className="text-xl font-bold text-rec-text-primary">
+              {logoutStatus === "pending" ? "Cerrando sesión…" :
+                logoutStatus === "local-only" ? "Sesión cerrada en este navegador" :
+                logoutStatus === "changed" ? "La sesión cambió en otra pestaña" : "No se pudo cerrar la sesión"}
+            </h1>
+            <p className="mt-3 text-sm text-rec-text-secondary" role={logoutStatus === "pending" ? "status" : "alert"}>
+              {logoutStatus === "pending" ? "Un momento, estamos cerrando tu sesión de forma segura." :
+                logoutStatus === "local-only" ? "El acceso local se eliminó, pero el servidor no confirmó la revocación. Si sospechas que tus credenciales están expuestas, contacta a tu institución." :
+                logoutStatus === "changed" ? "No se cerró la nueva sesión. Puedes volver al inicio para comprobar la cuenta activa." :
+                "No pudimos confirmar que se eliminaron tus credenciales. Reintenta antes de dejar este dispositivo."}
+            </p>
+            {logoutStatus !== "pending" && (
+              <button type="button" onClick={logoutStatus === "unavailable" ? logout :
+                () => window.location.replace(logoutStatus === "changed" ? "/" : logoutTarget.current)}
+                className="rec-btn-primary mt-5 min-h-11 w-full rounded-lg px-4 py-2 text-sm font-semibold">
+                {logoutStatus === "unavailable" ? "Reintentar cierre de sesión" : "Continuar"}
+              </button>
+            )}
+          </section>
+        </main>
+      ) : children}
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuthContext() {

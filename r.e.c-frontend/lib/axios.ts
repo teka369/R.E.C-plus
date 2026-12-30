@@ -23,6 +23,7 @@ const PUBLIC_AUTH_PATH_PREFIXES = [
   "/login",
   "/forgot-password",
   "/reset-password",
+  "/logout",
   "/acceso-secretaria",
 ] as const;
 

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { verifyAccessToken } from "@/lib/server/verify-access-token";
 import { clearSessionCookies, setSessionCookies, sessionRevision } from "@/lib/server/session-cookies";
+import { getUpstreamBaseUrl } from "@/lib/server/upstream";
+import { applyRateLimitVisitorCookie, buildRateLimitForwardHeaders } from "@/lib/server/rate-limit-forward";
 
 const isDev = process.env.NODE_ENV === "development";
 
@@ -44,18 +46,56 @@ export async function POST(req: Request) {
       );
     }
 
-    const res = NextResponse.json({ ok: true });
+    const res = NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
     const refreshToken = typeof body?.refreshToken === "string" ? body.refreshToken.trim() : "";
-    setSessionCookies(res, verified, token, refreshToken || undefined);
+    const revision = setSessionCookies(res, verified, token, refreshToken || undefined);
+    res.headers.set("X-Rec-Session-Revision", revision);
     return res;
   } catch {
     return NextResponse.json({ ok: false, message: "payload inválido" }, { status: 400 });
   }
 }
 
-export async function DELETE() {
-  const res = NextResponse.json({ ok: true });
+export async function DELETE(req: NextRequest) {
+  const store = await cookies();
+  const headers = { "Cache-Control": "no-store" };
+  // A tab may still show one account while a different account has signed
+  // in in another tab. Only the original login family may be closed.
+  const expected = req.headers.get("X-Rec-Session-Revision");
+  const current = sessionRevision(store.get("rec_session_rev")?.value);
+  if (expected && (!sessionRevision(expected) ||
+      expected.split(".")[0] !== current?.split(".")[0])) {
+    return NextResponse.json({ ok: false, changed: true }, { status: 409, headers });
+  }
+
+  const refreshToken = store.get("rec_refresh")?.value;
+  const { headers: rlHeaders, setVisitorCookie } = buildRateLimitForwardHeaders(req, store);
+  let revocation: "confirmed" | "not-needed" | "invalid" | "unconfirmed" = "not-needed";
+  if (refreshToken) {
+    try {
+      const upstream = await fetch(`${getUpstreamBaseUrl()}/auth/logout`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...rlHeaders },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(8_000),
+      });
+      // Invalid/expired refresh credentials already cannot refresh as-is.
+      // For a temporary failure report local logout only, not server revocation.
+      revocation = upstream.ok ? "confirmed" :
+        upstream.status === 401 || upstream.status === 400 ? "invalid" : "unconfirmed";
+    } catch {
+      revocation = "unconfirmed";
+    }
+  }
+  const ok = revocation !== "unconfirmed";
+  const res = NextResponse.json(
+    { ok, localCleared: true, revocation },
+    { status: ok ? 200 : 502, headers },
+  );
+  // Always remove local credentials even if Nest is temporarily unreachable.
   clearSessionCookies(res);
+  applyRateLimitVisitorCookie(res, setVisitorCookie);
   return res;
 }
 

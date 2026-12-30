@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
   if (!upstream.ok) {
     // Losing rotation requests and transient upstream failures cannot clear
     // newer cookies set by a winning request in another browser tab.
-    const status = upstream.status === 401 || upstream.status === 403 ? 401 :
+    const status = upstream.status === 400 || upstream.status === 401 || upstream.status === 403 ? 401 :
       upstream.status === 429 ? 429 : 502;
     const res = NextResponse.json(
       { ok: false, message: status === 401 ? "Refresh token expirado o inválido" : "No se pudo renovar la sesión temporalmente" },

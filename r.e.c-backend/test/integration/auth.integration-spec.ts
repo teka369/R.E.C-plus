@@ -202,6 +202,141 @@ describe('Auth integration', () => {
       );
     });
 
+    it('P0 logout: revoca el sucesor de un refresh anterior, sin cerrar otros dispositivos', async () => {
+      const { user } = await createAuthTestData();
+      const first = await login(user.email);
+      const otherDevice = await login(user.email);
+      const postToken = (path: string, token: string) =>
+        request(app!.getHttpServer()).post(path).send({ refresh_token: token });
+      const second = await postToken('/auth/refresh', first.refresh_token);
+      expect(second.status).toBe(201);
+      const third = await postToken('/auth/refresh', second.body.refresh_token);
+      expect(third.status).toBe(201);
+      expect(
+        (await postToken('/auth/logout', first.refresh_token)).status,
+      ).toBe(201);
+      expect(
+        (await postToken('/auth/logout', first.refresh_token)).status,
+      ).toBe(201);
+      expect(
+        (await postToken('/auth/refresh', third.body.refresh_token)).status,
+      ).toBe(401);
+      expect(
+        (await postToken('/auth/refresh', otherDevice.refresh_token)).status,
+      ).toBe(201);
+      expect(await activeSessions(user.id)).toBe(1);
+    });
+
+    it('P0 refresh: compatibilidad bcrypt previa y hash completo en sucesor', async () => {
+      const { user } = await createAuthTestData();
+      const initial = await login(user.email);
+      const jwt = app!.get(JwtService);
+      const decoded = jwt.decode<{ jti: string }>(initial.refresh_token);
+      const row = await prisma.authSession.findUniqueOrThrow({
+        where: { jti: decoded.jti },
+      });
+      expect(row.tokenHash).toMatch(/^sha256:[0-9a-f]{64}$/);
+      // Different, correctly signed token with same identity/JTI must not
+      // authorize a newly issued session (bcrypt truncates JWT at 72 bytes).
+      const substituted = await jwt.signAsync(
+        { sub: user.id, type: 'refresh', jti: decoded.jti },
+        {
+          secret: process.env.JWT_REFRESH_SECRET,
+          expiresIn: 120,
+        },
+      );
+      const postToken = (path: string, token: string) =>
+        request(app!.getHttpServer()).post(path).send({ refresh_token: token });
+      expect((await postToken('/auth/refresh', substituted)).status).toBe(401);
+      expect((await postToken('/auth/logout', substituted)).status).toBe(401);
+      await prisma.authSession.update({
+        where: { id: row.id },
+        data: { tokenHash: await bcrypt.hash(initial.refresh_token, 10) },
+      });
+      const rotated = await postToken('/auth/refresh', initial.refresh_token);
+      expect(rotated.status).toBe(201);
+      const current = await prisma.authSession.findFirstOrThrow({
+        where: { userId: user.id, revokedAt: null },
+      });
+      expect(current.tokenHash).toMatch(/^sha256:[0-9a-f]{64}$/);
+      expect(
+        (await postToken('/auth/logout', initial.refresh_token)).status,
+      ).toBe(201);
+      expect(await activeSessions(user.id)).toBe(0);
+    });
+
+    it('P0 logout: refresh concurrente no deja un sucesor activo', async () => {
+      const { user } = await createAuthTestData();
+      const initial = await login(user.email);
+      const postToken = (path: string, token: string) =>
+        request(app!.getHttpServer()).post(path).send({ refresh_token: token });
+      const [refresh, logout] = await Promise.all([
+        postToken('/auth/refresh', initial.refresh_token),
+        postToken('/auth/logout', initial.refresh_token),
+      ]);
+      expect([201, 401]).toContain(refresh.status);
+      expect(logout.status).toBe(201);
+      expect(await activeSessions(user.id)).toBe(0);
+      if (refresh.status === 201) {
+        expect(
+          (await postToken('/auth/refresh', refresh.body.refresh_token)).status,
+        ).toBe(401);
+      }
+    });
+
+    it('P0 tokens: JWT inválido, expirado o de otra identidad nunca provoca 500 ni revocación', async () => {
+      const { user } = await createAuthTestData();
+      const initial = await login(user.email);
+      const jwt = app!.get(JwtService);
+      const decoded = jwt.decode<{ jti: string }>(initial.refresh_token);
+      const secret = process.env.JWT_REFRESH_SECRET!;
+      const options = { secret, expiresIn: 60 };
+      const invalid = [
+        'invalid-refresh-token-not-a-jwt',
+        initial.refresh_token.slice(0, -8) + 'invalidx',
+        initial.access_token,
+        await jwt.signAsync(
+          { sub: user.id, type: 'refresh', jti: decoded.jti },
+          { secret, expiresIn: -1 },
+        ),
+        await jwt.signAsync(
+          { sub: user.id + 100000, type: 'refresh', jti: decoded.jti },
+          options,
+        ),
+        await jwt.signAsync(
+          { sub: user.id, type: 'access', jti: decoded.jti },
+          options,
+        ),
+        await jwt.signAsync(
+          { sub: String(user.id), type: 'refresh', jti: decoded.jti },
+          options,
+        ),
+        await jwt.signAsync(
+          { sub: user.id, type: 'refresh', jti: decoded.jti },
+          { ...options, algorithm: 'HS384' },
+        ),
+      ];
+      for (const token of invalid) {
+        for (const path of ['/auth/refresh', '/auth/logout']) {
+          expect(
+            (
+              await request(app!.getHttpServer())
+                .post(path)
+                .send({ refresh_token: token })
+            ).status,
+          ).toBe(401);
+        }
+      }
+      expect(await activeSessions(user.id)).toBe(1);
+      expect(
+        (
+          await request(app!.getHttpServer())
+            .post('/auth/refresh')
+            .send({ refresh_token: initial.refresh_token })
+        ).status,
+      ).toBe(201);
+    });
+
     it('P0 sesión: suspensión revierte el cambio de estado si falla la revocación', async () => {
       const { user, institution } = await createAuthTestData();
       await login(user.email);

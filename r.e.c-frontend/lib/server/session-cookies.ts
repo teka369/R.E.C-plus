@@ -32,6 +32,8 @@ export function setSessionCookies(
   // Random, non-authenticating browser coordination version; independent of
   // either token. Login creates a family, refresh changes only its version.
   const family = sessionRevision(previousRevision ?? undefined)?.split(".")[0] ?? crypto.randomUUID();
-  res.cookies.set("rec_session_rev", `${family}.${crypto.randomUUID()}`,
+  const revision = `${family}.${crypto.randomUUID()}`;
+  res.cookies.set("rec_session_rev", revision,
     sessionCookieOpts(refreshToken ? REFRESH_MAX_AGE : maxAge));
+  return revision;
 }

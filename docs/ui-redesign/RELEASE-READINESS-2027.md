@@ -1715,3 +1715,139 @@ ciclo cierre de sesión seguro BFF + Nest y refresh malformado;
 alternar luego corrección de motor de tutoriales, Materiales,
 lint y diseño de marca/intro de alto impacto. Ninguna modificación
 a main, producción, dependencias ni datos reales en este ciclo.
+
+## 2026-12-30 05:23 COT — Ciclo 18, revocación de refresh y cierre de sesión
+
+### CI anterior y reproducción
+
+CI #119 (1a367f2, run 52722664813): 651 unitarias, 169 integración,
+2 Redis, 4 Nest, 74 Playwright y demás checks aprobados, salvo
+ESLint frontend (37 errores / 46 avisos previos). Build verde.
+Baseline reproducido contra PostgreSQL real desechable y BFF:
+- DELETE /api/auth/session borraba las cookies, pero POST
+  /auth/refresh con el token anterior aún respondía 201.
+- Una sesión rotada dos veces seguía renovable después de hacer
+  logout con el refresh original (esperado 401, recibido 201).
+- JWT malformado en Nest daba 500 en lugar de 401. La carrera
+  logout/refresh original no falló en esa ejecución; el caso
+  determinista de sucesor ya existente sí falló.
+
+### Corrección P0
+
+- Nest: validación común de refresh/logout; firma HS256, tipo
+  refresh, sub entero positivo, JTI UUID v4, exp entero vigente,
+  límite DTO de 4096. Error de JWT -> 401 antes de acceder a DB.
+  DTO incorrecto -> 400; el BFF que envía el body construido
+  por sí mismo traduce el 400 de refresh a sesión inválida (401).
+- Revocación de cadena: verificar identidad y hash, bloquear
+  fila User FOR NO KEY UPDATE (mismo orden que issueTokens),
+  CTE recursiva con UNION por id/replacedById y userId en cada
+  paso; un UPDATE parametrizado revoca todos los descendientes
+  vivos. Si refresh gana primero, su sucesor queda incluido; si
+  logout gana, compare-and-set de refresh falla. No invalida
+  otro inicio de sesión del mismo usuario ni otro colegio; repetir
+  cierre es idempotente. No nueva migración.
+- Hash de refresh JWT: bcrypt limita entrada a 72 bytes, no
+  cubría la totalidad de este token largo. El nuevo hash
+  etiquetado sha256: se verifica en tiempo constante, conserva
+  aleatoriedad del JTI, firma y validación estricta. Sesiones
+  previamente emitidas con bcrypt siguen verificables y rotan
+  al nuevo formato. Las contraseñas humanas mantienen bcrypt.
+  Esto es allowlist de token exacto, no denylist basada en
+  representación JWT. Referencias de diseño (no afirmar que
+  REC implemente OAuth completo):
+  https://github.com/dcodeIO/bcrypt.js
+  https://www.rfc-editor.org/rfc/rfc9700.html (rotación/revocación)
+  https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_Cheat_Sheet.html
+- Microbenchmark local Node 26, datos sintéticos, 20 muestras
+  bcrypt coste 10 vs 1000 SHA-256: p50/p95 ms hash bcrypt
+  101.31/107.45, verify bcrypt 104.70/107.66; hash digest
+  0.00317/0.00762, verify digest 0.00455/0.02295. Se elimina
+  trabajo CPU de bcrypt en refresh de formato nuevo; no se
+  extrapola a latencia HTTP, tráfico real o porcentaje global.
+- Compatibilidad: nuevo código lee ambos formatos, rollback
+  directo al código antiguo no lee SHA-256 y requeriría
+  reautenticación de sesiones creadas desde el cambio. Antes de
+  producción, documentar despliegue sin versiones mezcladas o
+  fase de lector dual; ningún deploy de este borrador.
+- BFF DELETE transmite únicamente refresh HttpOnly a /auth/logout
+  por URL interna y espera respuesta con timeout de 8s, no
+  cachea. Revocación confirmada, sin token, inválido o no
+  confirmada se distinguen. En falla aguas arriba (timeout,
+  5xx/429) borra las 5 cookies y devuelve 502 localCleared=true,
+  no dice que revocó servidor. Si no se obtuvo respuesta del
+  BFF, el frontend muestra fallo y permite reintentar, no
+  navega a un dashboard todavía autenticado.
+- El cliente conserva revisión de login anterior (cabecera
+  de POST session/GET de lectura), usa Web Lock y la envía al
+  logout. El servidor compara prefijo estable de familia de
+  browser; si otra cuenta inició sesión, 409 sin limpiar ni
+  revocar cookies nuevas. No se trata la revisión como credencial.
+  La UI retira estado y contenido protegido durante el cierre,
+  distingue sesión cambiada, cierre local sin confirmación y
+  fallo de conexión. Mensajes accesibles, retry real, destino
+  por rol y navegación replace. Rutas públicas de auth no
+  intentan refresh desde /logout.
+- Límite explícito P0: la revocación actual invalida refresh/
+  cadena, no un access JWT ya emitido hasta exp (habitualmente
+  15min). Un refresh ganador no cooperativo podría dejar su
+  respuesta Set-Cookie tardía aunque no pueda renovar. Priorizar
+  siguiente ciclo vínculo de access JWT a familia de sesión
+  estable, comprobación HTTP/Socket.IO eficiente y cierre
+  de sesión viejo al cambiar cuenta; proteger pareja access/
+  refresh del POST session. No invalidar todos los dispositivos
+  indiscriminadamente. Evitar cache positiva sin invalidación
+  fiable: en colegio suspendido/cuenta revocada la DB manda.
+
+### Limpieza de tooling
+
+Un informe Playwright con trazas tras el baseline rojo provocó
+ESLint 3038 problemas (170 errores, 2868 avisos): escaneaba JS
+generado del visor. Ignorar solo carpetas generadas
+playwright-report, test-results y e2e/.auth, no código de
+aplicación/pruebas. ESLint de nuevo 37/46, mismos problemas de
+fuente existentes. Retirados del índice 3 artefactos regenerables
+que ya estaban en gitignore: informe HTML (536060B), .last-run
+(243B), tsbuildinfo (397908B), 934211 bytes del árbol actual.
+Git histórico no reescrito. Los dos guards ahora bloquean
+diagnósticos, storageState y caches forzados a Git; pruebas de
+reglas y ambos guards locales pasan, CI sigue subiendo reportes
+de fallos como artefacto temporal. next-env.d.ts conservado.
+
+### Verificación final
+
+- 658/658 unitarias CI-equivalentes (+7); 23/23 tests de src
+  AuthService con la misma config Jest (suite separada).
+- 20/20 integración Auth dirigida. Full 172/172 sin Redis y
+  repetición full con PostgreSQL y Redis desechables reales:
+  **173/173** (+4); 2/2 tests Redis, 4/4 Nest E2E.
+- 14/14 Playwright dirigido (7 nuevos +7 renovación), después
+  de corregir dos selectores de alert ambiguos por el anunciador
+  de Next. Full **81/81** (5.1 min) con fixture recreado y
+  Chromium alternativo local. Incluye cierre real, race con
+  refresh, cuenta distinta, 401 para cookie inválida larga/corta,
+  error de conexión y retry real, aviso de revocación no
+  confirmada. CI conserva config oficial. Adicional: arrancado
+  Next local contra upstream loopback sin servicio, DELETE real
+  con cookie sintética: 502 + no-store + localCleared=true +
+  revocation=unconfirmed, las cinco cookies con Max-Age=0.
+  No se usaron credenciales ni datos de producción.
+- ESLint backend 0; frontend 37/46 previos, incluso con trazas
+  generadas gracias a la exclusión precisa de artefactos.
+  Verificados guard Node/Bash positivos y negativos con índice
+  Git temporal: ambos bloquean storageState sintético forzado.
+- Próximo diseño de sesión: evaluar columna familyId estable
+  de refresh con índice por usuario/familia/vigencia, nueva
+  claim de access y refresh, validación compartida HTTP/Socket
+  batch (no recorrer cadena por cada petición). Migración
+  aditiva, estrategia para tokens antiguos sin claim, comprobar
+  refresh sin interrupción y revocación inmediata de access
+  sin cerrar otros dispositivos. Evaluar retención de sesiones
+  antiguas y tokens de cambio rol/contraseña. Referencias
+  https://www.rfc-editor.org/rfc/rfc7009.html
+  https://www.rfc-editor.org/rfc/rfc7662.html
+  Esto queda pendiente, no implementado en este ciclo.
+- TypeScript frontend desde cache regenerable eliminado, build
+  Next y Nest, Prisma validate: exit 0. NO-GO hasta resolver
+  revocación access y otros P0/ESLint. Sin merge, producción,
+  actualización indiscriminada ni acceso a datos reales.
