@@ -13,6 +13,10 @@ import {
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
+import {
+  isRecoveryScheduleMimeType,
+  setRecoveryDownloadHeaders,
+} from '../common/utils/recovery-download';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
@@ -53,7 +57,12 @@ export class RecoverySettingsController {
     @Body() dto: SetRecoveryPeriodDto,
     @Req() req: AuthenticatedRequest,
   ) {
-    return this.settings.setPeriod(req.user, dto.startAt, dto.endAt);
+    return this.settings.setPeriod(
+      req.user,
+      dto.startAt,
+      dto.endAt,
+      dto.expectedAcademicPeriodId,
+    );
   }
 
   @UseGuards(JwtAuthGuard)
@@ -63,11 +72,7 @@ export class RecoverySettingsController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const file = await this.settings.getScheduleFile(req.user);
-    res.setHeader('Content-Type', file.mimeType);
-    res.setHeader(
-      'Content-Disposition',
-      `inline; filename="${file.originalName}"`,
-    );
+    setRecoveryDownloadHeaders(res, file, isRecoveryScheduleMimeType);
     return new StreamableFile(file.fileContent);
   }
 

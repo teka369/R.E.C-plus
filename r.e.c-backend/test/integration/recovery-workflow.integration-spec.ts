@@ -351,4 +351,471 @@ describe('Recovery workflow and academic scope', () => {
       );
     }
   });
+  it('P0 boundary platform control plane cannot read or write an individual recovery or feedback', async () => {
+    const f = await fixture();
+    const parent = await f.create();
+    const admin = await prisma.user.create({
+      data: {
+        nombres: 'Plataforma',
+        apellidos: 'Prueba',
+        role: 'SUPER_ADMIN',
+        email: `platform.${randomUUID()}@test.edu`,
+        password: hash,
+      },
+    });
+    const auth = await f.token(admin.email);
+    const studentAuth = await f.token(f.student.email);
+    const secretary = await f.token(f.secretary.email);
+    const activity = await prisma.recoveryActivity.create({
+      data: {
+        requestId: parent.id,
+        teacherId: f.teacher.id,
+        title: 'Taller privado',
+        description: 'Material privado',
+        dueAt: date(2),
+      },
+    });
+    const upload = await request(app.getHttpServer())
+      .post(`/recovery/activities/${activity.id}/attachment`)
+      .set('Authorization', await f.token(f.teacher.email))
+      .attach('archivo', Buffer.from('Texto privado'), {
+        filename: 'privado.txt',
+        contentType: 'text/plain',
+      });
+    expect(upload.status).toBe(201);
+    const feedback = await prisma.feedback.create({
+      data: {
+        studentId: f.student.id,
+        teacherId: f.teacher.id,
+        groupId: f.group.id,
+        subjectId: f.subject.id,
+        title: 'Privado',
+        content: 'Observación privada',
+      },
+    });
+    const get = (url: string, authorization = auth) =>
+      request(app.getHttpServer()).get(url).set('Authorization', authorization);
+    const paths = [
+      `/recovery/stats/students/${f.student.id}`,
+      `/recovery/requests/${parent.id}/activities`,
+      `/recovery/requests/${parent.id}/messages`,
+      `/recovery/activities/${activity.id}/attachment`,
+      `/communication/feedback/student/${f.student.id}`,
+      `/performance/groups/${f.group.id}`,
+    ];
+    const reads = await Promise.all(paths.map((url) => get(url)));
+    const message = await request(app.getHttpServer())
+      .post(`/recovery/requests/${parent.id}/messages`)
+      .set('Authorization', auth)
+      .send({ body: 'No corresponde a plataforma' });
+    const removal = await request(app.getHttpServer())
+      .delete(`/communication/feedback/${feedback.id}`)
+      .set('Authorization', auth);
+    expect([
+      ...reads.map((r) => r.status),
+      message.status,
+      removal.status,
+    ]).toEqual([403, 403, 403, 403, 403, 403, 403, 403]);
+    expect(
+      await prisma.recoveryMessage.count({ where: { requestId: parent.id } }),
+    ).toBe(0);
+    expect(
+      await prisma.feedback.findUnique({ where: { id: feedback.id } }),
+    ).not.toBeNull();
+    expect(
+      (await get(`/recovery/requests/${parent.id}/activities`, studentAuth))
+        .body,
+    ).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: activity.id })]),
+    );
+    expect(
+      (await get(`/communication/feedback/student/${f.student.id}`, secretary))
+        .status,
+    ).toBe(200);
+    expect(
+      (await get(`/recovery/activities/${activity.id}/attachment`, studentAuth))
+        .text,
+    ).toBe('Texto privado');
+  });
+
+  it('P0 boundary retired curriculum does not grant a group list, but assigned history remains readable', async () => {
+    const f = await fixture();
+    const parent = await f.create();
+    const other = await f.create(f.otherTeacher.id, f.otherSubject.id);
+    const teacher = await f.token(f.teacher.email);
+    const otherTeacher = await f.token(f.otherTeacher.email);
+    const student = await f.token(f.student.email);
+    await prisma.groupSubject.updateMany({
+      where: {
+        groupId: { in: [f.group.id, f.oldGroup.id] },
+        subjectId: f.subject.id,
+      },
+      data: { isActive: false },
+    });
+    const get = (url: string, authorization: string) =>
+      request(app.getHttpServer()).get(url).set('Authorization', authorization);
+    // The old group has a legacy assignment but no assigned recovery.
+    const group = await get(
+      `/recovery/groups/${f.oldGroup.id}/requests`,
+      otherTeacher,
+    );
+    const stats = await get(
+      `/recovery/stats/groups/${f.oldGroup.id}`,
+      otherTeacher,
+    );
+    const writes = await Promise.all([
+      request(app.getHttpServer())
+        .patch(`/recovery/requests/${parent.id}/status`)
+        .set('Authorization', teacher)
+        .send({ status: 'APPROVED' }),
+      request(app.getHttpServer())
+        .post(`/recovery/requests/${parent.id}/messages`)
+        .set('Authorization', teacher)
+        .send({ body: 'Retirado' }),
+    ]);
+    expect([
+      group.status,
+      stats.status,
+      ...writes.map((r) => r.status),
+    ]).toEqual([403, 403, 403, 403]);
+    const history = await get(
+      `/recovery/groups/${f.group.id}/requests`,
+      teacher,
+    );
+    expect(history.status).toBe(200);
+    expect(history.body.data[0].currentAssignment).toBe(false);
+    const assignedHistory = await get('/recovery/requests/assigned', teacher);
+    expect(assignedHistory.body.data.map((r: { id: number }) => r.id)).toEqual([
+      parent.id,
+    ]);
+    expect((await get('/recovery/requests/assigned', student)).status).toBe(
+      403,
+    );
+    expect(history.body.data.map((r: { id: number }) => r.id)).toEqual([
+      parent.id,
+    ]);
+    expect(history.body.data.map((r: { id: number }) => r.id)).not.toContain(
+      other.id,
+    );
+    expect(
+      (await get(`/recovery/requests/${parent.id}/messages`, teacher)).status,
+    ).toBe(200);
+    expect((await get('/recovery/requests/my', student)).body.data).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: parent.id })]),
+    );
+    expect(
+      (await prisma.recoveryRequest.findUnique({ where: { id: parent.id } }))
+        ?.status,
+    ).toBe('PENDING');
+  });
+
+  it('P0 boundary withdrawn enrollment keeps personal history but cannot mutate an old request', async () => {
+    const f = await fixture();
+    const parent = await f.create();
+    const teacher = await f.token(f.teacher.email);
+    const student = await f.token(f.student.email);
+    const secretary = await f.token(f.secretary.email);
+    await prisma.studentGroup.update({
+      where: { id: f.active.id },
+      data: { status: 'WITHDRAWN', endedAt: date(0) },
+    });
+    const get = (url: string, authorization: string) =>
+      request(app.getHttpServer()).get(url).set('Authorization', authorization);
+    const write = await request(app.getHttpServer())
+      .post(`/recovery/requests/${parent.id}/messages`)
+      .set('Authorization', student)
+      .send({ body: 'Grupo anterior' });
+    const resp = await request(app.getHttpServer())
+      .patch(`/recovery/requests/${parent.id}/status`)
+      .set('Authorization', teacher)
+      .send({ status: 'APPROVED' });
+    const cancel = await request(app.getHttpServer())
+      .delete(`/recovery/requests/${parent.id}`)
+      .set('Authorization', student);
+    expect([write.status, resp.status, cancel.status]).toEqual([403, 403, 403]);
+    expect((await get('/recovery/requests/my', student)).body.data).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: parent.id, status: 'PENDING' }),
+      ]),
+    );
+    expect(
+      (await get(`/recovery/requests/${parent.id}/messages`, student)).status,
+    ).toBe(200);
+    // Secretaría may resolve a historical institutional process explicitly.
+    expect(
+      (
+        await request(app.getHttpServer())
+          .patch(`/recovery/requests/${parent.id}/status`)
+          .set('Authorization', secretary)
+          .send({ status: 'APPROVED' })
+      ).status,
+    ).toBe(200);
+  });
+
+  it('P0 boundary cross-tenant related records never become valid recovery grants', async () => {
+    const f = await fixture();
+    const foreign = await fixture();
+    const student = await f.token(f.student.email);
+    const secretary = await f.token(f.secretary.email);
+    const teacher = await f.token(f.teacher.email);
+    await prisma.groupSubject.create({
+      data: { groupId: f.group.id, subjectId: foreign.subject.id },
+    });
+    await prisma.teacherAssignment.create({
+      data: {
+        groupId: f.group.id,
+        subjectId: foreign.subject.id,
+        teacherId: f.teacher.id,
+      },
+    });
+    const invalidCreate = await request(app.getHttpServer())
+      .post('/recovery/requests')
+      .set('Authorization', student)
+      .send({
+        subjectId: foreign.subject.id,
+        type: 'RECOVERY',
+        reason: 'No corresponde',
+      });
+    const valid = await f.create();
+    const legacy = await f.create(f.teacher.id, foreign.subject.id);
+    // Existing triggers already reject foreign teacher/student inserts; a
+    // foreign subject can still be stored, and related records can be corrupt.
+    await prisma.recoveryMessage.create({
+      data: {
+        requestId: valid.id,
+        authorId: foreign.secretary.id,
+        body: 'Mensaje ajeno',
+      },
+    });
+    const badActivity = await prisma.recoveryActivity.create({
+      data: {
+        requestId: valid.id,
+        teacherId: foreign.teacher.id,
+        title: 'Ajena',
+        description: 'Ajena',
+        dueAt: date(2),
+      },
+    });
+    const req = (url: string, auth: string) =>
+      request(app.getHttpServer()).get(url).set('Authorization', auth);
+    const [mine, list, detail, stats, activities, messages] = await Promise.all(
+      [
+        req('/recovery/requests/my', student),
+        req(`/recovery/groups/${f.group.id}/requests`, secretary),
+        req(`/recovery/requests/${legacy.id}/messages`, student),
+        req(`/recovery/stats/students/${f.student.id}`, teacher),
+        req(`/recovery/requests/${valid.id}/activities`, student),
+        req(`/recovery/requests/${valid.id}/messages`, student),
+      ],
+    );
+    expect([invalidCreate.status, detail.status]).toEqual([400, 403]);
+    expect([
+      mine.status,
+      list.status,
+      stats.status,
+      activities.status,
+      messages.status,
+    ]).toEqual([200, 200, 200, 200, 200]);
+    expect(mine.body.data.map((r: { id: number }) => r.id)).toEqual([valid.id]);
+    expect(list.body.data.map((r: { id: number }) => r.id)).toEqual([valid.id]);
+    expect(stats.body.total).toBe(1);
+    expect(activities.body).toEqual([]);
+    expect(messages.body).toEqual([]);
+    expect(
+      (await req(`/recovery/activities/${badActivity.id}/attachment`, student))
+        .status,
+    ).toBe(403);
+    expect(
+      await prisma.recoveryRequest.count({ where: { id: legacy.id } }),
+    ).toBe(1);
+  });
+  it('P0 boundary pages and filters teacher history server-side, never leak other assigned requests', async () => {
+    const f = await fixture();
+    const target = await f.create(f.teacher.id, f.subject.id, 'COMPLETED');
+    await Promise.all(Array.from({ length: 22 }, () => f.create()));
+    await f.create(f.otherTeacher.id, f.otherSubject.id);
+    const teacher = await f.token(f.teacher.email),
+      student = await f.token(f.student.email);
+    const get = (path: string, auth: string) =>
+      request(app.getHttpServer()).get(path).set('Authorization', auth);
+    const first = await get(
+      '/recovery/requests/assigned?page=1&limit=20',
+      teacher,
+    );
+    expect(first.status).toBe(200);
+    expect(first.body.meta).toEqual({
+      total: 23,
+      page: 1,
+      limit: 20,
+      totalPages: 2,
+    });
+    expect(
+      first.body.data.every(
+        (row: { currentAssignment: boolean }) => row.currentAssignment,
+      ),
+    ).toBe(true);
+    const filter = await get(
+      '/recovery/requests/assigned?status=COMPLETED&page=1&limit=20',
+      teacher,
+    );
+    expect(filter.body.meta.total).toBe(1);
+    expect(filter.body.data[0].id).toBe(target.id);
+    expect(
+      (await get('/recovery/requests/assigned?status=wrong', teacher)).status,
+    ).toBe(400);
+    expect(
+      (await get('/recovery/requests/my?status=COMPLETED', student)).body
+        .data[0].id,
+    ).toBe(target.id);
+    expect((await get('/recovery/stats/assigned', teacher)).body).toMatchObject(
+      { total: 23, statusBreakdown: { PENDING: 22, COMPLETED: 1 } },
+    );
+    expect((await get('/recovery/stats/assigned', student)).status).toBe(403);
+  });
+
+  it('P0 configuration concurrent initial saves across schools are unique and idempotent by period', async () => {
+    const schools = await Promise.all(
+      Array.from({ length: 5 }, () => fixture()),
+    );
+    await prisma.recoveryConfig.deleteMany({
+      where: { academicPeriodId: { in: schools.map((f) => f.period.id) } },
+    });
+    const tokens = await Promise.all(
+      schools.map((f) => f.token(f.secretary.email)),
+    );
+    const startAt = date(-1).toISOString(),
+      endAt = date(1).toISOString();
+    const results = await Promise.all(
+      tokens.flatMap((auth) => [
+        request(app.getHttpServer())
+          .post('/recovery/config')
+          .set('Authorization', auth)
+          .send({ startAt, endAt }),
+        request(app.getHttpServer())
+          .post('/recovery/config')
+          .set('Authorization', auth)
+          .send({ startAt, endAt }),
+      ]),
+    );
+    expect(results.map((r) => r.status)).toEqual(Array(10).fill(201));
+    const rows = await prisma.recoveryConfig.findMany({
+      where: { academicPeriodId: { in: schools.map((f) => f.period.id) } },
+    });
+    expect(rows).toHaveLength(5);
+    expect(new Set(rows.map((r) => r.id)).size).toBe(5);
+    expect(
+      rows.every(
+        (r) =>
+          r.startAt.toISOString() === startAt &&
+          r.endAt.toISOString() === endAt,
+      ),
+    ).toBe(true);
+  });
+
+  it('P0 configuration schedule uploads reject active content and concurrent first saves stay isolated', async () => {
+    const a = await fixture(),
+      b = await fixture();
+    const [authA, authB] = await Promise.all([
+      a.token(a.secretary.email),
+      b.token(b.secretary.email),
+    ]);
+    const upload = (
+      auth: string,
+      filename: string,
+      mime: string,
+      body: Buffer,
+    ) =>
+      request(app.getHttpServer())
+        .post('/recovery/schedule')
+        .set('Authorization', auth)
+        .attach('horario', body, { filename, contentType: mime });
+    const html = await upload(
+      authA,
+      'horario.html',
+      'text/html',
+      Buffer.from('<html>Horario</html>'),
+    );
+    // Minimal synthetic PDF headers are sufficient for this MIME/transport test.
+    const pdfA = Buffer.from('%PDF-1.7\n% colegio A synthetic'),
+      pdfB = Buffer.from('%PDF-1.7\n% colegio B synthetic');
+    const responses = await Promise.all([
+      upload(authA, 'a.pdf', 'application/pdf', pdfA),
+      upload(authB, 'b.pdf', 'application/pdf', pdfB),
+      upload(authB, 'b2.pdf', 'application/pdf', pdfB),
+    ]);
+    expect([html.status, ...responses.map((r) => r.status)]).toEqual([
+      400, 201, 201, 201,
+    ]);
+    const [getA, getB] = await Promise.all(
+      [authA, authB].map((auth) =>
+        request(app.getHttpServer())
+          .get('/recovery/schedule')
+          .set('Authorization', auth),
+      ),
+    );
+    expect([getA.status, getB.status]).toEqual([200, 200]);
+    expect(getA.body).toEqual(pdfA);
+    expect(getB.body).toEqual(pdfB);
+    expect(getA.headers['content-disposition']).toMatch(/^attachment/);
+    expect(getA.headers['cache-control']).toContain('no-store');
+    expect(getA.headers['x-content-type-options']).toBe('nosniff');
+  });
+  it('P0 configuration stale period editor must not modify the new active period', async () => {
+    const f = await fixture();
+    const auth = await f.token(f.secretary.email);
+    const current = await request(app.getHttpServer())
+      .get('/recovery/config')
+      .set('Authorization', auth);
+    expect(current.body.academicPeriodId).toBe(f.period.id);
+    const next = await prisma.$transaction(async (tx) => {
+      await tx.academicPeriod.update({
+        where: { id: f.period.id },
+        data: { estado: 'CLOSED' },
+      });
+      return tx.academicPeriod.create({
+        data: {
+          institutionId: f.institutionId,
+          nombre: 'Siguiente',
+          codigo: 'next',
+          tipo: 'TERM',
+          estado: 'ACTIVE',
+          fechaInicio: date(-1),
+          fechaFin: date(30),
+        },
+      });
+    });
+    const stale = await request(app.getHttpServer())
+      .post('/recovery/config')
+      .set('Authorization', auth)
+      .send({
+        startAt: date(-1).toISOString(),
+        endAt: date(1).toISOString(),
+        expectedAcademicPeriodId: f.period.id,
+      });
+    expect(stale.status).toBe(409);
+    expect(
+      await prisma.recoveryConfig.findUnique({
+        where: { academicPeriodId: next.id },
+      }),
+    ).toBeNull();
+    const fresh = await request(app.getHttpServer())
+      .get('/recovery/config')
+      .set('Authorization', auth);
+    expect(fresh.body).toMatchObject({
+      academicPeriodId: next.id,
+      active: false,
+      startAt: null,
+      endAt: null,
+    });
+    const saved = await request(app.getHttpServer())
+      .post('/recovery/config')
+      .set('Authorization', auth)
+      .send({
+        startAt: date(-1).toISOString(),
+        endAt: date(1).toISOString(),
+        expectedAcademicPeriodId: next.id,
+      });
+    expect(saved.status).toBe(201);
+    expect(saved.body.academicPeriodId).toBe(next.id);
+  });
 });

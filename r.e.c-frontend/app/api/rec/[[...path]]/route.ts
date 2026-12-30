@@ -9,7 +9,7 @@ import {
 
 type RouteCtx = { params: Promise<{ path?: string[] }> };
 
-const PASS_RESPONSE_HEADERS = ["content-type", "content-disposition", "cache-control"] as const;
+const PASS_RESPONSE_HEADERS = ["content-type", "content-disposition", "cache-control", "x-content-type-options"] as const;
 
 async function proxyRequest(req: NextRequest, pathSegments: string[] | undefined) {
   const base = getUpstreamBaseUrl();

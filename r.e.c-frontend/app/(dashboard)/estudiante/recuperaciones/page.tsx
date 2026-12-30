@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useRecoveryChat } from "@/hooks/useRecoveryChat";
 import { academicApi, type GroupSubject } from "@/lib/academicApi";
@@ -10,12 +10,12 @@ import {
   recoveryApi,
   type RecoveryActivity,
   type RecoveryActivityStatus,
-  type RecoveryMessage,
-  type RecoveryRequest,
   type RecoveryRequestStatus,
   type RecoveryRequestType,
 } from "@/lib/recoveryApi";
 import { useRecoveryWindow } from "@/hooks/useRecoveryWindow";
+import {useRecoveryDetail,useRecoveryQuery,useRecoveryRequests} from "@/hooks/useRecoveryRequests";
+import {RecoveryPagination} from "@/components/recovery/RecoveryPagination";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -118,112 +118,37 @@ export default function EstudianteRecuperacionesPage() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   // ── State ────────────────────────────────────────────────────────────────────
-  const [requests, setRequests] = useState<RecoveryRequest[]>([]);
-  const [subjects, setSubjects] = useState<GroupSubject[]>([]);
-  const [activities, setActivities] = useState<RecoveryActivity[]>([]);
-  const [initialMessages, setInitialMessages] = useState<RecoveryMessage[]>([]);
 
-  const [selectedRequestId, setSelectedRequestId] = useState<number | null>(null);
-  const [statusFilter, setStatusFilter] = useState<RecoveryRequestStatus | "ALL">("ALL");
+  const [preferredRequestId, setSelectedRequestId] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<DetailTab>("info");
 
-  const [loading, setLoading] = useState(true);
-  const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const { periodActive, periodLoading, periodEndAt, periodError, nowMs, retryPeriod } = useRecoveryWindow();
   const [showForm, setShowForm] = useState(false);
+  const [creating,setCreating]=useState(false);
 
   // New request form
   const [subjectId, setSubjectId] = useState<string>("");
   const [requestType, setRequestType] = useState<RecoveryRequestType>("RECOVERY");
   const [reason, setReason] = useState("");
 
-  // Message form
-  const [messageBody, setMessageBody] = useState("");
-  const { messages, sendMessage, isConnected } = useRecoveryChat(selectedRequestId, initialMessages);
-
-  // ── Derived ──────────────────────────────────────────────────────────────────
-  const filteredRequests = useMemo(() => {
-    if (statusFilter === "ALL") return requests;
-    return requests.filter((r) => r.status === statusFilter);
-  }, [requests, statusFilter]);
-
-  const selectedRequest = useMemo(
-    () => requests.find((item) => item.id === selectedRequestId) ?? null,
-    [requests, selectedRequestId],
-  );
-
-  const kpis = useMemo(
-    () => ({
-      total: requests.length,
-      pending: requests.filter((r) => r.status === "PENDING").length,
-      approved: requests.filter((r) => r.status === "APPROVED").length,
-      completed: requests.filter((r) => r.status === "COMPLETED").length,
-      rejected: requests.filter((r) => r.status === "REJECTED").length,
-      avgScore: (() => {
-        const scored = requests.filter((r) => r.finalScore != null);
-        if (!scored.length) return null;
-        return (scored.reduce((a, r) => a + (r.finalScore ?? 0), 0) / scored.length).toFixed(1);
-      })(),
-    }),
-    [requests],
-  );
-
-  // ── Loaders ──────────────────────────────────────────────────────────────────
-  const loadMain = useCallback(async () => {
-    const studentId = Number(user?.id);
-    if (!studentId) return;
-
-    setLoading(true);
-    setError(null);
-    try {
-      const [myRequests, mySubjects] = await Promise.all([
-        recoveryApi.listMyRequests(),
-        academicApi.listStudentSubjects(studentId).catch(() => [] as GroupSubject[]),
-      ]);
-
-      setRequests(myRequests);
-      setSubjects(mySubjects);
-      setSelectedRequestId((prev) => prev ?? myRequests[0]?.id ?? null);
-    } catch (err: unknown) {
-      setError(getErrorMessage(err, "No se pudo cargar recuperaciones"));
-    } finally {
-      setLoading(false);
-    }
-  }, [user?.id]);
-
-  const loadDetail = useCallback(async (requestId: number) => {
-    setDetailLoading(true);
-    try {
-      const activityList = await recoveryApi.listActivities(requestId);
-      setActivities(activityList);
-    } catch {
-      setActivities([]);
-    } finally {
-      setDetailLoading(false);
-    }
-  }, []);
-
-  // ── Effects ──────────────────────────────────────────────────────────────────
-  useEffect(() => {
-    loadMain();
-  }, [loadMain]);
-
-
-
-  useEffect(() => {
-    if (!selectedRequestId) {
-      setActivities([]);
-      setInitialMessages([]);
-      return;
-    }
-    loadDetail(selectedRequestId);
-    recoveryApi
-      .listMessages(selectedRequestId)
-      .then((data) => setInitialMessages(data))
-      .catch(() => setInitialMessages([]));
-  }, [selectedRequestId, loadDetail]);
+  const studentId=Number(user?.id)||null;
+  const {requests,meta,page,setPage,statusFilter,setStatusFilter,loading,error:pageError,reload,stats,statsError}=useRecoveryRequests('student',studentId);
+  const selectedRequest=requests.find(item=>item.id===preferredRequestId)??requests[0]??null;
+  const selectedRequestId=selectedRequest?.id??null;
+  const {activities,initialMessages,detailLoading,detailError,reloadDetail}=useRecoveryDetail(selectedRequestId);
+  const [messageDrafts,setMessageDrafts]=useState<Record<number,string>>({});
+  const messageBody=selectedRequestId?messageDrafts[selectedRequestId]??'':'';
+  const setMessageBody=(value:string)=>{if(selectedRequestId)setMessageDrafts(prev=>({...prev,[selectedRequestId]:value}));};
+  const {messages,sendMessage,isConnected,sending}=useRecoveryChat(selectedRequestId,initialMessages);
+  const filteredRequests=requests;
+  const loadSubjects=useCallback((signal:AbortSignal):Promise<GroupSubject[]>=>academicApi.listStudentSubjects(studentId!,signal),[studentId]);
+  const subjectQuery=useRecoveryQuery(studentId?String(studentId):null,loadSubjects);
+  const subjects=subjectQuery.data??[];
+  const disabled=periodLoading||!periodActive;
+  const caseDisabled=disabled||selectedRequest?.currentAssignment!==true;
+  const kpis=stats?{total:stats.total,pending:stats.statusBreakdown.PENDING??0,approved:stats.statusBreakdown.APPROVED??0,completed:stats.statusBreakdown.COMPLETED??0,rejected:stats.statusBreakdown.REJECTED??0,avgScore:'avgFinalScore'in stats?stats.avgFinalScore?.toFixed(1)??null:null}:null;
 
   // Auto-scroll messages to bottom
   useEffect(() => {
@@ -240,8 +165,8 @@ export default function EstudianteRecuperacionesPage() {
   // ── Actions ──────────────────────────────────────────────────────────────────
   const onCreateRequest = async (event: FormEvent) => {
     event.preventDefault();
-    if (periodLoading || !periodActive) {
-      setError("El periodo de recuperación está inactivo.");
+    if (disabled || creating || subjectQuery.error || subjectQuery.loading) {
+      setError("Verifica el periodo y las materias antes de enviar la solicitud.");
       return;
     }
 
@@ -251,9 +176,10 @@ export default function EstudianteRecuperacionesPage() {
       return;
     }
 
+    setCreating(true);
     try {
       setError(null);
-      await recoveryApi.createRequest({
+      const created=await recoveryApi.createRequest({
         subjectId: parsedSubjectId,
         type: requestType,
         reason: reason.trim(),
@@ -262,16 +188,16 @@ export default function EstudianteRecuperacionesPage() {
       setSubjectId("");
       setShowForm(false);
       showSuccess("Solicitud enviada correctamente.");
-      await loadMain();
+      setStatusFilter("ALL");setPage(1);setSelectedRequestId(created.id);setActiveTab("info");reload();
     } catch (err: unknown) {
       setError(getErrorMessage(err, "No se pudo crear la solicitud"));
-    }
+    } finally{setCreating(false);}
   };
 
   const onDeleteMyRequest = async () => {
     if (!selectedRequestId) return;
-    if (periodLoading || !periodActive) {
-      setError("El periodo de recuperación está inactivo.");
+    if (caseDisabled) {
+      setError("Esta solicitud es de solo consulta o el periodo está inactivo.");
       return;
     }
     if (selectedRequest?.status !== "PENDING") {
@@ -282,10 +208,8 @@ export default function EstudianteRecuperacionesPage() {
 
     try {
       await recoveryApi.deleteRequest(selectedRequestId);
-      setActivities([]);
-      setInitialMessages([]);
       showSuccess("Solicitud eliminada.");
-      await loadMain();
+      setPage(1);reload();
     } catch (err: unknown) {
       setError(getErrorMessage(err, "No se pudo eliminar la solicitud"));
     }
@@ -294,20 +218,19 @@ export default function EstudianteRecuperacionesPage() {
   const onSendMessage = async (event: FormEvent) => {
     event.preventDefault();
     if (!selectedRequestId || !messageBody.trim()) return;
-    if (periodLoading || !periodActive) {
-      setError("El periodo de recuperación está inactivo.");
+    if (caseDisabled) {
+      setError("Esta solicitud es de solo consulta o el periodo está inactivo.");
       return;
     }
 
     try {
-      sendMessage(messageBody);
+      await sendMessage(messageBody);
       setMessageBody("");
     } catch (err: unknown) {
       setError(getErrorMessage(err, "No se pudo enviar el mensaje"));
     }
   };
 
-  const disabled = periodLoading || !periodActive;
   const periodRemainingMs = periodEndAt ? Math.max(0, new Date(periodEndAt).getTime() - nowMs) : 0;
   const periodDays = Math.floor(periodRemainingMs / 86400000);
   const periodHours = Math.floor((periodRemainingMs % 86400000) / 3600000);
@@ -383,12 +306,16 @@ export default function EstudianteRecuperacionesPage() {
       {showForm && (
         <div className="rounded-xl border border-rec-success-border bg-rec-success-bg p-5">
           <h2 className="mb-3 font-semibold text-rec-text-primary">Nueva solicitud de recuperación</h2>
+          {subjectQuery.error&&<p role="alert" className="mb-2 text-sm text-rec-danger-text">No se pudieron cargar las materias. <button type="button" className="min-h-11 underline" onClick={subjectQuery.reload}>Reintentar materias</button></p>}
+          {subjectQuery.loading&&<p role="status" className="mb-2 text-sm">Cargando materias…</p>}
           <form onSubmit={onCreateRequest} className="space-y-3">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-medium text-rec-text-muted">Materia *</label>
                 <select
                   className="w-full rounded-lg border border-rec-border-strong bg-rec-bg-elevated px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rec-primary"
+                  aria-label="Materia"
+                  disabled={subjectQuery.loading||subjectQuery.error||creating}
                   value={subjectId}
                   onChange={(e) => setSubjectId(e.target.value)}
                   required
@@ -426,10 +353,10 @@ export default function EstudianteRecuperacionesPage() {
             </div>
             <button
               type="submit"
-              disabled={disabled}
+              disabled={disabled||creating||subjectQuery.loading||subjectQuery.error||!subjects.length}
               className="rounded-lg bg-gradient-to-r from-[var(--rec-primary)] to-[var(--rec-primary-strong)] px-5 py-2 text-sm font-semibold text-rec-text-on-media shadow-sm hover:from-[var(--rec-primary-strong)] hover:to-[var(--rec-primary-strong)] disabled:opacity-50"
             >
-              Enviar solicitud
+              {creating?"Enviando…":"Enviar solicitud"}
             </button>
           </form>
         </div>
@@ -437,13 +364,14 @@ export default function EstudianteRecuperacionesPage() {
       </div>
 
       <div id="tour-est-rec-kpis">
-        {requests.length > 0 && (
+        {statsError&&<p role="status" className="text-sm text-rec-text-muted">Resumen no disponible. Puedes reintentar desde el listado.</p>}
+        {kpis && kpis.total > 0 && (
           <div className="flex flex-wrap gap-2">
             {[
               { label: "Total", value: kpis.total, color: "text-rec-text-secondary" },
-              { label: "Pendiente cierre", value: kpis.pending, color: "text-rec-warning-text" },
+              { label: "Pendientes", value: kpis.pending, color: "text-rec-warning-text" },
               { label: "Aceptadas", value: kpis.approved, color: "text-rec-info-text" },
-              { label: "Completada", value: kpis.completed, color: "text-rec-success-text" },
+              { label: "Completadas", value: kpis.completed, color: "text-rec-success-text" },
               ...(kpis.rejected > 0 ? [{ label: "Rechazadas", value: kpis.rejected, color: "text-rec-danger-text" }] : []),
               ...(kpis.avgScore != null ? [{ label: "Promedio nota", value: kpis.avgScore, color: "text-rec-text-secondary" }] : []),
             ].map((kpi) => (
@@ -458,13 +386,14 @@ export default function EstudianteRecuperacionesPage() {
 
       <div id="tour-est-rec-layout" className="grid grid-cols-1 gap-5 lg:grid-cols-[300px_1fr]">
         {/* Left: Request list */}
-        <div className="rounded-xl border border-rec-border-default bg-rec-bg-elevated">
-          <div className="flex items-center justify-between border-b border-rec-border-default px-4 py-3">
+        <section aria-label="Solicitudes de recuperación" className="min-w-0 rounded-xl border border-rec-border-default bg-rec-bg-elevated">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rec-border-default px-4 py-3">
             <h2 className="font-semibold text-rec-text-primary">Mis solicitudes</h2>
             <select
               className="rounded-md border border-rec-border-default bg-rec-bg-base px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-rec-primary"
+              aria-label="Estado de solicitud"
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as RecoveryRequestStatus | "ALL")}
+              onChange={(e) => {setStatusFilter(e.target.value as RecoveryRequestStatus | "ALL");setSelectedRequestId(null);setActiveTab("info");}}
             >
               <option value="ALL">Todas</option>
               {requestStatusOptions.map((s) => (
@@ -473,16 +402,15 @@ export default function EstudianteRecuperacionesPage() {
             </select>
           </div>
           <div className="max-h-[calc(100vh-300px)] min-h-48 overflow-y-auto p-2 space-y-1.5">
-            {loading && <p className="py-8 text-center text-sm text-rec-text-subtle">Cargando...</p>}
-            {!loading && filteredRequests.length === 0 && (
+            {!loading && !pageError && filteredRequests.length === 0 && (
               <div className="py-8 text-center text-rec-text-subtle">
                 <p className="text-2xl mb-1">📋</p>
                 <p className="text-sm">
-                  {requests.length === 0
+                  {statusFilter==="ALL"
                     ? "Aún no tienes solicitudes."
                     : "Sin solicitudes con este filtro."}
                 </p>
-                {requests.length === 0 && periodActive && (
+                {statusFilter==="ALL" && periodActive && (
                   <button
                     type="button"
                     onClick={() => setShowForm(true)}
@@ -513,7 +441,8 @@ export default function EstudianteRecuperacionesPage() {
                   </p>
                   <StatusBadge status={item.status} respondedAt={item.respondedAt} />
                 </div>
-                <div className="mt-1 flex items-center gap-2">
+                {item.currentAssignment===false&&<p className="mt-1 text-xs font-medium text-rec-warning-text">Historial · solo consulta</p>}
+                <div className="mt-1 flex flex-wrap items-center gap-2">
                   <span className="rounded bg-rec-bg-muted px-1.5 py-0.5 text-xs text-rec-text-muted">
                     {item.type === "RECOVERY" ? "Recuperación" : "Refuerzo"}
                   </span>
@@ -525,7 +454,8 @@ export default function EstudianteRecuperacionesPage() {
               </button>
             ))}
           </div>
-        </div>
+          <RecoveryPagination meta={meta} page={page} onPage={next=>{setPage(next);setSelectedRequestId(null);setActiveTab("info");}} loading={loading} error={pageError} retry={reload}/>
+        </section>
 
         {/* Right: Detail panel */}
         <div className="rounded-xl border border-rec-border-default bg-rec-bg-elevated">
@@ -551,6 +481,8 @@ export default function EstudianteRecuperacionesPage() {
                   </div>
                   <StatusBadge status={selectedRequest.status} respondedAt={selectedRequest.respondedAt} />
                 </div>
+                {selectedRequest.currentAssignment===false&&<p className="mt-3 rounded-lg border border-rec-warning-border bg-rec-warning-bg p-3 text-sm text-rec-warning-text">Esta solicitud es de una matrícula o asignación anterior. Conservas tu historial; consulta con Secretaría si necesitas continuar el proceso.</p>}
+                {detailError&&<p role="alert" className="mt-3 text-sm text-rec-danger-text">No se pudo cargar el detalle. <button type="button" className="min-h-11 underline" onClick={reloadDetail}>Reintentar detalle</button></p>}
                 {/* Tabs */}
                 <div className="mt-3 flex gap-1 flex-wrap">
                   {(["info", "activities", "messages"] as DetailTab[]).map((tab) => (
@@ -642,7 +574,7 @@ export default function EstudianteRecuperacionesPage() {
                       <button
                         type="button"
                         onClick={onDeleteMyRequest}
-                        disabled={disabled}
+                        disabled={caseDisabled}
                         className="rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-2 text-sm font-semibold text-rec-danger-text hover:bg-rec-danger-bg-strong disabled:opacity-50"
                       >
                         Eliminar solicitud pendiente
@@ -655,7 +587,7 @@ export default function EstudianteRecuperacionesPage() {
                 {activeTab === "activities" && (
                   <div className="space-y-3">
                     {detailLoading && <p className="text-sm text-rec-text-subtle">Cargando...</p>}
-                    {!detailLoading && activities.length === 0 && (
+                    {!detailLoading && !detailError && activities.length === 0 && (
                       <div className="rounded-lg border-2 border-dashed border-rec-border-default p-6 text-center text-rec-text-subtle">
                         <p className="text-2xl mb-1">📝</p>
                         <p className="text-sm">Aún no hay actividades asignadas.</p>
@@ -675,11 +607,12 @@ export default function EstudianteRecuperacionesPage() {
                       <span
                         className={`inline-block h-2.5 w-2.5 rounded-full ${isConnected ? "bg-rec-success-text" : "bg-rec-text-subtle"}`}
                       />
-                      {isConnected ? "Conectado en tiempo real" : "Sin conexión en tiempo real"}
+                      <span role="status">{isConnected ? "Conectado en tiempo real" : "Sin conexión en tiempo real"}</span>
+                      <button type="button" className="ml-auto min-h-11 underline" onClick={reloadDetail}>Actualizar mensajes</button>
                     </div>
                     {detailLoading && <p className="text-sm text-rec-text-subtle">Cargando mensajes...</p>}
                     <div className="max-h-80 overflow-y-auto space-y-2 rounded-lg border border-rec-border-default bg-rec-bg-base p-3">
-                      {messages.length === 0 && !detailLoading && (
+                      {messages.length === 0 && !detailLoading && !detailError && (
                         <p className="py-4 text-center text-sm text-rec-text-subtle">Sin mensajes. Puedes escribirle a tu docente.</p>
                       )}
                       {messages.map((msg) => {
@@ -700,7 +633,7 @@ export default function EstudianteRecuperacionesPage() {
                                     : `Docente ${msg.authorId}`}
                                 </p>
                               )}
-                              <p className="whitespace-pre-wrap">{msg.body}</p>
+                              <p className="whitespace-pre-wrap break-words">{msg.body}</p>
                               <p className={`mt-0.5 text-xs ${isMe ? "text-rec-success-text" : "text-rec-text-subtle"}`}>
                                 {fmtDateTime(msg.createdAt)}
                               </p>
@@ -713,18 +646,20 @@ export default function EstudianteRecuperacionesPage() {
                     {selectedRequest.status !== "REJECTED" && selectedRequest.status !== "COMPLETED" && (
                       <form onSubmit={onSendMessage} className="flex gap-2">
                         <input
-                          className="flex-1 rounded-lg border border-rec-border-strong px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rec-primary"
+                          className="min-w-0 flex-1 rounded-lg border border-rec-border-strong px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rec-primary"
+                          aria-label="Mensaje de recuperación"
+                          maxLength={2000}
                           placeholder="Escribe un mensaje a tu docente..."
                           value={messageBody}
                           onChange={(e) => setMessageBody(e.target.value)}
-                          disabled={disabled}
+                          disabled={caseDisabled||sending}
                         />
                         <button
                           type="submit"
-                          disabled={disabled || !messageBody.trim()}
+                          disabled={caseDisabled||!isConnected||sending||!messageBody.trim()}
                           className="rounded-lg bg-gradient-to-r from-[var(--rec-primary)] to-[var(--rec-primary-strong)] px-4 py-2 text-sm font-semibold text-rec-text-on-media shadow-sm hover:from-[var(--rec-primary-strong)] hover:to-[var(--rec-primary-strong)] disabled:opacity-50"
                         >
-                          Enviar
+                          {sending?"Enviando…":"Enviar"}
                         </button>
                       </form>
                     )}

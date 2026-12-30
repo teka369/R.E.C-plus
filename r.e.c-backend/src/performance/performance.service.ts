@@ -99,7 +99,10 @@ export class PerformanceService extends TenantScopedService {
 
   private async findGroupByGradeName(actor: Actor, grade: string) {
     const group = await this.prisma.group.findFirst({
-      where: { nombre: grade, ...this.scopeToInstitution(actor) },
+      where: {
+        nombre: grade,
+        institutionId: this.getActorInstitutionId(actor),
+      },
     });
     if (!group) throw new NotFoundException('Grado/Grupo no encontrado');
     return group;
@@ -143,10 +146,7 @@ export class PerformanceService extends TenantScopedService {
   }
 
   private async ensureCanViewGroupPerformance(actor: Actor, groupId: number) {
-    if (
-      actor.role === UserRole.SECRETARIA ||
-      actor.role === UserRole.SUPER_ADMIN
-    ) {
+    if (actor.role === UserRole.SECRETARIA) {
       const group = await this.prisma.group.findFirst({
         where: { id: groupId, ...this.scopeToInstitution(actor) },
         select: { id: true },
@@ -190,10 +190,7 @@ export class PerformanceService extends TenantScopedService {
   }
 
   private async ensureCanViewGradePerformance(actor: Actor, gradeId: number) {
-    if (
-      actor.role === UserRole.SECRETARIA ||
-      actor.role === UserRole.SUPER_ADMIN
-    ) {
+    if (actor.role === UserRole.SECRETARIA) {
       const exists = await this.prisma.group.findFirst({
         where: { gradeId, ...this.scopeToInstitution(actor) },
         select: { id: true },

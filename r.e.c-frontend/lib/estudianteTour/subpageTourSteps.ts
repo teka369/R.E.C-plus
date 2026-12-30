@@ -584,12 +584,12 @@ export const EST_RECUPERACIONES_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Lista y detalle",
       description:
-        "A la izquierda, tus solicitudes con filtro por estado. A la derecha, el panel de detalle con pestañas de información, actividades y mensajes.",
+        "Filtra por estado y utiliza Anterior y Siguiente para ver todo el historial. Selecciona una solicitud para consultar detalle, actividades y mensajes. Los casos de matrículas anteriores son de solo consulta.",
       side: "top",
       align: "start",
     },
     voice:
-      "Elige una solicitud a la izquierda para ver detalle, actividades y mensajes a la derecha.",
+      "Filtra por estado y cambia de página para encontrar tus solicitudes. Selecciona una para ver el detalle.",
   },
   {
     popover: {

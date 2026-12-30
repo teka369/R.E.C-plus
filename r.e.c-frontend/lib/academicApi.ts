@@ -166,8 +166,8 @@ export const academicApi = {
     return res.data;
   },
 
-  async listTeacherAssignments(teacherId: number): Promise<TeacherAssignment[]> {
-    const res = await api.get<TeacherAssignment[]>(`/academic/teachers/${teacherId}/assignments`);
+  async listTeacherAssignments(teacherId: number, signal?:AbortSignal): Promise<TeacherAssignment[]> {
+    const res = await api.get<TeacherAssignment[]>(`/academic/teachers/${teacherId}/assignments`,{signal});
     return res.data;
   },
   async getTeacherLoadSummary(limit?: number): Promise<TeacherLoadSummary[]> {
@@ -190,8 +190,8 @@ export const academicApi = {
     const res = await api.get<GroupSubject[]>(`/academic/groups/${groupId}/subjects`);
     return res.data;
   },
-  async listStudentSubjects(studentId: number): Promise<GroupSubject[]> {
-    const res = await api.get<GroupSubject[]>(`/academic/students/${studentId}/subjects`);
+  async listStudentSubjects(studentId: number, signal?: AbortSignal): Promise<GroupSubject[]> {
+    const res = await api.get<GroupSubject[]>(`/academic/students/${studentId}/subjects`,{signal});
     return res.data;
   },
   async assignSubjectToGroup(groupId: number, subjectId: number): Promise<GroupSubject> {

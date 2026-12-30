@@ -1,72 +1,87 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import Button from "@/components/ui/Button";
+import { useAuth } from "@/hooks/useAuth";
+import { useRecoveryQuery } from "@/hooks/useRecoveryRequests";
 import { recoverySettingsApi } from "@/lib/recoverySettingsApi";
 
-function getErrorMessage(error: unknown, fallback: string) {
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "response" in error &&
-    typeof (error as { response?: { data?: { message?: unknown } } }).response?.data?.message === "string"
-  ) {
-    return (error as { response?: { data?: { message?: string } } }).response?.data?.message ?? fallback;
-  }
-  return fallback;
+const ALLOWED_TYPES = new Set([
+  "application/pdf",
+  "image/png",
+  "image/jpeg",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+]);
+function statusCode(error: unknown) {
+  return (error as { response?: { status?: number } } | null)?.response?.status;
+}
+function uploadError(error: unknown) {
+  const msg = (
+    error as { response?: { data?: { message?: string | string[] } } } | null
+  )?.response?.data?.message;
+  return Array.isArray(msg)
+    ? msg.join(", ")
+    : typeof msg === "string"
+      ? msg
+      : "No se pudo publicar el horario. Conservamos el archivo seleccionado para reintentar.";
 }
 
 export default function RecoverySchedulePage() {
-  const [scheduleUrl, setScheduleUrl] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { user } = useAuth();
+  const input = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const loadSchedule = useCallback(async () => {
+  const load = useCallback(async (signal: AbortSignal) => {
     try {
-      setLoading(true);
-      setError(null);
-      const blob = await recoverySettingsApi.getScheduleBlob();
-      setScheduleUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return URL.createObjectURL(blob);
-      });
-    } catch {
-      setScheduleUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return null;
-      });
-      setError("No hay horario cargado actualmente");
-    } finally {
-      setLoading(false);
+      return await recoverySettingsApi.getScheduleBlob(signal);
+    } catch (error) {
+      if (statusCode(error) === 404) return null;
+      throw error;
     }
   }, []);
-
+  const schedule = useRecoveryQuery(user?.id ? String(user.id) : null, load);
+  const blob = schedule.data;
+  const [preview, setPreview] = useState<{ blob: Blob; url: string } | null>(
+    null,
+  );
   useEffect(() => {
-    loadSchedule();
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) setPreview({ blob, url });
+    });
     return () => {
-      setScheduleUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return null;
-      });
+      cancelled = true;
+      URL.revokeObjectURL(url);
     };
-  }, [loadSchedule]);
+  }, [blob]);
+  const scheduleUrl = preview?.blob === blob ? preview.url : null;
 
   const onUpload = async () => {
-    if (!selectedFile) return;
-
+    if (!selectedFile || uploading) return;
+    if (
+      !ALLOWED_TYPES.has(selectedFile.type) ||
+      selectedFile.size > 10 * 1024 * 1024
+    ) {
+      setError("Selecciona un PDF, PNG, JPG o Word de hasta 10 MB.");
+      return;
+    }
+    setUploading(true);
+    setError(null);
+    setMessage(null);
     try {
-      setUploading(true);
-      setMessage(null);
-      setError(null);
       await recoverySettingsApi.uploadSchedule(selectedFile);
-      await loadSchedule();
       setSelectedFile(null);
-      setMessage("Horario cargado correctamente");
-    } catch (error: unknown) {
-      setError(getErrorMessage(error, "No se pudo cargar el archivo"));
+      if (input.current) input.current.value = "";
+      setMessage("Horario publicado correctamente.");
+      schedule.reload();
+    } catch (error) {
+      setError(uploadError(error));
     } finally {
       setUploading(false);
     }
@@ -75,41 +90,115 @@ export default function RecoverySchedulePage() {
   return (
     <section className="sec-page space-y-5">
       <header className="border-b border-rec-border-default pb-5">
-        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">
+          Secretaría
+        </p>
         <h1 className="sec-title mt-1">Horario de recuperación</h1>
-        <p className="sec-subtitle max-w-2xl">Publica el archivo oficial. Docentes y estudiantes lo consultan desde sus paneles. Formatos: PDF, imagen o documento.</p>
+        <p className="sec-subtitle max-w-2xl">
+          Publica o reemplaza el horario oficial del período académico vigente.
+          Formatos: PDF, PNG, JPG o Word; máximo 10 MB.
+        </p>
       </header>
-
-      {message ? <div className="rounded border border-rec-success-border bg-rec-success-bg p-3 text-sm text-rec-success-text">{message}</div> : null}
-      {error ? <div className="rounded border border-rec-danger-border bg-rec-danger-bg p-3 text-sm text-rec-danger-text">{error}</div> : null}
-
-      <div className="sec-card p-4 flex flex-col gap-3 max-w-2xl">
+      {message && (
+        <div
+          role="status"
+          className="rounded border border-rec-success-border bg-rec-success-bg p-3 text-sm text-rec-success-text"
+        >
+          {message}
+        </div>
+      )}
+      {error && (
+        <div
+          role="alert"
+          className="rounded border border-rec-danger-border bg-rec-danger-bg p-3 text-sm text-rec-danger-text"
+        >
+          {error}
+        </div>
+      )}
+      <div className="sec-card flex max-w-2xl flex-col gap-3 p-4">
+        <label
+          htmlFor="recovery-schedule-file"
+          className="text-sm font-medium text-rec-text-primary"
+        >
+          Archivo del horario
+        </label>
         <input
+          ref={input}
+          id="recovery-schedule-file"
           type="file"
-          onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+          onChange={(e) => {
+            setSelectedFile(e.target.files?.[0] ?? null);
+            setError(null);
+          }}
           disabled={uploading}
-          className="rounded border border-rec-border-strong px-3 py-2 text-sm"
+          className="w-full min-w-0 rounded border border-rec-border-strong px-3 py-2 text-sm"
           accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
         />
-        <div className="flex items-center gap-2">
+        {selectedFile && (
+          <p className="break-words text-sm text-rec-text-muted">
+            {selectedFile.name}
+          </p>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
           <Button onClick={onUpload} disabled={!selectedFile || uploading}>
-            {uploading ? "Subiendo..." : "Subir horario"}
+            {uploading ? "Subiendo…" : "Publicar horario"}
           </Button>
-          {scheduleUrl ? (
-            <a href={scheduleUrl} download className="text-sm text-rec-info-text underline">
+          {scheduleUrl && (
+            <a
+              href={scheduleUrl}
+              download
+              className="inline-flex min-h-11 items-center text-sm text-rec-info-text underline"
+            >
               Descargar archivo actual
             </a>
-          ) : null}
+          )}
         </div>
       </div>
-
-      <div className="sec-card min-h-[400px]">
-        {loading ? (
-          <div className="p-4 text-sm text-rec-text-muted">Cargando archivo...</div>
-        ) : scheduleUrl ? (
-          <iframe title="Horario de recuperación" src={scheduleUrl} className="w-full min-h-[600px]" />
+      <div className="sec-card min-h-48 overflow-hidden">
+        {schedule.loading ? (
+          <p role="status" className="p-4 text-sm text-rec-text-muted">
+            Cargando archivo…
+          </p>
+        ) : schedule.error ? (
+          <p role="alert" className="p-4 text-sm text-rec-danger-text">
+            No se pudo consultar el horario.{" "}
+            <button
+              type="button"
+              onClick={schedule.reload}
+              className="min-h-11 font-semibold underline"
+            >
+              Reintentar horario
+            </button>
+          </p>
+        ) : !blob ? (
+          <p className="p-4 text-sm text-rec-text-muted">
+            Aún no hay horario publicado para el período vigente.
+          </p>
+        ) : !scheduleUrl ? (
+          <p role="status" className="p-4 text-sm text-rec-text-muted">
+            Preparando archivo…
+          </p>
+        ) : blob.type === "application/pdf" ? (
+          <iframe
+            title="Horario de recuperación"
+            src={scheduleUrl}
+            className="min-h-[480px] w-full"
+            sandbox="allow-same-origin"
+          />
+        ) : blob.type === "image/png" || blob.type === "image/jpeg" ? (
+          <Image
+            src={scheduleUrl}
+            alt="Horario oficial de recuperación"
+            width={1000}
+            height={800}
+            unoptimized
+            className="h-auto max-h-[80vh] w-full object-contain"
+          />
         ) : (
-          <div className="p-4 text-sm text-rec-text-muted">No hay archivo disponible.</div>
+          <p className="p-4 text-sm text-rec-text-muted">
+            El horario está publicado. Descarga el archivo para consultarlo en
+            tu dispositivo.
+          </p>
         )}
       </div>
     </section>

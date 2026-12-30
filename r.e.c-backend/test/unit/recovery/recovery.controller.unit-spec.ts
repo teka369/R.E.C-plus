@@ -122,7 +122,7 @@ describe('RecoveryController', () => {
       originalName: 'att.pdf',
       fileContent: Buffer.from('pdf'),
     });
-    const res = { setHeader: jest.fn() } as any;
+    const res = { setHeader: jest.fn(), attachment: jest.fn() } as any;
     const result = await controller.downloadActivityAttachment(5, req, res);
     expect(res.setHeader).toHaveBeenCalledWith(
       'Content-Type',

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 
-import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useMemo, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useRecoveryChat } from "@/hooks/useRecoveryChat";
 import { academicApi, type TeacherAssignment } from "@/lib/academicApi";
@@ -11,11 +11,11 @@ import {
   type RecoveryActivity,
   type RecoveryActivityStatus,
   type RecoveryActivityType,
-  type RecoveryMessage,
-  type RecoveryRequest,
   type RecoveryRequestStatus,
 } from "@/lib/recoveryApi";
 import { useRecoveryWindow } from "@/hooks/useRecoveryWindow";
+import {useRecoveryDetail,useRecoveryQuery,useRecoveryRequests} from "@/hooks/useRecoveryRequests";
+import {RecoveryPagination} from "@/components/recovery/RecoveryPagination";
 
 // Constants
 
@@ -127,18 +127,11 @@ export default function DocenteRecuperacionesPage() {
   const { user } = useAuth();
 
   // ���� State ����������������������������������������������������������������������������������������������������������������������������������������
-  const [assignments, setAssignments] = useState<TeacherAssignment[]>([]);
-  const [requests, setRequests] = useState<RecoveryRequest[]>([]);
-  const [activities, setActivities] = useState<RecoveryActivity[]>([]);
-  const [initialMessages, setInitialMessages] = useState<RecoveryMessage[]>([]);
 
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
-  const [selectedRequestId, setSelectedRequestId] = useState<number | null>(null);
-  const [statusFilter, setStatusFilter] = useState<RecoveryRequestStatus | "ALL">("ALL");
+  const [preferredRequestId, setSelectedRequestId] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<DetailTab>("info");
 
-  const [loading, setLoading] = useState(true);
-  const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const { periodActive, periodLoading, periodEndAt, periodError, nowMs, retryPeriod } = useRecoveryWindow();
@@ -158,14 +151,27 @@ export default function DocenteRecuperacionesPage() {
   const [activityFile, setActivityFile] = useState<File | null>(null);
   const [activityFormOpen, setActivityFormOpen] = useState(false);
 
-  // Message
-  const [messageBody, setMessageBody] = useState("");
-  const { messages, sendMessage, isConnected } = useRecoveryChat(selectedRequestId, initialMessages);
+  const {requests,meta,page,setPage,statusFilter,setStatusFilter,loading,error:pageError,reload,stats,statsError}=useRecoveryRequests('teacher',Number(user?.id)||null,selectedGroupId);
+  const selectedRequest=requests.find(item=>item.id===preferredRequestId)??requests[0]??null;
+  const selectedRequestId=selectedRequest?.id??null;
+  const {activities,initialMessages,detailLoading,detailError,reloadDetail}=useRecoveryDetail(selectedRequestId);
+  const [messageDrafts,setMessageDrafts]=useState<Record<number,string>>({});
+  const messageBody=selectedRequestId?messageDrafts[selectedRequestId]??'':'';
+  const setMessageBody=(value:string)=>{if(selectedRequestId)setMessageDrafts(prev=>({...prev,[selectedRequestId]:value}));};
+  const {messages,sendMessage,isConnected,sending}=useRecoveryChat(selectedRequestId,initialMessages);
+  const filteredRequests=requests;
+  const disabled=periodLoading||!periodActive||selectedRequest?.currentAssignment!==true;
+
+
+  const teacherId=Number(user?.id)||null;
+  const loadAssignments=useCallback((signal:AbortSignal)=>academicApi.listTeacherAssignments(teacherId!,signal),[teacherId]);
+  const assignmentQuery=useRecoveryQuery(teacherId?String(teacherId):null,loadAssignments);
+  const {loading:assignmentLoading,error:assignmentError,reload:retryAssignments}=assignmentQuery;
 
   // Derived
   const groups = useMemo(() => {
     const map = new Map<number, { id: number; label: string }>();
-    assignments.forEach((item) => {
+    (assignmentQuery.data??[]).forEach((item:TeacherAssignment) => {
       if (!item.group?.id) return;
       map.set(item.group.id, {
         id: item.group.id,
@@ -173,106 +179,25 @@ export default function DocenteRecuperacionesPage() {
       });
     });
     return Array.from(map.values());
-  }, [assignments]);
+  }, [assignmentQuery.data]);
 
-  const filteredRequests = useMemo(() => {
-    if (statusFilter === "ALL") return requests;
-    return requests.filter((r) => r.status === statusFilter);
-  }, [requests, statusFilter]);
-
-  const selectedRequest = useMemo(
-    () => requests.find((item) => item.id === selectedRequestId) ?? null,
-    [requests, selectedRequestId],
-  );
-
-  const kpis = useMemo(
-    () => ({
-      total: requests.length,
-      pending: requests.filter((r) => r.status === "PENDING").length,
-      approved: requests.filter((r) => r.status === "APPROVED").length,
-      completed: requests.filter((r) => r.status === "COMPLETED").length,
-      rejected: requests.filter((r) => r.status === "REJECTED").length,
-    }),
-    [requests],
-  );
-
-  // Loaders
-  const loadAssignments = useCallback(async () => {
-    const teacherId = Number(user?.id);
-    if (!teacherId) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await academicApi.listTeacherAssignments(teacherId);
-      setAssignments(data);
-      setSelectedGroupId((prev) => prev ?? data[0]?.group?.id ?? null);
-    } catch (err: unknown) {
-      setError(getErrorMessage(err, "No se pudieron cargar asignaciones"));
-    } finally {
-      setLoading(false);
-    }
-  }, [user?.id]);
-
-  const loadRequestsByGroup = useCallback(async (groupId: number) => {
-    setError(null);
-    try {
-      const data = await recoveryApi.listGroupRequests(groupId);
-      setRequests(data);
-      setSelectedRequestId((prev) => prev ?? data[0]?.id ?? null);
-    } catch (err: unknown) {
-      setError(getErrorMessage(err, "No se pudieron cargar solicitudes"));
-      setRequests([]);
-      setSelectedRequestId(null);
-    }
-  }, []);
-
-  const loadDetail = useCallback(async (requestId: number) => {
-    setDetailLoading(true);
-    try {
-      const activityList = await recoveryApi.listActivities(requestId);
-      setActivities(activityList);
-    } catch {
-      setActivities([]);
-    } finally {
-      setDetailLoading(false);
-    }
-  }, []);
-
-  // Effects
-  useEffect(() => {
-    loadAssignments();
-  }, [loadAssignments]);
-
-
-
-  useEffect(() => {
-    if (!selectedGroupId) {
-      setRequests([]);
-      setSelectedRequestId(null);
-      return;
-    }
-    loadRequestsByGroup(selectedGroupId);
-  }, [selectedGroupId, loadRequestsByGroup]);
-
-  useEffect(() => {
-    if (!selectedRequestId) {
-      setActivities([]);
-      setInitialMessages([]);
-      return;
-    }
-    loadDetail(selectedRequestId);
-    recoveryApi
-      .listMessages(selectedRequestId)
-      .then((data) => setInitialMessages(data))
-      .catch(() => setInitialMessages([]));
-    const current = requests.find((item) => item.id === selectedRequestId);
-    if (current) {
-      setStatus(current.status);
-      setTeacherComment(current.teacherComment ?? "");
-      setDueDate(current.dueDate ? new Date(current.dueDate).toISOString().slice(0, 16) : "");
-      setFinalScore(current.finalScore != null ? String(current.finalScore) : "");
-    }
-  }, [selectedRequestId, requests, loadDetail]);
+  // Reset the edit form only when selecting another record or after a
+  // successful refresh, not on each keystroke or incoming chat message.
+  const formKey=selectedRequest?JSON.stringify([selectedRequest.id,selectedRequest.status,selectedRequest.teacherComment,selectedRequest.dueDate,selectedRequest.finalScore]):'none';
+  const [seenForm,setSeenForm]=useState(formKey);
+  if(formKey!==seenForm){
+    setSeenForm(formKey);
+    setStatus(selectedRequest?.status??'PENDING');
+    setTeacherComment(selectedRequest?.teacherComment??'');
+    setDueDate(selectedRequest?.dueDate?new Date(selectedRequest.dueDate).toISOString().slice(0,16):'');
+    setFinalScore(selectedRequest?.finalScore!=null?String(selectedRequest.finalScore):'');
+    setActivityFormOpen(false);
+    setActivityTitle('');
+    setActivityDescription('');
+    setActivityStartAt('');
+    setActivityDueAt('');
+    setActivityFile(null);
+  }
 
   const showSuccess = (msg: string) => {
     setSuccess(msg);
@@ -283,7 +208,7 @@ export default function DocenteRecuperacionesPage() {
   const onUpdateRequestStatus = async (event: FormEvent) => {
     event.preventDefault();
     if (!selectedRequestId) return;
-    if (periodLoading || !periodActive) { setError("El periodo de recuperación está inactivo."); return; }
+    if (disabled) { setError("Esta solicitud es de solo consulta o el periodo está inactivo."); return; }
     if (status === "COMPLETED" && !finalScore) {
       setError("Para marcar como 'Completada' debes registrar una nota final.");
       return;
@@ -296,7 +221,7 @@ export default function DocenteRecuperacionesPage() {
         finalScore: finalScore ? Number(finalScore) : undefined,
       });
       showSuccess("Estado actualizado correctamente.");
-      if (selectedGroupId) await loadRequestsByGroup(selectedGroupId);
+      reload();
     } catch (err: unknown) {
       setError(getErrorMessage(err, "No se pudo actualizar la solicitud"));
     }
@@ -305,7 +230,7 @@ export default function DocenteRecuperacionesPage() {
   const onCreateActivity = async (event: FormEvent) => {
     event.preventDefault();
     if (!selectedRequestId || !activityTitle.trim() || !activityDescription.trim() || !activityDueAt) return;
-    if (periodLoading || !periodActive) { setError("El periodo de recuperación está inactivo."); return; }
+    if (disabled) { setError("Esta solicitud es de solo consulta o el periodo está inactivo."); return; }
     try {
       const created = await recoveryApi.createActivity(selectedRequestId, {
         title: activityTitle.trim(),
@@ -318,27 +243,27 @@ export default function DocenteRecuperacionesPage() {
       setActivityTitle(""); setActivityDescription(""); setActivityStartAt(""); setActivityDueAt(""); setActivityFile(null);
       setActivityFormOpen(false);
       showSuccess("Actividad creada correctamente.");
-      await loadDetail(selectedRequestId);
+      reloadDetail();
     } catch (err: unknown) {
       setError(getErrorMessage(err, "No se pudo crear la actividad"));
     }
   };
 
   const onUploadActivityAttachment = async (activityId: number, file: File) => {
-    if (periodLoading || !periodActive) { setError("El periodo de recuperación está inactivo."); return; }
+    if (disabled) { setError("Esta solicitud es de solo consulta o el periodo está inactivo."); return; }
     try {
       await recoveryApi.uploadActivityAttachment(activityId, file);
-      if (selectedRequestId) await loadDetail(selectedRequestId);
+      reloadDetail();
     } catch (err: unknown) {
       setError(getErrorMessage(err, "No se pudo cargar el adjunto"));
     }
   };
 
   const onUpdateActivityQuick = async (activityId: number, nextStatus: RecoveryActivityStatus, scoreText: string) => {
-    if (periodLoading || !periodActive) { setError("El periodo de recuperación está inactivo."); return; }
+    if (disabled) { setError("Esta solicitud es de solo consulta o el periodo está inactivo."); return; }
     try {
       await recoveryApi.updateActivity(activityId, { status: nextStatus, score: scoreText ? Number(scoreText) : undefined });
-      if (selectedRequestId) await loadDetail(selectedRequestId);
+      reloadDetail();
       showSuccess("Actividad actualizada.");
     } catch (err: unknown) {
       setError(getErrorMessage(err, "No se pudo actualizar la actividad"));
@@ -347,23 +272,23 @@ export default function DocenteRecuperacionesPage() {
 
   const onDeleteRequest = async () => {
     if (!selectedRequestId) return;
-    if (periodLoading || !periodActive) { setError("El periodo de recuperación está inactivo."); return; }
+    if (disabled) { setError("Esta solicitud es de solo consulta o el periodo está inactivo."); return; }
     if (!window.confirm("¿Eliminar esta solicitud y todo su historial de actividades y mensajes?")) return;
     try {
       await recoveryApi.deleteRequest(selectedRequestId);
-      setActivities([]); setInitialMessages([]);
-      if (selectedGroupId) await loadRequestsByGroup(selectedGroupId);
+      setPage(1);
+      reload();
     } catch (err: unknown) {
       setError(getErrorMessage(err, "No se pudo eliminar la solicitud"));
     }
   };
 
   const onDeleteActivity = async (activityId: number) => {
-    if (periodLoading || !periodActive) { setError("El periodo de recuperación está inactivo."); return; }
+    if (disabled) { setError("Esta solicitud es de solo consulta o el periodo está inactivo."); return; }
     if (!window.confirm("¿Eliminar esta actividad?")) return;
     try {
       await recoveryApi.deleteActivity(activityId);
-      if (selectedRequestId) await loadDetail(selectedRequestId);
+      reloadDetail();
       showSuccess("Actividad eliminada.");
     } catch (err: unknown) {
       setError(getErrorMessage(err, "No se pudo eliminar la actividad"));
@@ -373,16 +298,15 @@ export default function DocenteRecuperacionesPage() {
   const onSendMessage = async (event: FormEvent) => {
     event.preventDefault();
     if (!selectedRequestId || !messageBody.trim()) return;
-    if (periodLoading || !periodActive) { setError("El periodo de recuperación está inactivo."); return; }
+    if (disabled) { setError("Esta solicitud es de solo consulta o el periodo está inactivo."); return; }
     try {
-      sendMessage(messageBody);
+      await sendMessage(messageBody);
       setMessageBody("");
     } catch (err: unknown) {
       setError(getErrorMessage(err, "No se pudo enviar el mensaje"));
     }
   };
 
-  const disabled = periodLoading || !periodActive;
   const periodRemainingMs = periodEndAt ? Math.max(0, new Date(periodEndAt).getTime() - nowMs) : 0;
   const periodDays = Math.floor(periodRemainingMs / 86400000);
   const periodHours = Math.floor((periodRemainingMs % 86400000) / 3600000);
@@ -458,48 +382,38 @@ export default function DocenteRecuperacionesPage() {
       <div id="tour-rec-panel" className="rounded-xl border bg-rec-bg-elevated p-4" style={{ borderColor: "var(--rec-soft)" }}>
         <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-rec-text-subtle">Panel operativo</p>
         <div className="flex flex-wrap items-center gap-4">
-          {loading && <span className="text-sm text-rec-text-subtle">Cargando grupos...</span>}
-          {!loading && groups.length === 0 && (
-            <p className="text-sm text-rec-text-subtle">No tienes grupos asignados.</p>
-          )}
-          {!loading && groups.length > 0 && (
-            <select
-              className="rounded-lg border px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
-              style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)" }}
-              value={selectedGroupId ?? ""}
-              onChange={(e) => {
-                setSelectedGroupId(Number(e.target.value) || null);
-                setSelectedRequestId(null);
-                setStatusFilter("ALL");
-              }}
-            >
-              {groups.map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.label}
-                </option>
-              ))}
-            </select>
-          )}
-          {requests.length > 0 ? (
-            <p className="text-sm text-rec-text-secondary">
-              {kpis.total} solicitudes · {kpis.pending} pendientes de cierre · {kpis.approved} aceptadas · {kpis.completed} aprobadas
-              {kpis.rejected > 0 ? ` · ${kpis.rejected} rechazadas` : ""}
-            </p>
-          ) : null}
+          {assignmentLoading && <span className="text-sm text-rec-text-subtle">Cargando grupos…</span>}
+          {assignmentError && <p role="alert" className="text-sm text-rec-danger-text">No se pudieron cargar los grupos. <button type="button" className="min-h-11 underline" onClick={retryAssignments}>Reintentar grupos</button></p>}
+          <select
+            aria-label="Grupo de recuperación"
+            className="min-h-11 max-w-full rounded-lg border border-rec-border-default bg-rec-bg-base px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-rec-primary"
+            value={selectedGroupId??""}
+            onChange={e=>{setSelectedGroupId(Number(e.target.value)||null);setSelectedRequestId(null);setStatusFilter("ALL");setPage(1);setActiveTab("info");}}
+          >
+            <option value="">Todas mis solicitudes (incluye historial)</option>
+            {groups.map(g=><option key={g.id} value={g.id}>{g.label}</option>)}
+          </select>
+          {!assignmentLoading&&!assignmentError&&groups.length===0&&<p className="text-sm text-rec-text-muted">Sin grupos vigentes. Puedes consultar solicitudes anteriores.</p>}
+          {stats&&<p className="text-sm text-rec-text-secondary">
+            {stats.total} solicitudes · {stats.statusBreakdown.PENDING??0} pendientes · {stats.statusBreakdown.APPROVED??0} en proceso · {stats.statusBreakdown.COMPLETED??0} completadas
+            {(stats.statusBreakdown.REJECTED??0)>0?` · ${stats.statusBreakdown.REJECTED} rechazadas`:""}
+          </p>}
+          {statsError&&<p role="status" className="text-sm text-rec-text-muted">Resumen no disponible. Puedes reintentar desde el listado.</p>}
         </div>
       </div>
 
       {/* Main two-column layout */}
       <div id="tour-rec-layout" className="grid grid-cols-1 gap-5 lg:grid-cols-[320px_1fr]">
         {/* Left: Request list */}
-        <div className="rounded-xl border border-rec-border-default bg-rec-bg-elevated">
-          <div className="flex items-center justify-between border-b border-rec-border-default px-4 py-3">
+        <section aria-label="Solicitudes de recuperación" className="min-w-0 rounded-xl border border-rec-border-default bg-rec-bg-elevated">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-rec-border-default px-4 py-3">
             <h2 className="font-semibold text-rec-text-primary">Solicitudes</h2>
             <select
               className="rounded-md border px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-[color:var(--rec-primary)]"
               style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)" }}
+              aria-label="Estado de solicitud"
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as RecoveryRequestStatus | "ALL")}
+              onChange={(e) => {setStatusFilter(e.target.value as RecoveryRequestStatus | "ALL");setSelectedRequestId(null);setActiveTab("info");}}
             >
               <option value="ALL">Todos los estados</option>
               {requestStatusOptions.map((s) => (
@@ -510,11 +424,11 @@ export default function DocenteRecuperacionesPage() {
             </select>
           </div>
           <div className="max-h-[calc(100vh-300px)] min-h-48 overflow-y-auto p-2 space-y-1.5">
-            {filteredRequests.length === 0 && (
+            {!loading && !pageError && filteredRequests.length === 0 && (
               <div className="py-8 text-center text-rec-text-subtle">
                 <p className="text-sm font-semibold">Sin datos</p>
                 <p className="text-sm">
-                  {requests.length === 0 ? "Sin solicitudes en este grupo." : "Sin solicitudes con este filtro."}
+                  {statusFilter==="ALL" ? "Sin solicitudes para este grupo o historial." : "Sin solicitudes con este filtro."}
                 </p>
               </div>
             )}
@@ -540,12 +454,13 @@ export default function DocenteRecuperacionesPage() {
                         : `Estudiante ${item.studentId}`}
                     </p>
                     <p className="mt-0.5 truncate text-xs text-rec-text-subtle">
-                      {item.subject?.nombre ?? `Materia ${item.subjectId}`}
+                      {item.subject?.nombre ?? `Materia ${item.subjectId}`} · {item.group?.nombre??"Grupo"}
                     </p>
                   </div>
                   <StatusBadge status={item.status} respondedAt={item.respondedAt} />
                 </div>
-                <div className="mt-1.5 flex items-center gap-2">
+                {item.currentAssignment===false&&<p className="mt-1 text-xs font-medium text-rec-warning-text">Historial · solo consulta</p>}
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
                   <span className="rounded bg-rec-bg-muted px-1.5 py-0.5 text-xs text-rec-text-muted">
                     {item.type === "RECOVERY" ? "Recuperación" : "Refuerzo"}
                   </span>
@@ -554,7 +469,8 @@ export default function DocenteRecuperacionesPage() {
               </button>
             ))}
           </div>
-        </div>
+          <RecoveryPagination meta={meta} page={page} onPage={next=>{setPage(next);setSelectedRequestId(null);setActiveTab("info");}} loading={loading} error={pageError} retry={reload}/>
+        </section>
 
         {/* Right: Detail panel */}
         <div id="tour-rec-detalle" className="rounded-xl border border-rec-border-default bg-rec-bg-elevated">
@@ -582,6 +498,8 @@ export default function DocenteRecuperacionesPage() {
                   </div>
                   <StatusBadge status={selectedRequest.status} respondedAt={selectedRequest.respondedAt} />
                 </div>
+                {selectedRequest.currentAssignment===false&&<p className="mt-3 rounded-lg border border-rec-warning-border bg-rec-warning-bg p-3 text-sm text-rec-warning-text">Esta solicitud pertenece a una matrícula o asignación que ya no está vigente. Puedes consultar el historial; Secretaría puede orientar su continuidad.</p>}
+                {detailError&&<p role="alert" className="mt-3 text-sm text-rec-danger-text">No se pudo cargar el detalle. <button type="button" className="min-h-11 underline" onClick={reloadDetail}>Reintentar detalle</button></p>}
                 {/* Tabs */}
                 <div className="mt-3 flex gap-1 flex-wrap">
                   {(["info", "activities", "messages"] as DetailTab[]).map((tab) => (
@@ -739,7 +657,7 @@ export default function DocenteRecuperacionesPage() {
                 {activeTab === "activities" && (
                   <div className="space-y-4">
                     {detailLoading && <p className="text-sm text-rec-text-subtle">Cargando...</p>}
-                    {!detailLoading && activities.length === 0 && (
+                    {!detailLoading && !detailError && activities.length === 0 && (
                       <div className="rounded-lg border-2 border-dashed border-rec-border-default p-6 text-center text-rec-text-subtle">
                         <p className="text-sm">Sin actividades asignadas.</p>
                         <p className="text-xs mt-1">Crea la primera actividad para este estudiante.</p>
@@ -863,11 +781,12 @@ export default function DocenteRecuperacionesPage() {
                       <span
                         className={`inline-block h-2.5 w-2.5 rounded-full ${isConnected ? "bg-rec-success-text" : "bg-rec-text-subtle"}`}
                       />
-                      {isConnected ? "Conectado en tiempo real" : "Sin conexión en tiempo real"}
+                      <span role="status">{isConnected ? "Conectado en tiempo real" : "Sin conexión en tiempo real"}</span>
+                      <button type="button" className="ml-auto min-h-11 underline" onClick={reloadDetail}>Actualizar mensajes</button>
                     </div>
                     {detailLoading && <p className="text-sm text-rec-text-subtle">Cargando mensajes...</p>}
                     <div className="max-h-80 overflow-y-auto space-y-2 rounded-lg border border-rec-border-default bg-rec-bg-base p-3">
-                      {messages.length === 0 && !detailLoading && (
+                      {messages.length === 0 && !detailLoading && !detailError && (
                         <p className="py-4 text-center text-sm text-rec-text-subtle">Sin mensajes. Inicia la conversación.</p>
                       )}
                       {messages.map((msg) => {
@@ -889,7 +808,7 @@ export default function DocenteRecuperacionesPage() {
                                     : `Usuario ${msg.authorId}`}
                                 </p>
                               )}
-                              <p className="whitespace-pre-wrap">{msg.body}</p>
+                              <p className="whitespace-pre-wrap break-words">{msg.body}</p>
                               <p className={`mt-0.5 text-xs ${isMe ? "text-rec-text-on-media/75" : "text-rec-text-subtle"}`}>
                                 {fmtDateTime(msg.createdAt)}
                               </p>
@@ -900,19 +819,22 @@ export default function DocenteRecuperacionesPage() {
                     </div>
                     <form onSubmit={onSendMessage} className="flex gap-2">
                       <input
-                        className="flex-1 rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
+                        className="min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
                         style={{ borderColor: "var(--rec-soft)" }}
+                        aria-label="Mensaje de recuperación"
+                        maxLength={2000}
                         placeholder="Escribe un mensaje..."
                         value={messageBody}
                         onChange={(e) => setMessageBody(e.target.value)}
+                        disabled={disabled||sending}
                       />
                       <button
                         type="submit"
-                        disabled={disabled || !messageBody.trim()}
+                        disabled={disabled || !isConnected || sending || !messageBody.trim()}
                         className="rounded-lg px-4 py-2 text-sm font-semibold text-rec-text-on-media shadow-sm hover:opacity-90 disabled:opacity-50"
                         style={{ background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))" }}
                       >
-                        Enviar
+                        {sending?"Enviando…":"Enviar"}
                       </button>
                     </form>
                   </div>

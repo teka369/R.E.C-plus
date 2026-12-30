@@ -9,6 +9,7 @@ import {
   MinLength,
 } from 'class-validator';
 import { RecoveryRequestStatus, RecoveryRequestType } from '@prisma/client';
+import { PaginationQuery } from '../../common/dto/pagination.dto';
 
 export class CreateRecoveryRequestDto {
   @IsInt()
@@ -39,4 +40,10 @@ export class UpdateRecoveryRequestStatusDto {
   @IsOptional()
   @IsNumber({ maxDecimalPlaces: 2 })
   finalScore?: number;
+}
+
+export class RecoveryRequestQuery extends PaginationQuery {
+  @IsOptional()
+  @IsEnum(RecoveryRequestStatus)
+  status?: RecoveryRequestStatus;
 }

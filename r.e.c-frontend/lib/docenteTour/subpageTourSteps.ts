@@ -437,24 +437,24 @@ export const RECUPERACIONES_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Grupo y contadores",
       description:
-        "Elige el grupo y revisa totales por estado: pendientes, aceptadas, completadas y rechazadas.",
+        "Elige un grupo o Todas mis solicitudes (incluye historial). Los contadores abarcan todas las páginas, no solo las visibles.",
       side: "bottom",
       align: "start",
     },
     voice:
-      "Selecciona grupo y mira los contadores de solicitudes por estado.",
+      "Selecciona un grupo o consulta todas tus solicitudes, incluso las históricas.",
   },
   {
     selector: "#tour-rec-layout",
     popover: {
       title: "Solicitudes y detalle",
       description:
-        "A la izquierda la lista filtrable; al elegir una solicitud ves el detalle, actividades y mensajes. Responde y actualiza el estado según el flujo del colegio.",
+        "Filtra por estado y recorre todas las páginas con Anterior y Siguiente. Selecciona una solicitud para ver sus actividades y mensajes. Si la asignación ya no está vigente, es de solo consulta.",
       side: "top",
       align: "start",
     },
     voice:
-      "A la izquierda están las solicitudes; al seleccionar una ves el detalle, actividades y mensajes para dar seguimiento.",
+      "Filtra y cambia de página para encontrar un caso. Los casos históricos siguen disponibles para consulta.",
   },
   {
     selector: "#tour-rec-detalle",

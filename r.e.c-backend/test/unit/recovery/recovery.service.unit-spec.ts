@@ -23,12 +23,14 @@ jest.mock('node:crypto', () => {
 describe('RecoveryService (unit)', () => {
   const prisma = {
     academicPeriod: { findFirst: jest.fn() },
+    user: { findFirst: jest.fn() },
     $queryRaw: jest.fn(),
     group: { findFirst: jest.fn() },
     teacherAssignment: { findFirst: jest.fn() },
     studentGroup: { findFirst: jest.fn() },
     recoveryRequest: {
       findUnique: jest.fn(),
+      findFirst: jest.fn(),
       findMany: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
@@ -82,14 +84,34 @@ describe('RecoveryService (unit)', () => {
     groupId: 10,
     subjectId: 3,
     status: 'PENDING',
-    student: { id: 30, nombres: 'Juan', apellidos: 'P', email: 'j@t.co' },
-    teacher: { id: 5, nombres: 'Prof', apellidos: 'X', email: 'p@t.co' },
-    subject: { id: 3, nombre: 'Matemáticas' },
-    group: { id: 10, nombre: '1A', institutionId: 1 },
+    deletedAt: null,
+    student: {
+      institutionId: 1,
+      id: 30,
+      nombres: 'Juan',
+      apellidos: 'P',
+      email: 'j@t.co',
+    },
+    teacher: {
+      institutionId: 1,
+      id: 5,
+      nombres: 'Prof',
+      apellidos: 'X',
+      email: 'p@t.co',
+    },
+    subject: { institutionId: 1, id: 3, nombre: 'Matemáticas' },
+    group: {
+      id: 10,
+      nombre: '1A',
+      institutionId: 1,
+      grade: { institutionId: 1 },
+    },
   };
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
+    prisma.$queryRaw.mockResolvedValue([]);
+    prisma.studentGroup.findFirst.mockResolvedValue({ id: 1, groupId: 10 });
     prisma.recoveryRequest.findUnique.mockResolvedValue(mockRequest);
     service = new RecoveryService(prisma as never);
   });
@@ -100,14 +122,18 @@ describe('RecoveryService (unit)', () => {
     const now = new Date();
     const future = new Date(now.getTime() + 86400000);
     const past = new Date(now.getTime() - 86400000);
-    prisma.$queryRaw.mockResolvedValue([{ startAt: past, endAt: future }]);
+    prisma.$queryRaw.mockResolvedValue([
+      { id: 1, startAt: past, endAt: future },
+    ]);
   }
 
   function setupRecoveryPeriodInactive() {
     prisma.academicPeriod.findFirst.mockResolvedValue({ id: 1 });
     const past = new Date(Date.now() - 86400000 * 2);
     const yesterday = new Date(Date.now() - 86400000);
-    prisma.$queryRaw.mockResolvedValue([{ startAt: past, endAt: yesterday }]);
+    prisma.$queryRaw.mockResolvedValue([
+      { id: 1, startAt: past, endAt: yesterday },
+    ]);
   }
 
   // ======================================================
@@ -388,6 +414,7 @@ describe('RecoveryService (unit)', () => {
         teacherId: profesor.userId,
         requestId: 1,
         request: mockRequest,
+        teacher: { institutionId: 1 },
       });
       prisma.recoveryActivity.update.mockResolvedValue({
         id: 1,
@@ -408,6 +435,7 @@ describe('RecoveryService (unit)', () => {
         teacherId: profesor.userId,
         requestId: 1,
         request: mockRequest,
+        teacher: { institutionId: 1 },
       });
 
       await expect(
@@ -423,6 +451,7 @@ describe('RecoveryService (unit)', () => {
         id: 1,
         teacherId: 999,
         request: mockRequest,
+        teacher: { institutionId: 1 },
       });
 
       await expect(
@@ -481,6 +510,7 @@ describe('RecoveryService (unit)', () => {
         teacherId: 5,
         requestId: 1,
         request: mockRequest,
+        teacher: { institutionId: 1 },
       });
       prisma.recoveryRequest.findUnique.mockResolvedValue(mockRequest);
       prisma.recoveryActivity.delete.mockResolvedValue({});
@@ -497,6 +527,7 @@ describe('RecoveryService (unit)', () => {
         teacherId: 999,
         requestId: 1,
         request: mockRequest,
+        teacher: { institutionId: 1 },
       });
       prisma.recoveryRequest.findUnique.mockResolvedValue(mockRequest);
 
@@ -545,12 +576,9 @@ describe('RecoveryService (unit)', () => {
   describe('statsByGroup', () => {
     it('retorna estadísticas del grupo', async () => {
       prisma.group.findFirst.mockResolvedValue({ id: 10 });
-      prisma.recoveryRequest.count
-        .mockResolvedValueOnce(5) // total
-        .mockResolvedValueOnce(3); // approvedOrCompleted
       prisma.recoveryRequest.groupBy.mockResolvedValue([
-        { status: 'APPROVED', _count: { _all: 2 } },
-        { status: 'PENDING', _count: { _all: 3 } },
+        { status: 'APPROVED', _count: { _all: 3 } },
+        { status: 'PENDING', _count: { _all: 2 } },
       ]);
 
       const result = await service.statsByGroup(secretaria, 10);
@@ -562,7 +590,6 @@ describe('RecoveryService (unit)', () => {
 
   describe('statsByStudent', () => {
     it('estudiante ve sus propias estadísticas', async () => {
-      prisma.recoveryRequest.count.mockResolvedValue(3);
       prisma.recoveryRequest.groupBy.mockResolvedValue([
         { status: 'COMPLETED', _count: { _all: 3 } },
       ]);
@@ -583,8 +610,9 @@ describe('RecoveryService (unit)', () => {
     });
 
     it('profesor ve stats de estudiante vinculado', async () => {
-      prisma.recoveryRequest.count.mockResolvedValue(1);
-      prisma.recoveryRequest.groupBy.mockResolvedValue([]);
+      prisma.recoveryRequest.groupBy.mockResolvedValue([
+        { status: 'PENDING', _count: { _all: 1 } },
+      ]);
       prisma.recoveryRequest.aggregate.mockResolvedValue({
         _avg: { finalScore: null },
       });

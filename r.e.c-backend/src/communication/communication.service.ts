@@ -294,16 +294,17 @@ export class CommunicationService extends TenantScopedService {
   }
 
   async deleteFeedback(feedbackId: number, actor: Actor) {
+    if (actor.role === UserRole.SUPER_ADMIN)
+      throw new ForbiddenException(
+        'El administrador de plataforma no gestiona observaciones individuales',
+      );
     const existing = await this.prisma.feedback.findUnique({
       where: { id: feedbackId },
       include: { group: { select: { institutionId: true } } },
     });
     if (!existing) throw new NotFoundException('Feedback no encontrado');
 
-    if (
-      actor.role !== UserRole.SUPER_ADMIN &&
-      existing.group.institutionId !== this.getActorInstitutionId(actor)
-    ) {
+    if (existing.group.institutionId !== this.getActorInstitutionId(actor)) {
       throw new ForbiddenException('Feedback fuera de su institucion');
     }
 
@@ -323,10 +324,7 @@ export class CommunicationService extends TenantScopedService {
         throw new ForbiddenException(
           'No autorizado para eliminar este feedback',
         );
-    } else if (
-      actor.role !== UserRole.SECRETARIA &&
-      actor.role !== UserRole.SUPER_ADMIN
-    ) {
+    } else if (actor.role !== UserRole.SECRETARIA) {
       throw new ForbiddenException('No autorizado para eliminar este feedback');
     }
     await this.prisma.feedback.delete({ where: { id: feedbackId } });
@@ -338,16 +336,15 @@ export class CommunicationService extends TenantScopedService {
     actor: Actor,
     pagination: PaginationQuery = {},
   ) {
+    if (actor.role === UserRole.SUPER_ADMIN)
+      throw new ForbiddenException(
+        'El administrador de plataforma no gestiona observaciones individuales',
+      );
     const { skip, take, page, limit } = paginateParams(pagination);
-    if (
-      actor.role === UserRole.SECRETARIA ||
-      actor.role === UserRole.SUPER_ADMIN
-    ) {
+    if (actor.role === UserRole.SECRETARIA) {
       const where = {
         groupId,
-        ...(actor.role === UserRole.SUPER_ADMIN
-          ? {}
-          : { group: { institutionId: this.getActorInstitutionId(actor) } }),
+        group: { institutionId: this.getActorInstitutionId(actor) },
       };
       const [data, total] = await Promise.all([
         this.prisma.feedback.findMany({
@@ -425,17 +422,18 @@ export class CommunicationService extends TenantScopedService {
     actor: Actor,
     pagination: PaginationQuery = {},
   ) {
+    if (actor.role === UserRole.SUPER_ADMIN)
+      throw new ForbiddenException(
+        'El administrador de plataforma no gestiona observaciones individuales',
+      );
     const { skip, take, page, limit } = paginateParams(pagination);
     if (
       actor.role === UserRole.SECRETARIA ||
-      actor.role === UserRole.SUPER_ADMIN ||
-      actor.userId === studentId
+      (actor.role === UserRole.ESTUDIANTE && actor.userId === studentId)
     ) {
       const where = {
         studentId,
-        ...(actor.role === UserRole.SUPER_ADMIN
-          ? {}
-          : { group: { institutionId: this.getActorInstitutionId(actor) } }),
+        group: { institutionId: this.getActorInstitutionId(actor) },
       };
       const [data, total] = await Promise.all([
         this.prisma.feedback.findMany({

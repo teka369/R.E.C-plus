@@ -155,7 +155,9 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
         type: "list",
         items: [
           "El **periodo** lo controla secretaría: si está cerrado, en Recuperaciones solo podrás consultar el histórico. Para acompañamiento continuo, abre **Observaciones** y registra un seguimiento individual.",
-          "Usa la pestaña de **mensajes** para aclarar dudas sin salir del expediente de la solicitud.",
+          "En **Todas mis solicitudes** consulta incluso casos de grupos anteriores. Filtra por estado y usa **Anterior** y **Siguiente** para recorrer el historial completo. Los contadores incluyen todas las páginas.",
+          "Las solicitudes con matrícula o asignación retirada quedan en **solo consulta**. Secretaría puede orientar su continuidad.",
+          "Usa **Mensajes** para aclarar dudas. Si un envío no se confirma, el texto queda en el campo: actualiza los mensajes antes de reintentar.",
           "Prioriza solicitudes pendientes: el panel suele resaltar el volumen de respuestas pendientes.",
         ],
       },
@@ -332,7 +334,8 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
         type: "list",
         items: [
           "Antes de abrir el periodo, comunica fechas a la planta docente.",
-          "Usa **Configuración** para ajustar las fechas y **Horario oficial** para publicar el documento del colegio.",
+          "En **Configuración**, elige inicio y fin de la ventana. **Activar ahora** prepara la fecha de inicio: confirma también el cierre, sin una duración impuesta por REC.",
+          "En **Horario oficial**, publica un PDF, imagen PNG/JPG o Word de máximo 10 MB. Si hay un error de red, usa Reintentar horario: no significa que el documento haya desaparecido.",
           "En **Historial y resultados**, selecciona un grupo para consultar los estados y notas registradas, incluso tras el cierre. No reemplaza el acta oficial.",
         ],
       },
@@ -538,6 +541,9 @@ export const ESTUDIANTE_MANUAL: ManualChapter[] = [
         type: "list",
         items: [
           "Si el periodo está **cerrado**, puedes **consultar** el histórico de recuperaciones. En **Observaciones** puedes revisar las orientaciones individuales de tus docentes.",
+          "Filtra tus solicitudes por estado y usa **Anterior** y **Siguiente** para consultar todas las páginas, incluidas las solicitudes antiguas.",
+          "Si cambias de grupo o se retira la asignación, conservas el histórico en **solo consulta**. Secretaría puede orientarte si necesitas continuar un caso.",
+          "En **Mensajes**, espera la confirmación del envío. Si falla, actualiza los mensajes antes de reintentar: tu borrador sigue en el campo.",
           "Revisa avisos de **plazo** (24 h, 3 días) para no perder la ventana.",
         ],
       },

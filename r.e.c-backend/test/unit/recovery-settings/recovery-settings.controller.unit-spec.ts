@@ -34,6 +34,7 @@ describe('RecoverySettingsController', () => {
       actor,
       '2026-01-01',
       '2026-06-30',
+      undefined,
     );
   });
 
@@ -43,15 +44,20 @@ describe('RecoverySettingsController', () => {
       originalName: 'schedule.pdf',
       fileContent: Buffer.from('pdf'),
     });
-    const res = { setHeader: jest.fn() } as any;
+    const res = { setHeader: jest.fn(), attachment: jest.fn() } as any;
     const result = await controller.getSchedule(req, res);
     expect(res.setHeader).toHaveBeenCalledWith(
       'Content-Type',
       'application/pdf',
     );
+    expect(res.attachment).toHaveBeenCalledWith('schedule.pdf');
     expect(res.setHeader).toHaveBeenCalledWith(
-      'Content-Disposition',
-      'inline; filename="schedule.pdf"',
+      'Cache-Control',
+      'private, no-store',
+    );
+    expect(res.setHeader).toHaveBeenCalledWith(
+      'X-Content-Type-Options',
+      'nosniff',
     );
     expect(result).toBeInstanceOf(StreamableFile);
   });
