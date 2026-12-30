@@ -1,197 +1,166 @@
 "use client";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
-import { usersApi, type UserDTO } from "@/lib/usersApi";
+import { type UserDTO, type PaginatedResult } from "@/lib/usersApi";
+import { useApi } from "@/hooks/useApi";
 import Select from "@/components/ui/Select";
 import { academicApi } from "@/lib/academicApi";
 import { getErrorMessage } from "@/lib/errors";
 
 type AssignStatus = "idle" | "loading" | "ok" | "error";
-type CurrentGroupInfo = { id: number; label: string } | null;
+type DirectoryStudent = UserDTO & {
+  currentGroup: { id: number; nombre: string; grade: { nombre: string } } | null;
+  enrollmentConflict: boolean;
+};
+type Directory = PaginatedResult<DirectoryStudent> & {
+  census: { total: number; withGroup: number; withoutGroup: number };
+  activePeriod: { id: number; nombre: string } | null;
+};
+function groupLabel(student: DirectoryStudent) {
+  if (student.enrollmentConflict) return "Matrículas en conflicto";
+  const group = student.currentGroup;
+  return group ? `${group.grade.nombre}-${group.nombre}` : "Sin grupo";
+}
 
 export default function SecretariaEstudiantesPage() {
-  const [users, setUsers] = useState<UserDTO[]>([]);
   const [query, setQuery] = useState("");
-  const [groups, setGroups] = useState<{ id: number; label: string }[]>([]);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [groupFilter, setGroupFilter] = useState("");
   const [assignments, setAssignments] = useState<Record<number, string>>({});
   const [assignStatus, setAssignStatus] = useState<Record<number, AssignStatus>>({});
-  const [currentGroup, setCurrentGroup] = useState<Record<number, CurrentGroupInfo>>({});
+  const [assignErrors, setAssignErrors] = useState<Record<number, string>>({});
   const [selectedStudents, setSelectedStudents] = useState<Record<number, boolean>>({});
   const [bulkGroupId, setBulkGroupId] = useState("");
   const [bulkStatus, setBulkStatus] = useState<{ loading: boolean; message?: string; tone?: "ok" | "error" }>({ loading: false });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
+  const [groups, setGroups] = useState<{ id: number; label: string }[]>([]);
+  const [groupsError, setGroupsError] = useState<string | null>(null);
+  const [groupsAttempt, setGroupsAttempt] = useState(0);
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    Promise.all([usersApi.list("ESTUDIANTE"), academicApi.listGroups()])
-      .then(([students, groupList]) => {
-        if (cancelled) return;
-        setUsers(students);
-        setGroups(groupList.map((g) => ({ id: g.id, label: `${g.grade?.nombre ?? g.gradeId}-${g.nombre}` })));
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setError(getErrorMessage(err, "No se pudo cargar el directorio de estudiantes"));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
+    const timer = setTimeout(() => setSearch(query.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
   useEffect(() => {
-    if (users.length === 0 || groups.length === 0) return;
-    let cancelled = false;
-    (async () => {
-      const map: Record<number, CurrentGroupInfo> = {};
-      const groupResults = await Promise.allSettled(
-        groups.map(async (g) => {
-          const students = await academicApi.listGroupStudents(g.id);
-          return { group: g, students };
-        }),
-      );
-
-      for (const result of groupResults) {
-        if (result.status !== "fulfilled") continue;
-        for (const student of result.value.students) {
-          map[student.id] = { id: result.value.group.id, label: result.value.group.label };
-        }
-      }
-
-      for (const u of users) {
-        if (!(u.id in map)) map[u.id] = null;
-      }
-
-      if (!cancelled) setCurrentGroup(map);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [users, groups]);
-
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return users.filter((u) => {
-      const groupLabel = currentGroup[u.id]?.label ?? "";
-      const matchesQuery = !q || `${u.nombres} ${u.apellidos} ${u.email} ${u.codigo} ${groupLabel}`.toLowerCase().includes(q);
-      return matchesQuery;
+    const controller = new AbortController();
+    academicApi.listGroups(controller.signal).then(list => {
+      if (controller.signal.aborted) return;
+      setGroups(list.map(g => ({id:g.id,label:`${g.grade?.nombre ?? g.gradeId}-${g.nombre}`})));
+      setGroupsError(null);
+    }).catch((err: unknown) => {
+      if (!controller.signal.aborted) setGroupsError(getErrorMessage(err, "No se pudieron cargar los grupos."));
     });
-  }, [users, query, currentGroup]);
-
-  const selectedVisibleIds = useMemo(
-    () => visible.filter((u) => selectedStudents[u.id]).map((u) => u.id),
-    [visible, selectedStudents],
+    return () => controller.abort();
+  }, [groupsAttempt]);
+  const params = new URLSearchParams({ page: String(page), limit: "20" });
+  if (search) params.set("q",search);
+  if (groupFilter) params.set("groupId",groupFilter);
+  const ready = query.trim() === search;
+  const { data: directory, isLoading, isValidating, error, mutate } = useApi<Directory>(
+    ready ? `/academic/students/directory?${params}` : null, {shouldRetryOnError:false},
   );
-
-  const groupedCount = users.filter((u) => currentGroup[u.id]?.id).length;
-  const census = loading
-    ? "Cargando el directorio…"
-    : `${users.length} ${users.length === 1 ? "estudiante" : "estudiantes"} · ${groupedCount} con grupo · ${Math.max(users.length - groupedCount, 0)} sin grupo`;
-
-  async function assignOrChangeStudentGroup(studentId: number, groupId: number) {
-    const current = currentGroup[studentId];
-    if (current?.id) {
-      await academicApi.deleteStudentGroup(studentId);
-    }
-    await academicApi.assignStudentToGroup(studentId, groupId);
+  const loading = !ready || isLoading;
+  const visible = ready && !error ? directory?.data ?? [] : [];
+  const meta = ready && !error ? directory?.meta : undefined;
+  const activePeriod = directory?.activePeriod;
+  const selectedVisible = visible.filter(u => selectedStudents[u.id] && !u.enrollmentConflict);
+  const selectedVisibleIds = selectedVisible.map(u => u.id);
+  const mutating = bulkStatus.loading || Object.values(assignStatus).some(s => s === "loading");
+  const unavailable = loading || isValidating || Boolean(error) || !activePeriod || Boolean(groupsError);
+  const census = loading ? "Cargando el directorio…" : error || !directory
+    ? "No se pudo consultar el directorio"
+    : `${directory.census.total} estudiantes · ${directory.census.withGroup} con grupo · ${directory.census.withoutGroup} sin grupo`;
+  function resetSelection() {
+    setSelectedStudents({});
+    setAssignments({});
+    setAssignStatus({});
+    setAssignErrors({});
+    setBulkStatus({loading:false});
+  }
+  async function assignOrChangeStudentGroup(student: DirectoryStudent, groupId: number) {
+    if (!activePeriod) throw new Error("No hay período académico activo.");
+    await academicApi.assignStudentToGroup(student.id, groupId, student.currentGroup?.id ?? null, activePeriod.id);
   }
 
   async function runBulkStudentAssignment() {
     const groupId = Number(bulkGroupId);
-    if (!groupId || selectedVisibleIds.length === 0) return;
+    if (!groupId || selectedVisibleIds.length === 0 || unavailable || mutating) return;
 
-    const groupLabel = groups.find((g) => g.id === groupId)?.label ?? String(groupId);
     let assigned = 0;
     let skipped = 0;
     let failed = 0;
-    const groupUpdates: Record<number, CurrentGroupInfo> = {};
-
+    const failedIds: Record<number, boolean> = {};
     setBulkStatus({ loading: true });
-    setAssignStatus((prev) => {
-      const next = { ...prev };
-      for (const id of selectedVisibleIds) next[id] = "loading";
-      return next;
-    });
-
-    for (const id of selectedVisibleIds) {
-      const current = currentGroup[id];
-      if (current?.id === groupId) {
-        skipped += 1;
-        setAssignStatus((prev) => ({ ...prev, [id]: "ok" }));
-        continue;
-      }
-
+    setAssignStatus(prev => ({...prev, ...Object.fromEntries(selectedVisibleIds.map(id => [id, "loading" as const]))}));
+    for (const student of selectedVisible) {
       try {
-        await assignOrChangeStudentGroup(id, groupId);
-        assigned += 1;
-        groupUpdates[id] = { id: groupId, label: groupLabel };
-        setAssignStatus((prev) => ({ ...prev, [id]: "ok" }));
-      } catch {
+        // Even apparent no-ops are verified by the server against the
+        // group and period snapshot, so a concurrent change is not hidden.
+        await assignOrChangeStudentGroup(student, groupId);
+        if (student.currentGroup?.id === groupId) skipped += 1;
+        else assigned += 1;
+        setAssignStatus(prev => ({ ...prev, [student.id]: "ok" }));
+      } catch (err) {
         failed += 1;
-        setAssignStatus((prev) => ({ ...prev, [id]: "error" }));
+        failedIds[student.id] = true;
+        setAssignErrors(prev => ({...prev, [student.id]: getErrorMessage(err, "No se pudo cambiar el grupo.")}));
+        setAssignStatus(prev => ({ ...prev, [student.id]: "error" }));
       }
     }
-
-    setCurrentGroup((prev) => ({ ...prev, ...groupUpdates }));
-    setAssignments((prev) => {
-      const next = { ...prev };
-      for (const id of selectedVisibleIds) next[id] = "";
-      return next;
-    });
-    setSelectedStudents({});
+    setAssignments({});
+    setSelectedStudents(failedIds);
+    await mutate().catch(() => undefined);
     setBulkStatus({
       loading: false,
       tone: failed > 0 ? "error" : "ok",
-      message: `Asignados: ${assigned}. Omitidos: ${skipped}. Fallidos: ${failed}.`,
+      message: `Asignados: ${assigned}. Sin cambios: ${skipped}. Fallidos: ${failed}.`,
     });
   }
 
-  async function assignOne(student: UserDTO) {
+  async function assignOne(student: DirectoryStudent) {
     const gid = Number(assignments[student.id]);
-    if (!gid) return;
+    if (!gid || unavailable || mutating || student.enrollmentConflict) return;
+    setAssignStatus(s => ({ ...s, [student.id]: "loading" }));
     try {
-      setAssignStatus((s) => ({ ...s, [student.id]: "loading" }));
-      await assignOrChangeStudentGroup(Number(student.id), gid);
-      setAssignStatus((s) => ({ ...s, [student.id]: "ok" }));
-      const grpLabel = groups.find((g) => g.id === gid)?.label || "";
-      setCurrentGroup((m) => ({ ...m, [student.id]: { id: gid, label: grpLabel } }));
-      setAssignments((prev) => ({ ...prev, [student.id]: "" }));
-    } catch {
-      setAssignStatus((s) => ({ ...s, [student.id]: "error" }));
+      await assignOrChangeStudentGroup(student, gid);
+      setAssignments(prev => ({ ...prev, [student.id]: "" }));
+      await mutate().catch(() => undefined);
+      setAssignStatus(s => ({ ...s, [student.id]: "ok" }));
+    } catch (err) {
+      setAssignErrors(prev => ({...prev, [student.id]: getErrorMessage(err, "No se pudo cambiar el grupo.")}));
+      await mutate().catch(() => undefined);
+      setAssignStatus(s => ({ ...s, [student.id]: "error" }));
     }
   }
 
-  async function removeAssignment(student: UserDTO) {
-    const label = currentGroup[student.id]?.label;
-    if (!label) return;
-    if (!window.confirm(`¿Quitar a ${student.nombres} ${student.apellidos} del grupo ${label}?`)) return;
+  async function removeAssignment(student: DirectoryStudent) {
+    if (!student.currentGroup || !activePeriod || unavailable || mutating) return;
+    if (!window.confirm(`¿Quitar a ${student.nombres} ${student.apellidos} del grupo ${groupLabel(student)}? Se conservará su historial.`)) return;
+    setAssignStatus(s => ({ ...s, [student.id]: "loading" }));
     try {
-      setAssignStatus((s) => ({ ...s, [student.id]: "loading" }));
-      await academicApi.deleteStudentGroup(Number(student.id));
-      setCurrentGroup((m) => ({ ...m, [student.id]: null }));
-      setAssignStatus((s) => ({ ...s, [student.id]: "ok" }));
-    } catch {
-      setAssignStatus((s) => ({ ...s, [student.id]: "error" }));
+      await academicApi.deleteStudentGroup(student.id, student.currentGroup.id, activePeriod.id);
+      await mutate().catch(() => undefined);
+      setAssignStatus(s => ({ ...s, [student.id]: "idle" }));
+    } catch (err) {
+      setAssignErrors(prev => ({...prev, [student.id]: getErrorMessage(err, "No se pudo retirar la matrícula.")}));
+      await mutate().catch(() => undefined);
+      setAssignStatus(s => ({ ...s, [student.id]: "error" }));
     }
   }
 
-  function statusNote(studentId: number) {
-    if (assignStatus[studentId] === "ok") return <span className="text-xs text-rec-success-text">Asignado</span>;
-    if (assignStatus[studentId] === "error") return <span className="text-xs text-rec-danger-text">Error</span>;
-    if (currentGroup[studentId]?.id === Number(assignments[studentId]) && assignments[studentId]) {
+  function statusNote(student: DirectoryStudent) {
+    const studentId = student.id;
+    if (assignStatus[studentId] === "ok") return <span className="text-xs text-rec-success-text">Actualizado</span>;
+    if (assignStatus[studentId] === "error") return <span className="text-xs text-rec-danger-text" role="alert">{assignErrors[studentId] ?? "No se pudo actualizar."}</span>;
+    if (student.currentGroup?.id === Number(assignments[studentId]) && assignments[studentId]) {
       return <span className="text-xs text-rec-warning-text">Ya está en ese grupo</span>;
     }
     return null;
   }
 
-  function assignControls(student: UserDTO) {
+  function assignControls(student: DirectoryStudent) {
+    if (student.enrollmentConflict) return <p className="text-sm text-rec-danger-text">Matrículas inconsistentes. Contacta soporte antes de cambiar el grupo.</p>;
     return (
       <div className="space-y-2">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
@@ -201,27 +170,27 @@ export default function SecretariaEstudiantesPage() {
               options={[{ label: groups.length ? "Seleccione grupo" : "No hay grupos", value: "" }, ...groups.map((g) => ({ label: g.label, value: String(g.id) }))]}
               value={assignments[student.id] || ""}
               onChange={(e) => setAssignments((prev) => ({ ...prev, [student.id]: e.target.value }))}
-              disabled={assignStatus[student.id] === "loading" || groups.length === 0}
+              disabled={unavailable || mutating || groups.length === 0}
             />
           </div>
           <Button
             size="sm"
             disabled={
               !assignments[student.id]
-              || assignStatus[student.id] === "loading"
-              || currentGroup[student.id]?.id === Number(assignments[student.id])
+              || unavailable || mutating
+              || student.currentGroup?.id === Number(assignments[student.id])
             }
             onClick={() => void assignOne(student)}
           >
-            {currentGroup[student.id] ? "Cambiar" : "Asignar"}
+            {student.currentGroup ? "Cambiar" : "Asignar"}
           </Button>
         </div>
-        {statusNote(student.id)}
+        {statusNote(student)}
       </div>
     );
   }
 
-  function actionMenu(student: UserDTO) {
+  function actionMenu(student: DirectoryStudent) {
     return (
       <details className="relative">
         <summary className="flex min-h-11 cursor-pointer list-none items-center justify-center rounded-lg border border-rec-border-default px-3 text-sm font-medium text-rec-text-primary">
@@ -231,8 +200,8 @@ export default function SecretariaEstudiantesPage() {
           <Link href={`/secretaria/usuarios/edit/${student.publicId}`} prefetch={false} className="block rounded-md px-3 py-2 text-sm text-rec-text-primary hover:bg-rec-bg-muted">
             Editar
           </Link>
-          {currentGroup[student.id] ? (
-            <button type="button" className="block w-full rounded-md px-3 py-2 text-left text-sm text-rec-text-primary hover:bg-rec-bg-muted" onClick={() => void removeAssignment(student)}>
+          {student.currentGroup ? (
+            <button type="button" className="block w-full rounded-md px-3 py-2 text-left text-sm text-rec-text-primary hover:bg-rec-bg-muted" disabled={unavailable || mutating} onClick={() => void removeAssignment(student)}>
               Quitar del grupo
             </button>
           ) : null}
@@ -261,16 +230,25 @@ export default function SecretariaEstudiantesPage() {
         </Link>
       </header>
 
-      {error ? (
-        <p className="rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text" role="alert">{error}</p>
+      {!loading && error ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text" role="alert">
+          {getErrorMessage(error, "No se pudo cargar el directorio.")}
+          <Button variant="secondary" onClick={() => void mutate()}>Reintentar</Button>
+        </div>
       ) : null}
-
-      <Input
-        label="Buscar"
-        placeholder="Nombre, correo, código o grupo"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-      />
+      {groupsError ? <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-rec-danger-text">
+        {groupsError}<Button variant="secondary" onClick={() => setGroupsAttempt(n=>n+1)}>Reintentar grupos</Button>
+      </div> : null}
+      {!loading && !error && directory && !activePeriod ? <p role="status" className="rounded-lg border border-rec-border-default p-3 text-sm">No hay un período académico activo. Actívalo antes de asignar grupos.</p> : null}
+      {activePeriod && !error ? <p className="text-sm text-rec-text-secondary">Período actual: {activePeriod.nombre}</p> : null}
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_14rem]">
+        <Input label="Buscar" placeholder="Nombre, correo, código o grupo" value={query} maxLength={120}
+          disabled={mutating}
+          onChange={e => {setQuery(e.target.value);setPage(1);resetSelection();}} />
+        <Select label="Filtrar por grupo" value={groupFilter} disabled={mutating}
+          options={[{label:"Todos los grupos",value:""},...groups.map(g=>({label:g.label,value:String(g.id)}))]}
+          onChange={e=>{setGroupFilter(e.target.value);setPage(1);resetSelection();}} />
+      </div>
 
       <section className="space-y-3 border-y border-rec-border-default py-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
@@ -283,7 +261,7 @@ export default function SecretariaEstudiantesPage() {
             options={[{ label: groups.length ? "Seleccione grupo" : "No hay grupos", value: "" }, ...groups.map((g) => ({ label: g.label, value: String(g.id) }))]}
             value={bulkGroupId}
             onChange={(e) => setBulkGroupId(e.target.value)}
-            disabled={bulkStatus.loading || groups.length === 0}
+            disabled={unavailable || mutating || groups.length === 0}
           />
           <div className="flex flex-wrap items-end gap-2">
             <Button
@@ -292,11 +270,11 @@ export default function SecretariaEstudiantesPage() {
               onClick={() => {
                 setSelectedStudents((prev) => {
                   const next = { ...prev };
-                  for (const u of visible) next[u.id] = true;
+                  for (const u of visible) if (!u.enrollmentConflict) next[u.id] = true;
                   return next;
                 });
               }}
-              disabled={visible.length === 0 || bulkStatus.loading}
+              disabled={visible.length === 0 || unavailable || mutating}
             >
               Seleccionar visibles
             </Button>
@@ -304,13 +282,13 @@ export default function SecretariaEstudiantesPage() {
               variant="secondary"
               size="sm"
               onClick={() => setSelectedStudents({})}
-              disabled={selectedVisibleIds.length === 0 || bulkStatus.loading}
+              disabled={selectedVisibleIds.length === 0 || mutating}
             >
               Limpiar selección
             </Button>
             <Button
               size="sm"
-              disabled={!bulkGroupId || selectedVisibleIds.length === 0 || bulkStatus.loading}
+              disabled={!bulkGroupId || selectedVisibleIds.length === 0 || unavailable || mutating}
               onClick={() => void runBulkStudentAssignment()}
             >
               {bulkStatus.loading ? "Asignando…" : "Asignar grupo"}
@@ -325,11 +303,11 @@ export default function SecretariaEstudiantesPage() {
       {loading ? <p className="text-sm text-rec-text-muted">Cargando estudiantes…</p> : null}
       {!loading && !error && visible.length === 0 ? (
         <p className="text-sm text-rec-text-muted">
-          {users.length === 0 ? "Todavía no hay estudiantes. El registro individual está arriba." : "Ningún estudiante coincide con la búsqueda."}
+          {directory?.census.total === 0 ? "Todavía no hay estudiantes. El registro individual está arriba." : "Ningún estudiante coincide con la búsqueda."}
         </p>
       ) : null}
 
-      {!loading && visible.length > 0 ? (
+      {!loading && !error && visible.length > 0 ? (
         <>
           <ul className="divide-y divide-rec-border-default border-y border-rec-border-default lg:hidden">
             {visible.map((student) => (
@@ -341,6 +319,7 @@ export default function SecretariaEstudiantesPage() {
                       className="mt-1 size-4"
                       aria-label={`Seleccionar a ${student.nombres} ${student.apellidos}`}
                       checked={Boolean(selectedStudents[student.id])}
+                      disabled={unavailable || mutating || student.enrollmentConflict}
                       onChange={(e) => setSelectedStudents((prev) => ({ ...prev, [student.id]: e.target.checked }))}
                     />
                     <span className="min-w-0">
@@ -352,7 +331,7 @@ export default function SecretariaEstudiantesPage() {
                 </div>
                 <p className="text-xs text-rec-text-secondary">Código {student.codigo}</p>
                 <p className="text-sm text-rec-text-secondary">
-                  {currentGroup[student.id]?.label ? `Grupo ${currentGroup[student.id]?.label}` : "Sin grupo"}
+                  {groupLabel(student)}
                 </p>
                 {assignControls(student)}
               </li>
@@ -380,6 +359,7 @@ export default function SecretariaEstudiantesPage() {
                         className="size-4"
                         aria-label={`Seleccionar a ${student.nombres} ${student.apellidos}`}
                         checked={Boolean(selectedStudents[student.id])}
+                      disabled={unavailable || mutating || student.enrollmentConflict}
                         onChange={(e) => setSelectedStudents((prev) => ({ ...prev, [student.id]: e.target.checked }))}
                       />
                     </td>
@@ -389,9 +369,9 @@ export default function SecretariaEstudiantesPage() {
                     </td>
                     <td className="py-3 pr-3 text-rec-text-secondary">{student.codigo}</td>
                     <td className="py-3 pr-3">
-                      <p className="text-rec-text-secondary">{currentGroup[student.id]?.label ?? "Sin grupo"}</p>
-                      {currentGroup[student.id] ? (
-                        <button type="button" className="mt-1 text-xs font-semibold text-rec-primary" onClick={() => void removeAssignment(student)}>
+                      <p className="text-rec-text-secondary">{groupLabel(student)}</p>
+                      {student.currentGroup ? (
+                        <button type="button" className="mt-1 text-xs font-semibold text-rec-primary" disabled={unavailable || mutating} onClick={() => void removeAssignment(student)}>
                           Quitar asignación
                         </button>
                       ) : null}
@@ -409,6 +389,13 @@ export default function SecretariaEstudiantesPage() {
             </table>
           </div>
         </>
+      ) : null}
+      {meta && (meta.totalPages > 1 || page > 1) ? (
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Button size="sm" variant="secondary" disabled={page <= 1 || mutating} onClick={() => {setPage(p=>p-1);resetSelection();}}>Anterior</Button>
+          <span className="text-sm text-rec-text-muted">Página {meta.page} de {Math.max(1,meta.totalPages)} · {meta.total} resultados</span>
+          <Button size="sm" variant="secondary" disabled={page >= meta.totalPages || mutating} onClick={() => {setPage(p=>p+1);resetSelection();}}>Siguiente</Button>
+        </div>
       ) : null}
     </section>
   );

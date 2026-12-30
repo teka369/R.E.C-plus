@@ -19,7 +19,12 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import { UserRole } from '../users/dto/user-role.enum';
-import { UpdateStudentGroupDto } from './dto/update-student-group.dto';
+import {
+  AssignStudentGroupDto,
+  RemoveStudentGroupQuery,
+  UpdateStudentGroupDto,
+} from './dto/update-student-group.dto';
+import { StudentDirectoryQuery } from './dto/student-directory.dto';
 import { AssignGroupDirectorDto } from './dto/assign-group-director.dto';
 import type { PromoteGradeDto } from './dto/promote-grade.dto';
 import { PaginationQuery } from '../common/dto/pagination.dto';
@@ -245,7 +250,7 @@ export class AcademicController {
   )
   @Post('students/assign-group')
   assignStudentToGroup(
-    @Body() dto: { studentId: number; groupId: number },
+    @Body() dto: AssignStudentGroupDto,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.academic.assignStudentToGroup(req.user, dto);
@@ -259,10 +264,21 @@ export class AcademicController {
     @Body() dto: UpdateStudentGroupDto,
     @Req() req: AuthenticatedRequest,
   ) {
-    return this.academic.assignStudentToGroup(req.user, {
-      studentId,
-      groupId: dto.groupId,
-    });
+    return this.academic.assignStudentToGroup(
+      req.user,
+      { studentId, ...dto },
+      true,
+    );
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SECRETARIA)
+  @Get('students/directory')
+  studentDirectory(
+    @Req() req: AuthenticatedRequest,
+    @Query() query: StudentDirectoryQuery,
+  ) {
+    return this.academic.studentDirectory(req.user, query);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -288,8 +304,9 @@ export class AcademicController {
   deleteStudentGroup(
     @Param('studentId', ParseIntPipe) studentId: number,
     @Req() req: AuthenticatedRequest,
+    @Query() expected: RemoveStudentGroupQuery,
   ) {
-    return this.academic.deleteStudentGroup(req.user, studentId);
+    return this.academic.deleteStudentGroup(req.user, studentId, expected);
   }
 
   @UseGuards(JwtAuthGuard)

@@ -78,6 +78,8 @@ describe('AcademicService', () => {
       findMany: jest.Mock;
       delete: jest.Mock;
     };
+    auditLog: { create: jest.Mock };
+    $queryRaw: jest.Mock;
     $transaction: jest.Mock;
     $executeRaw: jest.Mock;
   };
@@ -138,10 +140,42 @@ describe('AcademicService', () => {
         findMany: jest.fn(),
         delete: jest.fn(),
       },
+      auditLog: { create: jest.fn().mockResolvedValue({}) },
+      $queryRaw: jest.fn(),
       $transaction: jest.fn(),
+
       $executeRaw: jest.fn(),
     };
 
+    prisma.$transaction.mockImplementation(
+      (operation: (tx: typeof prisma) => unknown) => operation(prisma),
+    );
+    prisma.$queryRaw.mockImplementation(
+      async (strings: TemplateStringsArray) => {
+        if (strings.join('').includes('"Institution"'))
+          return [{ id: 100, activa: true, authVersion: 0, deletedAt: null }];
+        const result = prisma.user.findUnique.mock.results.at(-1)?.value;
+        const student = await result;
+        return [
+          {
+            id: 1,
+            role: UserRole.SECRETARIA,
+            institutionId: 100,
+            authVersion: 0,
+            deletedAt: null,
+          },
+          {
+            id: 9001,
+            role: UserRole.SECRETARIA,
+            institutionId: 100,
+            authVersion: 0,
+            deletedAt: null,
+          },
+          ...(student ? [student] : []),
+        ];
+      },
+    );
+    prisma.studentGroup.findMany.mockResolvedValue([]);
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AcademicService,
@@ -246,7 +280,8 @@ describe('AcademicService', () => {
       expect(prisma.group.findUnique).toHaveBeenCalledTimes(1);
       expect(prisma.academicPeriod.findFirst).toHaveBeenCalledTimes(1);
       expect(prisma.studentGroup.findFirst).toHaveBeenCalledTimes(1);
-      expect(prisma.studentGroup.updateMany).toHaveBeenCalledTimes(1);
+      expect(prisma.studentGroup.updateMany).not.toHaveBeenCalled();
+      expect(prisma.studentGroup.findMany).toHaveBeenCalledTimes(1);
       expect(prisma.studentGroup.create).toHaveBeenCalledTimes(1);
       const userReadOrder = prisma.user.findUnique.mock.invocationCallOrder[0];
       const groupReadOrder =
@@ -254,16 +289,16 @@ describe('AcademicService', () => {
       const periodReadOrder =
         prisma.academicPeriod.findFirst.mock.invocationCallOrder[0];
       const existingReadOrder =
+        prisma.studentGroup.findMany.mock.invocationCallOrder[0];
+      const previousReadOrder =
         prisma.studentGroup.findFirst.mock.invocationCallOrder[0];
-      const reviveOrder =
-        prisma.studentGroup.updateMany.mock.invocationCallOrder[0];
       const createOrder =
         prisma.studentGroup.create.mock.invocationCallOrder[0];
-      expect(userReadOrder).toBeLessThan(groupReadOrder);
-      expect(groupReadOrder).toBeLessThan(periodReadOrder);
-      expect(periodReadOrder).toBeLessThan(existingReadOrder);
-      expect(existingReadOrder).toBeLessThan(reviveOrder);
-      expect(reviveOrder).toBeLessThan(createOrder);
+      expect(userReadOrder).toBeLessThan(periodReadOrder);
+      expect(periodReadOrder).toBeLessThan(groupReadOrder);
+      expect(groupReadOrder).toBeLessThan(existingReadOrder);
+      expect(existingReadOrder).toBeLessThan(previousReadOrder);
+      expect(previousReadOrder).toBeLessThan(createOrder);
       expect(prisma.studentGroup.create).toHaveBeenCalledWith({
         data: { studentId: 3002, groupId: 411, academicPeriodId: 77 },
       });
@@ -319,7 +354,7 @@ describe('AcademicService', () => {
       });
       prisma.group.findUnique.mockResolvedValue({ id: 10, institutionId: 100 });
       prisma.academicPeriod.findFirst.mockResolvedValue({ id: 1 });
-      prisma.studentGroup.findFirst.mockResolvedValue(existing);
+      prisma.studentGroup.findMany.mockResolvedValue([existing]);
       const result = await service.assignStudentToGroup(secretariaActor, {
         studentId: 3,
         groupId: 10,
@@ -336,11 +371,13 @@ describe('AcademicService', () => {
       });
       prisma.group.findUnique.mockResolvedValue({ id: 20, institutionId: 100 });
       prisma.academicPeriod.findFirst.mockResolvedValue({ id: 1 });
-      prisma.studentGroup.findFirst.mockResolvedValue({
-        id: 55,
-        studentId: 3,
-        groupId: 99,
-      }); // otro grupo
+      prisma.studentGroup.findMany.mockResolvedValue([
+        {
+          id: 55,
+          studentId: 3,
+          groupId: 99,
+        },
+      ]); // otro grupo
       await expect(
         service.assignStudentToGroup(secretariaActor, {
           studentId: 3,
@@ -484,6 +521,7 @@ describe('AcademicService', () => {
       update: jest.Mock;
       updateMany: jest.Mock;
       upsert: jest.Mock;
+      findMany: jest.Mock;
     };
     groupSubject: {
       upsert: jest.Mock;
@@ -496,6 +534,8 @@ describe('AcademicService', () => {
       create: jest.Mock;
       update: jest.Mock;
     };
+    auditLog: { create: jest.Mock };
+    $queryRaw: jest.Mock;
     $transaction: jest.Mock;
     $executeRaw: jest.Mock;
   };
@@ -519,6 +559,7 @@ describe('AcademicService', () => {
         update: jest.fn(),
         updateMany: jest.fn().mockResolvedValue({ count: 0 }),
         upsert: jest.fn(),
+        findMany: jest.fn(),
       },
       groupSubject: {
         upsert: jest.fn(),
@@ -531,10 +572,42 @@ describe('AcademicService', () => {
         create: jest.fn(),
         update: jest.fn(),
       },
+      auditLog: { create: jest.fn().mockResolvedValue({}) },
+      $queryRaw: jest.fn(),
       $transaction: jest.fn(),
+
       $executeRaw: jest.fn(),
     };
 
+    prisma.$transaction.mockImplementation(
+      (operation: (tx: typeof prisma) => unknown) => operation(prisma),
+    );
+    prisma.$queryRaw.mockImplementation(
+      async (strings: TemplateStringsArray) => {
+        if (strings.join('').includes('"Institution"'))
+          return [{ id: 100, activa: true, authVersion: 0, deletedAt: null }];
+        const result = prisma.user.findUnique.mock.results.at(-1)?.value;
+        const student = await result;
+        return [
+          {
+            id: 1,
+            role: UserRole.SECRETARIA,
+            institutionId: 100,
+            authVersion: 0,
+            deletedAt: null,
+          },
+          {
+            id: 9001,
+            role: UserRole.SECRETARIA,
+            institutionId: 100,
+            authVersion: 0,
+            deletedAt: null,
+          },
+          ...(student ? [student] : []),
+        ];
+      },
+    );
+    prisma.studentGroup.findMany.mockResolvedValue([]);
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AcademicService,
@@ -651,7 +724,8 @@ describe('AcademicService', () => {
     expect(prisma.group.findUnique).toHaveBeenCalledTimes(1);
     expect(prisma.academicPeriod.findFirst).toHaveBeenCalledTimes(1);
     expect(prisma.studentGroup.findFirst).toHaveBeenCalledTimes(1);
-    expect(prisma.studentGroup.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.studentGroup.updateMany).not.toHaveBeenCalled();
+    expect(prisma.studentGroup.findMany).toHaveBeenCalledTimes(1);
     expect(prisma.studentGroup.create).toHaveBeenCalledTimes(1);
 
     const userReadOrder = prisma.user.findUnique.mock.invocationCallOrder[0];
@@ -659,16 +733,16 @@ describe('AcademicService', () => {
     const periodReadOrder =
       prisma.academicPeriod.findFirst.mock.invocationCallOrder[0];
     const existingReadOrder =
+      prisma.studentGroup.findMany.mock.invocationCallOrder[0];
+    const previousReadOrder =
       prisma.studentGroup.findFirst.mock.invocationCallOrder[0];
-    const reviveOrder =
-      prisma.studentGroup.updateMany.mock.invocationCallOrder[0];
     const createOrder = prisma.studentGroup.create.mock.invocationCallOrder[0];
 
-    expect(userReadOrder).toBeLessThan(groupReadOrder);
-    expect(groupReadOrder).toBeLessThan(periodReadOrder);
-    expect(periodReadOrder).toBeLessThan(existingReadOrder);
-    expect(existingReadOrder).toBeLessThan(reviveOrder);
-    expect(reviveOrder).toBeLessThan(createOrder);
+    expect(userReadOrder).toBeLessThan(periodReadOrder);
+    expect(periodReadOrder).toBeLessThan(groupReadOrder);
+    expect(groupReadOrder).toBeLessThan(existingReadOrder);
+    expect(existingReadOrder).toBeLessThan(previousReadOrder);
+    expect(previousReadOrder).toBeLessThan(createOrder);
 
     expect(prisma.studentGroup.create).toHaveBeenCalledWith({
       data: {
@@ -688,7 +762,8 @@ describe('AcademicService', () => {
     expect(prisma.academicOffering.upsert).not.toHaveBeenCalled();
     expect(prisma.group.update).not.toHaveBeenCalled();
     expect(prisma.user.update).not.toHaveBeenCalled();
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
     expect(prisma.$executeRaw).not.toHaveBeenCalled();
 
     expect(studentRow).toEqual(studentBaseline);

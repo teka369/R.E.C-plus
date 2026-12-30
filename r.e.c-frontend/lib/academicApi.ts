@@ -175,12 +175,12 @@ export const academicApi = {
     const res = await api.get<StudentGroup | null>(`/academic/students/${studentId}/group`);
     return res.data;
   },
-  async assignStudentToGroup(studentId: number, groupId: number): Promise<StudentGroup> {
-    const res = await api.put<StudentGroup>(`/academic/students/${studentId}/group`, { groupId });
+  async assignStudentToGroup(studentId: number, groupId: number, expectedGroupId?: number | null, expectedPeriodId?: number): Promise<StudentGroup> {
+    const res = await api.put<StudentGroup>(`/academic/students/${studentId}/group`, { groupId, expectedGroupId, expectedPeriodId });
     return res.data;
   },
-  async deleteStudentGroup(studentId: number): Promise<{ deleted: true } | StudentGroup> {
-    const res = await api.delete(`/academic/students/${studentId}/group`);
+  async deleteStudentGroup(studentId: number, expectedGroupId?: number, expectedPeriodId?: number): Promise<{ deleted: number }> {
+    const res = await api.delete(`/academic/students/${studentId}/group`, { params: { expectedGroupId, expectedPeriodId } });
     return res.data;
   },
   async listGroupSubjects(groupId: number): Promise<GroupSubject[]> {

@@ -11,6 +11,7 @@ import { EnrollmentStatus, Prisma } from '@prisma/client';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { lockInstitution } from '../common/institution-lock';
+import { currentSchoolUserScope } from '../common/current-school-user-scope';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto, UpdateProfileDto } from './dto/update-user.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
@@ -74,41 +75,10 @@ export class UsersService extends TenantScopedService {
       );
   }
 
-  private currentSchoolScope(actor: Actor): Prisma.UserWhereInput {
-    const institutionId = this.getActorInstitutionId(actor);
-    return {
-      institutionId,
-      institution: {
-        activa: true,
-        deletedAt: null,
-        authVersion: actor.institutionAuthVersion ?? 0,
-        users: {
-          some: {
-            id: actor.userId,
-            role: actor.role,
-            deletedAt: null,
-            authVersion: actor.userAuthVersion ?? 0,
-            ...(actor.sessionFamilyId
-              ? {
-                  authSessions: {
-                    some: {
-                      familyId: actor.sessionFamilyId,
-                      revokedAt: null,
-                      expiresAt: { gt: new Date() },
-                    },
-                  },
-                }
-              : {}),
-          },
-        },
-      },
-    };
-  }
-
   private profileScope(actor: Actor): Prisma.UserWhereInput {
     if (actor.role === UserRole.SUPER_ADMIN) return { deletedAt: null };
     return {
-      ...this.currentSchoolScope(actor),
+      ...currentSchoolUserScope(actor),
       deletedAt: null,
       role: { not: UserRole.SUPER_ADMIN },
       ...(actor.role === UserRole.SECRETARIA ? {} : { id: actor.userId }),
@@ -301,7 +271,7 @@ export class UsersService extends TenantScopedService {
                 : resolvedRole
                   ? { in: [] }
                   : { not: UserRole.SUPER_ADMIN },
-            ...this.currentSchoolScope(actor),
+            ...currentSchoolUserScope(actor),
           };
 
     const terms = (q ?? '').trim().split(/\s+/).filter(Boolean);

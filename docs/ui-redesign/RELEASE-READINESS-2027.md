@@ -2405,3 +2405,33 @@ sin WebGL y movimiento reducido; no intro obligatoria en login.
 - Suite navegador completa 97/97 (+1), 6.1 min en Chromium local alternativo. TypeScript frontend 0, lint frontend 27 errores/45 avisos sin nuevas infracciones ni reglas silenciadas. Total pasada local: **969 pruebas** (661+205+2+4+97).
 - No cambios de esquema, dependencias, main, servicios ni datos de producción. Continúa NO-GO por P0 y lint pendientes.
 - Build Next final exit 0, con aviso previo de Edge Runtime obsoleto.
+
+## Ciclo 25 — 2026-12-30 12:23 COT — Matrícula actual y directorio de estudiantes
+
+### P0: integridad de matrícula, control de acceso y concurrencia
+
+- API anterior elegía el primer StudentGroup histórico sin período/estado, confundía una matrícula cerrada con la actual; SUPER_ADMIN podía buscar un período de cualquier escuela. El período se obtiene del colegio del estudiante, dentro de la transacción y bajo los mismos bloqueos que protegen cambios de cuenta y activación de período. Se revalidan rol, colegio, epochs y familia de sesión del actor; se comprueba estudiante vigente y destino de la misma escuela. POST legado mantiene rechazo de cambio implícito y PUT es reemplazo atómico. DTOs de ambos validan IDs enteros positivos, no se admite concatenación de datos externos.
+- Antes Secretaría ejecutaba DELETE del grupo anterior seguido de PUT del grupo nuevo. Ahora una sola escritura transaccional, con validación del destino antes del retiro; el fallo de la inserción (trigger sintético PostgreSQL que lanza error) revierte el retiro y la auditoría. La matrícula anterior se retira con WITHDRAWN, endedAt y deletedAt, se conservan la fila y sus relaciones de evaluaciones. Se mantiene la convención previa de soft-delete para no conceder acceso mediante consumidores legados; no se afirma que todos los reportes históricos ya incluyan filas retiradas. Reingreso al mismo grupo/período restaura la fila retirada; no revive matrículas en estados históricos PROMOTED/CLOSED. Idempotencia, concurrencia, rechazo de matrículas actuales duplicadas (conflicto explícito) y registro AuditLog transaccional de los cambios.
+- DELETE solo retira la matrícula actual, no las de períodos cerrados; notifica solo tras un retiro confirmado. GET grupo y materias consultan la matrícula presente y coherente con la institución, no la primera histórica. El cliente web envía el grupo esperado y el período esperado para PUT/DELETE, responde 409 si cambió la vista y vuelve a consultar. No se transfieren notas ni se inventa una regla de promoción.
+- Docente sin asignación ni dirección de grupo ya no puede consultar el padrón de ese grupo, aunque pertenezca al mismo colegio. Conservan acceso Secretaría, Super Admin y el docente que dirige o tiene asignación. Se reutiliza el predicado de cuenta/colegio vigente extraído de UsersService para la nueva consulta escolar.
+
+### P1: directorio, rendimiento y manual de Secretaría
+
+- Antes el directorio consultaba solo 20 estudiantes y hacía un GET de roster por cada grupo, ignorando fallos mediante allSettled (podía mostrar “Sin grupo” falsamente). Ahora endpoint de directorio exclusivamente Secretaría, proyección limitada paginada (20 por defecto, máximo 100), búsqueda literal por términos en nombres/apellidos/correo/código/grado/grupo, filtro por grupo, orden estable. Totales de institución con/sin matrícula y resultados de búsqueda se calculan en snapshot de PostgreSQL, no a partir de los visibles. Sin fan-out de rosters ni descarga de todo el padrón; el catálogo de grupos se conserva para elegir destinos. Sin nuevos índices especulativos ni supuestas métricas de producción.
+- Debounce 300 ms y reinicio de página/selección, paginación, período visible, bloqueo si no hay período activo, estados de carga/error/reintento separados para consulta y catálogo; no presentar error como lista vacía. Selección masiva se limita explícitamente a la página visible; verifica incluso no-ops, conservando selección fallida y errores por fila para reintentar. Confirmación de retiro diferencia baja de cuenta. Manual textual actualizado: correo/código (no documento inexistente), búsqueda global y alcance de selección, matrícula/periodo y conservación de historial. No regrabación de vídeo.
+- Playwright dirigido: 22 cuentas sintéticas, búsqueda de una fuera de la primera página, conteo institucional, cambio fallido 502 que conserva el grupo, cambio posterior real, exactamente 2 PUT (fallo y éxito), **0 DELETE previos y 0 GET de rosters**, recuperación ante 502 del listado, anchos 320/390/768/1024/1440 sin overflow.
+
+### Pendientes y riesgos observados
+
+- P0 siguiente: otras lecturas y autorizaciones (horarios, rendimiento/notas, comunicación y promociones) aún tienen consultas StudentGroup sin estado/período; validar casos históricos y no cambiar el modelo de promoción sin pruebas. La previsualización/promoción actual usa matrículas de grupo sin acotar período y transacción usa delegates que no interceptan soft-delete; requiere ciclo dedicado. Revisar eliminación de grupo/grado/colegio que puede eliminar expedientes en cascada y políticas de reactivación; NO operar en datos reales. En paralelo conceptual, directorio Docentes sigue truncado a 20 y sus totales/asignaciones requieren proyección paginada. Mantener prioridad alta a seguridad/rendimiento/arquitectura/tutorías de todos los roles, terminar lint y continuar las demás prioridades originales.
+- No migraciones, cambio de dependencias, despliegue ni cambios en main/producción. NO-GO hasta resolver P0 y CI.
+
+### Verificación
+
+- CI #126 (388d6b6) completó 6/7 jobs; únicamente lint frontend falló (27 errores / 45 avisos).
+- Baseline nuevo: 5/5 fallaron (historial, cambio, retiro, concurrencia, directorio). 8/8 en dos ejecuciones dirigidas; prueba adicional de Super Admin incorporada en suite completa. Pruebas reales PostgreSQL/Nest, fixture desechable. Respuestas 409 por vista obsoleta y prueba de rollback, auditoría, acceso del docente, búsqueda/aislamiento/paginación probadas.
+- Suite backend final: 661/661 unitarias, 214/214 integración (+9; 13 suites, 338.8 s), 2/2 Redis, 4/4 Nest E2E. Suite legada académica 19/19 dirigida aparte (no sumar al total estándar). Lint backend, Prisma validate, build Nest exit 0; TypeScript frontend exit 0. Lint frontend **26 errores / 45 avisos** (antes 27/45), sin nuevas infracciones o reglas silenciadas. Las dos pasadas dirigidas de navegador aprobaron (48.2 s y 30.7 s); la suite completa lo verifica de nuevo sobre el build final.
+
+- Playwright completo final **98/98** (+1, 7.3 min), total estándar local **979 pruebas** (661+214+2+4+98).
+
+- Build Next final exit 0; conserva el aviso previo de Edge Runtime obsoleto.

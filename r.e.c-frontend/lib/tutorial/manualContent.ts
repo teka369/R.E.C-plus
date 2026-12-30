@@ -225,13 +225,15 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
     blocks: [
       {
         type: "p",
-        text: "Gestiona el **padrón de estudiantes**: creación de cuentas, asignación a **grado y grupo**, actualización de datos y estados. Sin grupo correcto, el estudiante no verá materiales ni horarios alineados a su curso.",
+        text: "Consulta el directorio completo de la institución y la matrícula del **período activo**. Los totales incluyen todas las páginas; el grupo actual determina los materiales y horarios del curso.",
       },
       {
         type: "list",
         items: [
-          "Verifica duplicados por documento o correo antes de crear una cuenta nueva.",
-          "Tras mover de grupo, avisa al estudiante para que refresque el panel.",
+          "Busca por nombre, correo, código o grupo; también puedes filtrar por grupo. Verifica el correo antes de registrar otra cuenta.",
+          "Para asignar o cambiar el grupo de una persona, elige el destino y confirma. El cambio conserva el historial y no retira el grupo anterior si falla.",
+          "Para varios estudiantes, selecciona los visibles en esta página y el grupo destino. Revisa el resultado de la operación y reintenta los fallidos.",
+          "Si no hay período académico activo, actívalo antes de matricular. Dar de baja una cuenta no equivale a retirar solamente su grupo.",
         ],
       },
     ],
