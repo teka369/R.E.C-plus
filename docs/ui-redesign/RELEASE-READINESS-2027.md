@@ -1497,3 +1497,109 @@ conexión distinguido de identidad incorrecta.
 8 unitarias nuevas, guard suite 60/60, lint backend exit 0.
 Simulación de metadata Docker y dirección esperada; no se afirma
 Docker real en cloud local ni CI verde antes del siguiente run.
+
+Confirmación posterior **CI #117 / 0c4cd46**: preflight de
+ambos jobs pasó contra PostgreSQL Docker real, migraciones
+correctas; 651/651 unitarias, 169/169 integración, 2/2 Redis,
+4/4 Nest y 61/61 Playwright; guards y lint backend verdes.
+Solo frontend lint sigue rojo. Se corrigió el bloqueo del
+ciclo anterior sin quitar ni relajar guardia local.
+
+### P0 UI funcional académica — evidencia y cambios
+
+- Prueba real anterior (fixture PostgreSQL, browser, 3 auth
+  setup + 2 report): 4 aprobadas, **1 nueva falla**; detectó
+  nestedButtons=1 y mensaje React de hidratación/HTML inválido
+  en StudentSubjectCard. También existía rama equivalente
+  en SubjectEditor docente al mostrar «Solo lectura» (bajo
+  filtro actual de asignaciones esa rama no se reproduce con
+  fixture, no afirmar prueba real de ella).
+- Se eliminan botones anidados: encabezado con dos controles
+  nativos independientes, disclosure con aria-labelledby,
+  aria-describedby, aria-expanded y aria-controls apuntando
+  panel real; contenido explicativo activable sin expandir
+  ni cerrar materias. Conserva nota, corte, ausencias, ajuste
+  de docente y simulador/edición; separa cobertura en acción
+  con porcentaje y materia explícitos. Móvil apila controles
+  para no comprimir título (320/390), desktop usa fila.
+- Se comparte InfoTooltip entre docente y estudiante (antes
+  copia idéntica), portal al body evita recorte overflow-hidden;
+  posición acotada al viewport, mueve arriba si falta espacio,
+  texto asociado por aria-describedby desde foco, target mínimo
+  32px, hover/focus, touch, Escape, click fuera, tooltip hoverable,
+  listeners scroll/resize/document solo mientras está abierto,
+  cleanup de timer/RAF al cerrar. Sin librería nueva.
+  Criterios consultados: https://www.w3.org/WAI/WCAG22/Understanding/content-on-hover-or-focus
+  https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/
+- Inspección visual inicial 320/390 mostró que la barra sticky
+  de tutorial, aunque permite scroll, cubría el control
+  enfocado. Se añade scroll al centro **solo si el control
+  enfocado queda oculto**, sin animación; se prueba hit-test
+  real (elementFromPoint), no solo presencia DOM. Capturas
+  posteriores de 320/390 confirman control/ayuda visibles.
+  La barra guía todavía ocupa mucho viewport, siguiente
+  mejora independiente P1 (compactar/collapse y scroll-padding
+  ajustado sin perder progreso ni activar tours intempestivos).
+- Hallazgo adicional reproducido en browser docente real:
+  crear evaluación local «Borrador local QA», nota 4.25,
+  cambiar período 2 y volver a todos perdía inputs sin guardar.
+  El efecto setForm(initialValue) se disparaba porque fromRecord
+  devuelve objeto nuevo por cada render del padre. Se quita
+  efecto redundante; key existente de SubjectEditor ya incluye
+  estudiante/materia/record.updatedAt, reinicia al cambiar
+  identidad o versión persistida, no al cambiar filtro.
+  Borrador se mantiene en memoria mientras editor montado;
+  no se afirma autosave ni persistencia entre recargas.
+- Se eliminan dos KPI sin consumidores (SummaryKpi/StatKpi),
+  constante de tooltip sin uso, imports e iconos muertos.
+  Memo de materias toma dependencia overviewSubjects usada
+  realmente. No cambiar cálculo de notas ni reglas académicas.
+  Lint tocado: antes 3 errores/9 avisos; después 1 error
+  preexistente y 0 avisos. Pendiente effect groupOfferings
+  (requiere auditar competencia, cambios grupo/período y
+  respuestas asíncronas, no esconder regla).
+- Primera corrección student: 9/9 (45.6 s, incluye setup);
+  baseline docente cambio de período falló con evaluación
+  desaparecida; corrección + teclado/touch/foco, reportes y
+  docente: suite dirigida **13/13** (53.9 s), incluye escritura
+  real y persistencia de nota, borrador, filtro y simulador.
+  Se amplía final a cinco anchos y descripción accesible de
+  nota; se corrige título estrecho visto en captura 390.
+
+### Verificación final UI
+
+- Full Playwright 70/70 (3.0 min), y repetición **70/70** con
+  contraste final del disparador (text-rec-text-secondary):
+  320/390/768/1024/1440, comprobación contraste computado
+  >=4.5:1 en ayuda de cobertura (tema claro), captura visual,
+  hit-test foco no oculto, ancho página sin overflow, tooltip
+  dentro de viewport y contenido completo; hover, Escape,
+  toque real, Enter/Space, panel aria-controls y descripción
+  accesible de nota. 9 pruebas nuevas respecto 61.
+  Cero logs del warning de botón anidado/hidratación en suite
+  final. No afirmar certificación WCAG general ni todos los
+  navegadores/temas. Fixture oficial, PostgreSQL y Redis reales
+  desechables, Chromium alternativo local y vídeo off; CI
+  conserva configuración oficial. Seed recreado entre suites.
+- TypeScript final exit 0, Next build final exit 0. ESLint
+  completo 37 errores/46 avisos (antes 39/55; -2/-9 sin
+  deshabilitar reglas). 1 error restante en docente
+  groupOfferings, otros módulos pendientes. CI #117 confirmó
+  651 unitarias, 169 integración, 2 Redis, 4 Nest, 61 Playwright
+  para commit de corrección Docker; este commit UI llevará
+  CI propio, no confundir evidencia. NO-GO.
+
+### Siguiente P0/P1 UX, tutorial y código reusable
+
+En capturas reales 320/390px la barra sticky «Guía estudiante»
+ocupa ~200px del viewport y cubría la tarjeta enfocada antes del
+ajuste de scroll; 768/1024/1440 verificado. DocenteTourToolbar y
+EstudianteTourToolbar son casi idénticos (diff solo rol,
+módulos/provider/clase y título); ambos layouts repiten dock.
+Priorizar barra compacta y expandible en móvil, accesible,
+progreso y replay/voz visibles sin cubrir contenido, navegación
+por módulos bajo demanda, respetar preferencias y tour
+automático existente; medidas reales antes/después y teclado,
+touch, reduced motion. No quitar acceso al tutorial ni
+duplicar estado de recorrido. Después Materiales (lints y
+precedencia filtros) y demás P0 logout/refresh, límites WS.

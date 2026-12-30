@@ -1,7 +1,8 @@
 "use client";
 
-import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useId, useMemo, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import dynamic from "next/dynamic";
 const CompetencyGradeView = dynamic(
   () => import("@/components/docente/CompetencyGradeView"),
@@ -18,17 +19,14 @@ import {
 } from "@/lib/performanceApi";
 import {
   FiAlertTriangle,
-  FiBarChart2,
   FiBook,
   FiCheckCircle,
   FiChevronDown,
   FiChevronUp,
-  FiGrid,
   FiInfo,
   FiMinus,
   FiPlus,
   FiSave,
-  FiUsers,
   FiX,
 } from "react-icons/fi";
 
@@ -37,44 +35,6 @@ const COBERTURA_GRUPO_TOOLTIP =
 
 const COBERTURA_ESTUDIANTE_TOOLTIP =
   "Porcentaje de materias con al menos una nota registrada en el período seleccionado (respecto al total de materias asignadas al docente en este grupo).";
-
-function InfoTooltip({
-  text,
-  children,
-}: {
-  text: string;
-  children: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <span
-      className="relative inline-flex items-center"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-    >
-      <button
-        type="button"
-        className="inline-flex"
-        aria-label={text}
-        onClick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          setOpen((v) => !v);
-        }}
-      >
-        {children}
-      </button>
-      {open && (
-        <span
-          role="tooltip"
-          className="absolute z-30 top-full mt-2 w-64 rounded-xl border border-rec-border-default bg-rec-bg-elevated px-3 py-2 text-xs text-rec-text-secondary shadow-lg"
-        >
-          {text}
-        </span>
-      )}
-    </span>
-  );
-}
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -382,11 +342,11 @@ export default function DocenteGestionAcademicaPage() {
   }, [assignments, selectedGroupId]);
 
   /** Solo materias que el docente tiene asignadas en el grupo seleccionado (no todas las del grupo). */
-  const subjectsForTeacher = useMemo(() => {
-    if (!overview?.subjects?.length) return [];
-    const ids = subjectIdsAssignedToTeacher;
-    return overview.subjects.filter((s) => ids.has(s.id));
-  }, [overview?.subjects, subjectIdsAssignedToTeacher]);
+  const overviewSubjects = overview?.subjects;
+  const subjectsForTeacher = useMemo(
+    () => overviewSubjects?.filter((subject) => subjectIdsAssignedToTeacher.has(subject.id)) ?? [],
+    [overviewSubjects, subjectIdsAssignedToTeacher],
+  );
 
   const slotsWithData = useMemo(() => {
     const raw = overview?.termSlotsAvailable;
@@ -698,9 +658,7 @@ export default function DocenteGestionAcademicaPage() {
           {groupStats && !loadingOverview && (
             <p id="tour-ges-kpis" className="text-sm text-rec-text-secondary">
               {groupStats.total} estudiantes · promedio {groupStats.promedio != null ? groupStats.promedio.toFixed(2) : "—"} · aprobación {groupStats.pctAprobados}% ({groupStats.aprobados} de {groupStats.total}) · cobertura {groupCoverageDisplay.pct}% ({groupCoverageDisplay.count}/{groupStats.total}, {getTermSlotFilterLabel(termSlotFilter)})
-              <InfoTooltip text={COBERTURA_GRUPO_TOOLTIP}>
-                <span className="ml-1 inline-flex text-rec-text-muted" aria-label="Más información sobre cobertura"><FiInfo className="h-3.5 w-3.5" /></span>
-              </InfoTooltip>
+              <InfoTooltip text={COBERTURA_GRUPO_TOOLTIP} label="Información sobre cobertura del grupo" />
               {" "}· {groupStats.enRiesgo} en riesgo bajo {passingThreshold.toFixed(1)}
             </p>
           )}
@@ -899,48 +857,6 @@ export default function DocenteGestionAcademicaPage() {
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 
-function StatKpi({
-  icon,
-  bg,
-  value,
-  label,
-  sub,
-  labelTooltip,
-}: {
-  icon: ReactNode;
-  bg: string;
-  value: string;
-  label: string;
-  sub: string;
-  labelTooltip?: string;
-}) {
-  return (
-    <div className="rounded-2xl border bg-rec-bg-elevated p-4 shadow-sm" style={{ borderColor: "var(--rec-soft)" }}>
-      <div className={`w-9 h-9 rounded-xl ${bg} flex items-center justify-center mb-3`}>{icon}</div>
-      <p className="text-2xl font-bold" style={{ color: "var(--rec-title)" }}>
-        {value}
-      </p>
-      <p
-        className="text-xs font-semibold mt-0.5 flex items-center gap-1 flex-wrap"
-        style={{ color: "var(--rec-primary-strong)" }}
-      >
-        <span>{label}</span>
-        {labelTooltip ? (
-          <InfoTooltip text={labelTooltip}>
-            <span
-              className="inline-flex rounded-full p-0.5 text-rec-text-subtle hover:text-rec-text-muted focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
-              aria-label="Más información"
-            >
-              <FiInfo className="w-3.5 h-3.5" />
-            </span>
-          </InfoTooltip>
-        ) : null}
-      </p>
-      <p className="text-xs text-rec-text-subtle">{sub}</p>
-    </div>
-  );
-}
-
 function StudentSummaryCard({
   student,
   promedioGeneral,
@@ -1034,14 +950,7 @@ function StudentSummaryCard({
                 ? "Cobertura de notas (materias asignadas)"
                 : `Cobertura en ${getTermSlotFilterLabel(termSlotFilter)}`}
             </span>
-            <InfoTooltip text={COBERTURA_ESTUDIANTE_TOOLTIP}>
-              <span
-                className="inline-flex shrink-0 rounded-full p-0.5 text-rec-text-subtle hover:text-rec-text-muted"
-                aria-label="Más información sobre cobertura"
-              >
-                <FiInfo className="w-3.5 h-3.5" />
-              </span>
-            </InfoTooltip>
+            <InfoTooltip text={COBERTURA_ESTUDIANTE_TOOLTIP} label={`Información sobre cobertura de ${student.nombres} ${student.apellidos}`} />
           </span>
           <span className="shrink-0 font-medium text-rec-text-muted">{pctProgreso}%</span>
         </div>
@@ -1081,12 +990,13 @@ function SubjectEditor({
   };
   onSave: (subjectId: number, form: SubjectFormState, event: FormEvent) => Promise<void>;
 }) {
-  const [form, setForm] = useState<SubjectFormState>(initialValue);
+  // The parent key includes student, subject and record.updatedAt. Reset only
+  // for a different record/version, not a new object on every parent render.
+  const [form, setForm] = useState<SubjectFormState>(() => initialValue);
   const [expanded, setExpanded] = useState(false);
-
-  useEffect(() => {
-    setForm(initialValue);
-  }, [initialValue]);
+  const titleId = useId();
+  const detailsId = `${titleId}-details`;
+  const summaryId = `${titleId}-summary`;
 
   const visibleEvaluations = useMemo(() => {
     return form.evaluations.filter((ev) => {
@@ -1189,24 +1099,22 @@ function SubjectEditor({
 
   return (
     <div className="bg-rec-bg-elevated rounded-2xl border border-rec-border-default shadow-sm overflow-hidden">
+      <div className="flex flex-wrap items-center gap-x-2 px-3 py-2 sm:px-5">
       <button
         type="button"
-        className="w-full flex items-center gap-3 px-5 py-4 text-left hover:bg-rec-bg-base transition-colors"
+        aria-labelledby={titleId}
+        aria-describedby={summaryId}
+        aria-expanded={expanded}
+        aria-controls={detailsId}
+        className="flex min-w-0 grow basis-full items-center sm:basis-48 gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-rec-bg-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rec-primary)]"
         onClick={() => setExpanded((v) => !v)}
       >
-        <div className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${iconBg}`}>
-          <FiBook className={`w-4 h-4 ${iconColor}`} />
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-sm font-semibold text-rec-text-primary">{subjectName}</span>
-            {disabled && (
-              <InfoTooltip text="No estás asignado para calificar esta materia en este grupo. Contacta a Secretaría.">
-                <span className="text-xs px-2 py-0.5 rounded-full bg-rec-warning-bg text-rec-warning-text">
-                  Solo lectura
-                </span>
-              </InfoTooltip>
-            )}
+        <span className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${iconBg}`}>
+          <FiBook aria-hidden="true" className={`w-4 h-4 ${iconColor}`} />
+        </span>
+        <span className="flex-1 min-w-0">
+          <span className="flex items-center gap-2 flex-wrap">
+            <span id={titleId} className="text-sm font-semibold text-rec-text-primary break-words min-w-0">{subjectName}</span>
             {recordFinal.finalSource === "OVERRIDE" && (
               <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-rec-bg-muted text-rec-text-secondary border border-rec-border-default">
                 Nota ajustada
@@ -1219,8 +1127,8 @@ function SubjectEditor({
                   : `${visibleEvaluations.length} en ${getTermSlotFilterLabel(termSlotFilter)}`}
               </span>
             )}
-          </div>
-          <div className="flex items-center gap-3 mt-0.5 text-xs text-rec-text-subtle flex-wrap">
+          </span>
+          <span id={summaryId} className="flex items-center gap-3 mt-0.5 text-xs text-rec-text-subtle flex-wrap">
             {headerPreview != null ? (
               <span className={`font-semibold ${gradeColor(headerPreview)}`}>
                 {headerPreview.toFixed(2)} · {gradeLabel(headerPreview)}
@@ -1242,8 +1150,8 @@ function SubjectEditor({
             {headerPreview == null && form.evaluations.length === 0 && (
               <span>Sin evaluaciones aún</span>
             )}
-          </div>
-        </div>
+          </span>
+        </span>
         {headerPreview != null && (
           <span
             className={`hidden sm:inline text-xs font-semibold px-2.5 py-1 rounded-full flex-shrink-0 ${gradeBadgeClass(headerPreview)}`}
@@ -1252,12 +1160,26 @@ function SubjectEditor({
           </span>
         )}
         {expanded ? (
-          <FiChevronUp className="w-4 h-4 text-rec-text-subtle flex-shrink-0" />
+          <FiChevronUp aria-hidden="true" className="w-4 h-4 text-rec-text-subtle flex-shrink-0" />
         ) : (
-          <FiChevronDown className="w-4 h-4 text-rec-text-subtle flex-shrink-0" />
+          <FiChevronDown aria-hidden="true" className="w-4 h-4 text-rec-text-subtle flex-shrink-0" />
         )}
       </button>
+      {disabled && (
+        <div className="ml-auto">
+          <InfoTooltip
+            text="No estás asignado para calificar esta materia en este grupo. Contacta a Secretaría."
+            label={`Información sobre solo lectura de ${subjectName}`}
+            className="text-xs px-2"
+          >
+            <span className="rounded-full bg-rec-warning-bg px-2 py-1 text-rec-warning-text">Solo lectura</span>
+            <FiInfo aria-hidden="true" className="w-4 h-4" />
+          </InfoTooltip>
+        </div>
+      )}
+      </div>
 
+      <div id={detailsId} hidden={!expanded}>
       {expanded && (
         <form
           onSubmit={(e) => void onSave(subjectId, form, e)}
@@ -1549,6 +1471,7 @@ function SubjectEditor({
           )}
         </form>
       )}
+      </div>
     </div>
   );
 }

@@ -1,7 +1,8 @@
 "use client";
 
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
+import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import CompetencyBulletin from "@/components/estudiante/CompetencyBulletin";
 import {
   performanceApi,
@@ -12,62 +13,18 @@ import {
 } from "@/lib/performanceApi";
 import {
   FiAlertTriangle,
-  FiBarChart2,
   FiBook,
-  FiCalendar,
   FiCheckCircle,
   FiChevronDown,
   FiChevronUp,
-  FiGrid,
   FiInfo,
   FiMinus,
   FiPlus,
   FiZap,
 } from "react-icons/fi";
 
-const COBERTURA_RESUMEN_ESTUDIANTE_TOOLTIP =
-  "Porcentaje de tus materias con al menos una nota registrada en el corte seleccionado.";
-
 const COBERTURA_MATERIA_TOOLTIP =
   "100%: esta materia tiene al menos una nota en el corte seleccionado. 0%: aún no hay notas registradas en ese corte.";
-
-function InfoTooltip({
-  text,
-  children,
-}: {
-  text: string;
-  children: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <span
-      className="relative inline-flex items-center"
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-    >
-      <button
-        type="button"
-        className="inline-flex"
-        aria-label={text}
-        onClick={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          setOpen((v) => !v);
-        }}
-      >
-        {children}
-      </button>
-      {open && (
-        <span
-          role="tooltip"
-          className="absolute z-30 top-full mt-2 w-64 rounded-xl border border-rec-border-default bg-rec-bg-elevated px-3 py-2 text-xs text-rec-text-secondary shadow-lg"
-        >
-          {text}
-        </span>
-      )}
-    </span>
-  );
-}
 
 // ── Normalización evaluaciones (v2 title/grade/weight o v1 titulo/nota) ───────
 
@@ -530,43 +487,6 @@ export default function EstudianteGestionAcademicaPage() {
 
 // ── Sub-components ────────────────────────────────────────────────────────────
 
-function SummaryKpi({
-  icon,
-  bg,
-  value,
-  label,
-  extra,
-  labelTooltip,
-}: {
-  icon: ReactNode;
-  bg: string;
-  value: string;
-  label: string;
-  extra: ReactNode;
-  labelTooltip?: string;
-}) {
-  return (
-    <div className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-4 shadow-sm">
-      <div className={`w-9 h-9 rounded-xl ${bg} flex items-center justify-center mb-3`}>{icon}</div>
-      <p className="text-2xl font-bold text-rec-text-primary">{value}</p>
-      <p className="text-xs font-semibold text-rec-text-muted mt-0.5 flex items-center gap-1 flex-wrap">
-        <span>{label}</span>
-        {labelTooltip ? (
-          <InfoTooltip text={labelTooltip}>
-            <span
-              className="inline-flex rounded-full p-0.5 text-rec-text-subtle hover:text-rec-text-muted focus:outline-none focus:ring-2 focus:ring-[var(--rec-primary)]"
-              aria-label="Más información"
-            >
-              <FiInfo className="w-3.5 h-3.5" />
-            </span>
-          </InfoTooltip>
-        ) : null}
-      </p>
-      {extra && <div className="mt-1.5">{extra}</div>}
-    </div>
-  );
-}
-
 type SimGrade = { label: string; value: string; weight: string };
 
 function StudentSubjectCard({
@@ -583,6 +503,9 @@ function StudentSubjectCard({
   passingThreshold: number;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const titleId = useId();
+  const detailsId = `${titleId}-details`;
+  const summaryId = `${titleId}-summary`;
   const [simMode, setSimMode] = useState(false);
   const [simGrades, setSimGrades] = useState<SimGrade[]>([]);
 
@@ -703,58 +626,59 @@ function StudentSubjectCard({
 
   return (
     <div className="bg-rec-bg-elevated rounded-2xl border border-rec-border-default shadow-sm overflow-hidden">
-      <button
-        type="button"
-        className="w-full flex items-center gap-3 px-5 py-4 text-left hover:bg-rec-bg-base transition-colors"
-        onClick={() => setExpanded((v) => !v)}
-      >
-        <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${iconBg}`}>
-          <FiBook className={`w-4 h-4 ${iconColor}`} />
-        </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <p className="text-sm font-semibold text-rec-text-primary">{record.subject.nombre}</p>
-            {record.finalSource === "OVERRIDE" && (
-              <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-rec-bg-muted text-rec-text-secondary border border-rec-border-default">
-                Nota ajustada por docente
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-3 mt-0.5 text-xs text-rec-text-subtle flex-wrap">
-            {nota != null ? (
-              <span className={`font-semibold ${gradeColor(nota)}`}>
-                {nota.toFixed(2)} · {gradeLabel(nota)}
-              </span>
-            ) : (
-              <span>Sin nota aún</span>
-            )}
-            <span className="inline-flex items-center gap-1">
-              Cobertura {coberturaPct}%
-              <InfoTooltip text={COBERTURA_MATERIA_TOOLTIP}>
-                <span
-                  className="inline-flex rounded-full p-0.5 text-rec-text-subtle hover:text-rec-text-muted"
-                  aria-label="Más información sobre cobertura"
-                >
-                  <FiInfo className="w-3 h-3" />
-                </span>
-              </InfoTooltip>
-            </span>
-            {totalAbs > 0 && <span className="text-rec-warning-text">{totalAbs} ausencias</span>}
-          </div>
-        </div>
-        {nota != null && (
-          <span
-            className={`hidden sm:inline text-xs font-semibold px-2.5 py-1 rounded-full shrink-0 ${gradeBadgeClass(nota)}`}
-          >
-            {gradeLabel(nota)}
+      <div className="flex flex-wrap items-center gap-x-2 px-3 py-2 sm:px-5">
+        <button
+          type="button"
+          aria-labelledby={titleId}
+          aria-describedby={summaryId}
+          aria-expanded={expanded}
+          aria-controls={detailsId}
+          className="flex min-w-0 grow basis-full items-center sm:basis-48 gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-rec-bg-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rec-primary)]"
+          onClick={() => setExpanded((v) => !v)}
+        >
+          <span className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${iconBg}`}>
+            <FiBook aria-hidden="true" className={`w-4 h-4 ${iconColor}`} />
           </span>
-        )}
-        {expanded ? (
-          <FiChevronUp className="w-4 h-4 text-rec-text-subtle shrink-0" />
-        ) : (
-          <FiChevronDown className="w-4 h-4 text-rec-text-subtle shrink-0" />
-        )}
-      </button>
+          <span className="flex-1 min-w-0">
+            <span className="flex items-center gap-2 flex-wrap">
+              <span id={titleId} className="text-sm font-semibold text-rec-text-primary break-words min-w-0">{record.subject.nombre}</span>
+              {record.finalSource === "OVERRIDE" && (
+                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-rec-bg-muted text-rec-text-secondary border border-rec-border-default">
+                  Nota ajustada por docente
+                </span>
+              )}
+            </span>
+            <span id={summaryId} className="flex items-center gap-3 mt-0.5 text-xs text-rec-text-subtle flex-wrap">
+              {nota != null ? (
+                <span className={`font-semibold ${gradeColor(nota)}`}>
+                  {nota.toFixed(2)} · {gradeLabel(nota)}
+                </span>
+              ) : <span>Sin nota aún</span>}
+              {totalAbs > 0 && <span className="text-rec-warning-text">{totalAbs} ausencias</span>}
+            </span>
+          </span>
+          {nota != null && (
+            <span className={`hidden sm:inline text-xs font-semibold px-2.5 py-1 rounded-full shrink-0 ${gradeBadgeClass(nota)}`}>
+              {gradeLabel(nota)}
+            </span>
+          )}
+          {expanded ? (
+            <FiChevronUp aria-hidden="true" className="w-4 h-4 text-rec-text-subtle shrink-0" />
+          ) : (
+            <FiChevronDown aria-hidden="true" className="w-4 h-4 text-rec-text-subtle shrink-0" />
+          )}
+        </button>
+        <div className="ml-auto">
+          <InfoTooltip
+            text={COBERTURA_MATERIA_TOOLTIP}
+            label={`Cobertura ${coberturaPct}% de ${record.subject.nombre}: información`}
+            className="text-xs whitespace-nowrap px-2"
+          >
+            <span>Cobertura {coberturaPct}%</span>
+            <FiInfo aria-hidden="true" className="w-4 h-4" />
+          </InfoTooltip>
+        </div>
+      </div>
 
       <div className="h-1 bg-rec-bg-muted">
         <div
@@ -765,8 +689,9 @@ function StudentSubjectCard({
         />
       </div>
 
+      <div id={detailsId} hidden={!expanded}>
       {expanded && (
-        <div className="px-5 pb-5 pt-4 border-t border-rec-border-subtle space-y-4">
+        <div className="px-4 sm:px-5 pb-5 pt-4 border-t border-rec-border-subtle space-y-4">
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-rec-text-subtle mb-2">
               Mis evaluaciones
@@ -1073,6 +998,7 @@ function StudentSubjectCard({
           </p>
         </div>
       )}
+      </div>
     </div>
   );
 }
