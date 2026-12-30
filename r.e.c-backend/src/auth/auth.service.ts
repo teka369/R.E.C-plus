@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
+import { Prisma } from '@prisma/client';
+import { lockInstitution } from '../common/institution-lock';
 import { JwtService } from '@nestjs/jwt';
 import { MailService } from '../mail/mail.service';
 import * as bcrypt from 'bcryptjs';
@@ -35,6 +37,7 @@ type AuthUser = {
   institutionId: number | null;
   institution: AuthInstitution | null;
   password?: string;
+  deletedAt?: Date | null;
   mustChangePassword?: boolean;
 };
 
@@ -173,7 +176,10 @@ export class AuthService {
     };
   }
 
-  private async issueTokensForUser(user: AuthUser): Promise<{
+  private async issueTokensForUser(
+    user: AuthUser,
+    previousSessionId?: number,
+  ): Promise<{
     response: AuthTokensResponse;
     sessionId: number;
   }> {
@@ -187,14 +193,77 @@ export class AuthService {
     const accessToken = await this.issueAccessToken(accessPayload);
     const refreshSession = await this.createRefreshSession(user.id);
 
-    const session = await this.prisma.authSession.create({
-      data: {
-        userId: user.id,
-        jti: refreshSession.jti,
-        tokenHash: refreshSession.tokenHash,
-        expiresAt: refreshSession.expiresAt,
+    // Hashing and signing are outside the lock. Check the authenticated
+    // snapshot again before writing anything; serialize session issuance
+    // with role/password changes and suspension of the user's school.
+    const session = await this.prisma.$transaction(
+      async (tx) => {
+        const [current] = await tx.$queryRaw<
+          {
+            id: number;
+            institutionId: number | null;
+            role: string;
+            email: string;
+            password: string;
+            deletedAt: Date | null;
+            mustChangePassword: boolean;
+          }[]
+        >`SELECT id, "institutionId", role, email, password, "deletedAt", "mustChangePassword"
+        FROM "User" WHERE id = ${user.id} FOR NO KEY UPDATE`;
+        if (
+          !current ||
+          current.deletedAt ||
+          current.institutionId !== (user.institutionId ?? null) ||
+          current.role !== user.role ||
+          current.email !== user.email ||
+          current.password !== user.password ||
+          (current.mustChangePassword === true) !==
+            (user.mustChangePassword === true)
+        ) {
+          throw new UnauthorizedException(
+            'La cuenta cambió; vuelve a iniciar sesión',
+          );
+        }
+        if (current.institutionId !== null) {
+          const institution = await lockInstitution(
+            tx,
+            current.institutionId,
+            'shared',
+          );
+          if (!institution.activa) {
+            throw new UnauthorizedException('La institución está inactiva');
+          }
+        }
+        const created = await tx.authSession.create({
+          data: {
+            userId: user.id,
+            jti: refreshSession.jti,
+            tokenHash: refreshSession.tokenHash,
+            expiresAt: refreshSession.expiresAt,
+          },
+        });
+
+        // Single-use refresh token. If another request or revocation won,
+        // roll back the successor instead of leaving a live orphan session.
+        if (previousSessionId !== undefined) {
+          const now = new Date();
+          const consumed = await tx.authSession.updateMany({
+            where: {
+              id: previousSessionId,
+              userId: user.id,
+              revokedAt: null,
+              expiresAt: { gt: now },
+            },
+            data: { revokedAt: now, replacedById: created.id },
+          });
+          if (consumed.count !== 1) {
+            throw new UnauthorizedException('Sesión revocada o expirada');
+          }
+        }
+        return created;
       },
-    });
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
 
     return {
       response: {
@@ -221,15 +290,12 @@ export class AuthService {
         },
       },
     });
-    if (!user) throw new UnauthorizedException('Credenciales inválidas');
+    if (!user || user.deletedAt)
+      throw new UnauthorizedException('Credenciales inválidas');
     // Comparación estricta con hashing (sin compatibilidad texto plano)
     const valid = await bcrypt.compare(password, user.password);
     if (!valid) throw new UnauthorizedException('Credenciales inválidas');
-    if (
-      user.role !== 'SUPER_ADMIN' &&
-      user.institution &&
-      user.institution.activa === false
-    ) {
+    if (user.institution && user.institution.activa === false) {
       throw new UnauthorizedException('La institución está inactiva');
     }
     return user;
@@ -248,23 +314,7 @@ export class AuthService {
     try {
       const user = await this.validateUser(email, password);
       await this.loginAttempts.reset(tracker);
-      const issued = await this.issueTokensForUser({
-        id: user.id,
-        publicId: user.publicId,
-        nombres: user.nombres,
-        apellidos: user.apellidos,
-        email: user.email,
-        role: user.role,
-        institutionId: user.institutionId ?? null,
-        institution: user.institution
-          ? {
-              id: user.institution.id,
-              nombre: user.institution.nombre,
-              slug: user.institution.slug,
-              activa: user.institution.activa,
-            }
-          : null,
-      });
+      const issued = await this.issueTokensForUser(user);
       return issued.response;
     } catch (err) {
       if (this.isInvalidCredentialsError(err)) {
@@ -319,7 +369,7 @@ export class AuthService {
         },
       },
     });
-    if (!user) {
+    if (!user || user.deletedAt) {
       throw new UnauthorizedException('Usuario no encontrado');
     }
 
@@ -333,32 +383,7 @@ export class AuthService {
       throw new UnauthorizedException('La institución está inactiva');
     }
 
-    const issued = await this.issueTokensForUser({
-      id: user.id,
-      publicId: user.publicId,
-      nombres: user.nombres,
-      apellidos: user.apellidos,
-      email: user.email,
-      role: user.role,
-      institutionId: user.institutionId ?? null,
-      institution: user.institution
-        ? {
-            id: user.institution.id,
-            nombre: user.institution.nombre,
-            slug: user.institution.slug,
-            activa: user.institution.activa,
-          }
-        : null,
-      mustChangePassword: user.mustChangePassword === true,
-    });
-
-    await this.prisma.authSession.update({
-      where: { id: session.id },
-      data: {
-        revokedAt: new Date(),
-        replacedById: issued.sessionId,
-      },
-    });
+    const issued = await this.issueTokensForUser(user, session.id);
 
     return issued.response;
   }

@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcryptjs';
 import { AuthService } from './auth.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -35,7 +36,10 @@ function makePrisma() {
       create: jest.fn(),
       findUnique: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn(),
     },
+    $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
   };
 }
 
@@ -64,12 +68,26 @@ describe('AuthService', () => {
 
   beforeEach(async () => {
     prisma = makePrisma();
+    prisma.$transaction.mockImplementation((fn) => fn(prisma));
+    prisma.$queryRaw.mockImplementation((query: TemplateStringsArray) =>
+      Promise.resolve(
+        query.join('').includes('FROM "User"')
+          ? [baseUser]
+          : [{ id: 10, activa: true, maxUsers: 500 }],
+      ),
+    );
     jwt = makeJwt();
     loginAttempts = loginAttemptsMock();
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         AuthService,
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn((key: string, fallback?: string) => fallback),
+          },
+        },
         { provide: PrismaService, useValue: prisma },
         { provide: JwtService, useValue: jwt },
         { provide: MailService, useValue: { sendPasswordReset: jest.fn() } },
@@ -118,14 +136,15 @@ describe('AuthService', () => {
       ).rejects.toThrow(UnauthorizedException);
     });
 
-    it('SUPER_ADMIN puede loguear aunque institución esté inactiva', async () => {
+    it('SUPER_ADMIN asociado no puede loguear con institución inactiva', async () => {
       prisma.user.findUnique.mockResolvedValue({
         ...baseUser,
         role: 'SUPER_ADMIN',
         institution: { ...baseUser.institution, activa: false },
       });
-      const result = await service.validateUser('ana@test.edu', 'secret123');
-      expect(result.role).toBe('SUPER_ADMIN');
+      await expect(
+        service.validateUser('ana@test.edu', 'secret123'),
+      ).rejects.toThrow(UnauthorizedException);
     });
 
     it('normaliza el email (trim + lowercase) antes de buscar', async () => {

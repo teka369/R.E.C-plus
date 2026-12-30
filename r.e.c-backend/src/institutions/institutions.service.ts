@@ -15,7 +15,8 @@ import { ProvisionInstitutionDto } from './dto/provision-institution.dto';
 import { UserRole } from '../users/dto/user-role.enum';
 import * as bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
-import { AcademicPeriodStatus } from '@prisma/client';
+import { AcademicPeriodStatus, Prisma } from '@prisma/client';
+import { lockInstitution } from '../common/institution-lock';
 
 function createId(): string {
   return 'c' + randomBytes(16).toString('hex');
@@ -129,48 +130,38 @@ export class InstitutionsService {
   }
 
   async update(id: number, dto: UpdateInstitutionDto) {
-    const current = await this.findOne(id);
-
-    const updated = await this.prisma.institution.update({
-      where: { id },
-      data: {
-        nombre: dto.nombre,
-        slug: dto.slug,
-        codigo: dto.codigo,
-        dominio: dto.dominio,
-        activa: dto.activa,
-        maxUsers: dto.maxUsers,
-      },
-      select: this.institutionSelect,
-    });
-
-    // Si la institución se inactiva, revocar todas las sesiones activas de sus usuarios
-    // El guard consulta el estado actual en PostgreSQL, sin caché.
-    if (dto.activa === false && current.activa === true) {
-      const userIds = await this.prisma.user.findMany({
-        where: { institutionId: id },
-        select: { id: true },
-      });
-      if (userIds.length > 0) {
-        await this.prisma.authSession.updateMany({
-          where: {
-            userId: { in: userIds.map((u) => u.id) },
-            revokedAt: null,
+    return this.prisma.$transaction(
+      async (tx) => {
+        // Same row lock used by login/refresh: either issuance commits before
+        // suspension and is revoked here, or issuance sees the inactive state.
+        await lockInstitution(tx, id);
+        const updated = await tx.institution.update({
+          where: { id },
+          data: {
+            nombre: dto.nombre,
+            slug: dto.slug,
+            codigo: dto.codigo,
+            dominio: dto.dominio,
+            activa: dto.activa,
+            maxUsers: dto.maxUsers,
           },
-          data: { revokedAt: new Date() },
+          select: this.institutionSelect,
         });
-      }
-    }
-
-    // Agregar conteo de usuarios no-SECRETARIA
-    const usersCount = await this.prisma.user.count({
-      where: {
-        institutionId: id,
-        role: { not: 'SECRETARIA' },
+        if (dto.activa === false) {
+          // Idempotent repair for older partially completed suspensions.
+          // Relation filtering avoids fetching and materializing user IDs.
+          await tx.authSession.updateMany({
+            where: { user: { institutionId: id }, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+        }
+        const usersCount = await tx.user.count({
+          where: { institutionId: id, role: { not: 'SECRETARIA' } },
+        });
+        return { ...updated, usersCount };
       },
-    });
-
-    return { ...updated, usersCount };
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
   }
 
   async updateByPublicId(publicId: string, dto: UpdateInstitutionDto) {

@@ -31,6 +31,7 @@ describe('AuthService (unit)', () => {
       updateMany: jest.fn(),
     },
     $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
   };
 
   const jwt = {
@@ -94,6 +95,15 @@ describe('AuthService (unit)', () => {
     process.env.JWT_REFRESH_SECRET = 'unit-refresh-secret-32-chars-minimum!';
     process.env.JWT_REFRESH_EXPIRES = '30d';
     prisma.authSession.create.mockResolvedValue({ id: 999 });
+    prisma.$transaction.mockImplementation((fn) => fn(prisma));
+    prisma.$queryRaw.mockImplementation((query: TemplateStringsArray) =>
+      Promise.resolve(
+        query.join('').includes('FROM "User"')
+          ? [fakeUser]
+          : [{ id: 2, activa: true, maxUsers: 500 }],
+      ),
+    );
+    prisma.authSession.updateMany.mockResolvedValue({ count: 1 });
     loginAttempts.getCount.mockResolvedValue({ count: 0, ttl: 0 });
     loginAttempts.increment.mockResolvedValue({ count: 1, ttl: 900 });
     service = new AuthService(
@@ -196,17 +206,16 @@ describe('AuthService (unit)', () => {
       ).rejects.toThrow(UnauthorizedException);
     });
 
-    it('permite login de SUPER_ADMIN con institución inactiva', async () => {
+    it('rechaza login de SUPER_ADMIN asociado a institución inactiva', async () => {
       prisma.user.findUnique.mockResolvedValue({
         ...fakeUser,
         role: 'SUPER_ADMIN',
         institution: { ...fakeUser.institution, activa: false },
       });
       compareMock.mockResolvedValue(true);
-      setupTokenIssuance();
-
-      const result = await service.login('ana@test.dev', 'Password!', tr);
-      expect(result.access_token).toBeDefined();
+      await expect(
+        service.login('ana@test.dev', 'Password!', tr),
+      ).rejects.toThrow(UnauthorizedException);
     });
 
     it('mapea usuario sin institución correctamente', async () => {
@@ -216,6 +225,9 @@ describe('AuthService (unit)', () => {
         institutionId: null,
         institution: null,
       });
+      prisma.$queryRaw.mockResolvedValueOnce([
+        { ...fakeUser, role: 'SUPER_ADMIN', institutionId: null },
+      ]);
       compareMock.mockResolvedValue(true);
       setupTokenIssuance();
 
@@ -258,8 +270,8 @@ describe('AuthService (unit)', () => {
 
       expect(result.access_token).toBe('access-token-2');
       expect(result.refresh_token).toBe('new-refresh-token');
-      expect(prisma.authSession.update).toHaveBeenCalled();
-      const updateCall = prisma.authSession.update.mock.calls[0][0];
+      expect(prisma.authSession.updateMany).toHaveBeenCalled();
+      const updateCall = prisma.authSession.updateMany.mock.calls[0][0];
       expect(updateCall.where.id).toBe(50);
       expect(updateCall.data.revokedAt).toBeInstanceOf(Date);
     });

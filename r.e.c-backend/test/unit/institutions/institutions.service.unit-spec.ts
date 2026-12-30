@@ -36,7 +36,7 @@ describe('InstitutionsService (unit)', () => {
     message: { deleteMany: jest.fn() },
     notification: { deleteMany: jest.fn() },
     feedback: { deleteMany: jest.fn() },
-    authSession: { deleteMany: jest.fn() },
+    authSession: { deleteMany: jest.fn(), updateMany: jest.fn() },
     recoveryMessage: { deleteMany: jest.fn() },
     recoveryRequest: { findMany: jest.fn(), deleteMany: jest.fn() },
     recoveryActivity: { findMany: jest.fn(), deleteMany: jest.fn() },
@@ -125,6 +125,12 @@ describe('InstitutionsService (unit)', () => {
   });
 
   describe('update', () => {
+    beforeEach(() => {
+      prisma.$transaction.mockImplementation((fn) => fn(prisma));
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, activa: true, maxUsers: 500 },
+      ]);
+    });
     it('actualiza la institución', async () => {
       prisma.institution.findUnique.mockResolvedValue({
         id: 1,

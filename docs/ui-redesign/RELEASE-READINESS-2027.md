@@ -846,3 +846,112 @@ refactor compartido específico, con pruebas de navegación.
 Fuentes técnicas para lock: PostgreSQL 15
 [explicit locking](https://www.postgresql.org/docs/15/explicit-locking.html)
 y [Read Committed](https://www.postgresql.org/docs/15/transaction-iso.html).
+
+## Ciclo 11 — 29 dic 2026, 22:23 COT — P0 suspensión y sesiones
+
+Base `ac076e3ad5beacee4cdc6f30343fde56bf7955d4`.
+[CI #111](https://github.com/teka369/R.E.C-plus/actions/runs/52663208581):
+597 unitarias, 152 integración, 2 Redis, 53 Playwright,
+4 Nest E2E y guards/backend verdes. Lint frontend único
+job rojo, 39 errores y 55 avisos.
+
+### Reproducción
+
+Con HTTP real sobre PostgreSQL 15.20 desechable:
+1. Cuatro refresh concurrentes con el MISMO token:
+   3 HTTP 201, 1 HTTP 401. Se creaban sucesores múltiples.
+2. Trigger temporal de QA en AuthSession provocó un error
+   de escritura durante suspensión. Respuesta de error,
+   pero el colegio quedó inactivo (estado y revocación
+   no atómicos).
+3. Repetir suspensión de colegio ya inactivo con una
+   sesión pendiente (simula suspensión anterior parcial):
+   dejó 1 sesión activa. Tras reactivación podía renovarse.
+4. Login/refresh simultáneos con suspensión: quedaron 2
+   sesiones activas a pesar de la suspensión exitosa.
+4/4 regresiones fallaron antes del cambio. No se usó
+ningún colegio real ni token real.
+
+### Corrección
+
+La emisión de sesión (login y refresh) prepara hash y
+firmas fuera de la transacción, luego bloquea la fila
+del usuario y revalida rol, institución, email, hash
+actual, cambio de contraseña y borrado lógico. Reutiliza
+lock de colegio con modalidad **FOR SHARE** para permitir
+emisiones de diferentes usuarios en paralelo mientras
+excluye modificación de estado. El superadmin de
+plataforma sin institución no espera por un colegio; un
+SUPER_ADMIN indebidamente asociado a colegio inactivo no
+puede iniciar sesión (antes login/refresh y JwtStrategy
+eran inconsistentes; pruebas distinguen rol global).
+Login preserva mustChangePassword de la cuenta real.
+
+Refresh crea un sucesor y consume condicionalmente
+la sesión anterior no revocada/no vencida en la misma
+transacción. Si falla la condición, rollback elimina el
+sucesor; no devolver tokens de sesiones huérfanas. No se
+introduce grace period ni se devuelve el sucesor a
+quien reusa el token. Evitar afirmar cumplimiento OAuth
+completo: REC tiene autenticación propia; las referencias
+[RFC 9700 §4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)
+y [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)
+orientan uso único y revocación efectiva.
+
+Suspender/inactivar ahora cambia estado y revoca sesiones
+en una transacción, con lock exclusivo por colegio
+compatible con la política de cuotas/períodos. Si falla
+revocación, se revierte estado. Revocar aun si ya está
+inactivo (idempotencia y reparación); updateMany filtra
+por relación User.institutionId, no materializa IDs.
+Antes: lectura colegio + conteo + update + lista IDs +
+updateMany + conteo (6 operaciones Prisma). Ahora: lock,
+update, updateMany, conteo (4, más control transaccional).
+No es medición de latencia/throughput. Login/refresh
+añaden dos lecturas acotadas para integridad; bcrypt
+permanece fuera del lock. No migraciones ni infra.
+
+### Verificación
+
+Guard E2E, Prisma generate, 47 migrations exit 0.
+4/4 regresiones iniciales pasaron tras corrección
+(8.967 s). Trigger de fallo se retiró en finally.
+Añadido quinto control: suspensión de A no revoca
+sesiones de B ni administrador global. La suite completa
+verificó también el lock compartido final: **157/157
+integración, 10 suites, 233.542 s**, exit 0.
+597/597 unitarias, 37 suites, backend lint/build exit 0.
+18/18 del spec histórico de auth separado, actualizado
+mock de ConfigService y contrato de transacciones.
+Sin cambio frontend ni navegador este ciclo.
+
+### Riesgos P0 antes de producción / siguiente paso
+
+- **No confundir revocación de refresh con access JWT.**
+  Los access tokens ya emitidos tienen vigencia propia;
+  el guard de institución bloquea durante inactivación,
+  pero reactivación antes de expiración puede hacer
+  válido uno antiguo. Reproducir y diseñar invalidación
+  de sesión/generación sin romper refresh ni multi-tab;
+  JwtStrategy compara tenant sólo si actual truthy.
+- La rotación de un solo uso expone una carrera existente
+  en BFF: tanto `/api/auth/refresh` como GET
+  `/api/auth/session` intentan refresh y borran cookies
+  al fallar; Axios single-flight sólo dentro de un tab.
+  Un loser concurrente podría borrar cookies nuevas del
+  ganador. Priorizar ahora regresión real multi-tab,
+  manejo de respuesta 401/502 y coordinación robusta
+  sin permitir reuso del token ni caché de secretos en
+  Redis; no declarar release-ready mientras siga.
+- Logout en paralelo con rotación, WebSockets existentes,
+  estado de sesión después de cambio de rol/tenant,
+  familia de tokens y replay, auditoría, validación JWT
+  en producción vs bypass test, siguen pendientes.
+- Riesgo de herramientas: integration setup actual usa
+  DATABASE_URL_TEST o DATABASE_URL sin el guard E2E
+  antes de TRUNCATE. Nuestra ejecución sí validó ambas
+  URLs loopback y flag. Endurecer guard para integración
+  y CI recedu_test antes de futuras migraciones/tests.
+- Tras cerrar estos P0, atacar Materiales (10 lint)
+  y usuarios paginados, además de prioridades de UI,
+  investigación funcional, logo y 3D. NO-GO; PR borrador.

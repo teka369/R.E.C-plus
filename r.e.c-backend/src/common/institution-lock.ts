@@ -9,10 +9,15 @@ import { Prisma } from '@prisma/client';
 export async function lockInstitution(
   tx: Prisma.TransactionClient,
   institutionId: number,
+  mode: 'exclusive' | 'shared' = 'exclusive',
 ) {
+  // Session issuance only reads the institution and must exclude state
+  // changes, but other sessions may take compatible shared locks.
+  const clause =
+    mode === 'shared' ? Prisma.sql`FOR SHARE` : Prisma.sql`FOR NO KEY UPDATE`;
   const [institution] = await tx.$queryRaw<
-    { id: number; maxUsers: number }[]
-  >`SELECT id, "maxUsers" FROM "Institution" WHERE id = ${institutionId} FOR NO KEY UPDATE`;
+    { id: number; maxUsers: number; activa: boolean }[]
+  >`SELECT id, "maxUsers", activa FROM "Institution" WHERE id = ${institutionId} ${clause}`;
   if (!institution) throw new NotFoundException('Institución no encontrada');
   return institution;
 }

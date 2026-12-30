@@ -61,6 +61,205 @@ describe('Auth integration', () => {
     await app?.close();
   });
 
+  describe('P0 revocación y suspensión', () => {
+    async function login(email: string) {
+      const res = await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email, password: TEST_PASSWORD });
+      expect(res.status).toBe(201);
+      return res.body;
+    }
+
+    async function platform() {
+      const admin = await prisma.user.create({
+        data: {
+          nombres: 'Super',
+          apellidos: 'Admin',
+          email: 'platform-auth@test.edu',
+          password: HASHED_PASSWORD,
+          role: 'SUPER_ADMIN',
+        },
+      });
+      return (await login(admin.email)).access_token;
+    }
+
+    const activeSessions = (userId: number) =>
+      prisma.authSession.count({ where: { userId, revokedAt: null } });
+
+    it('P0 sesión: refresh simultáneo solo puede crear un sucesor', async () => {
+      const { user } = await createAuthTestData();
+      const tokens = await login(user.email);
+      const responses = await Promise.all(
+        Array.from({ length: 4 }, () =>
+          request(app.getHttpServer())
+            .post('/auth/refresh')
+            .send({ refresh_token: tokens.refresh_token }),
+        ),
+      );
+      expect(responses.map((r) => r.status).sort()).toEqual([
+        201, 401, 401, 401,
+      ]);
+      expect(await activeSessions(user.id)).toBe(1);
+      const sessions = await prisma.authSession.findMany({
+        where: { userId: user.id },
+      });
+      expect(sessions).toHaveLength(2);
+      expect(sessions.find((s) => s.revokedAt !== null)?.replacedById).toBe(
+        sessions.find((s) => s.revokedAt === null)?.id,
+      );
+    });
+
+    it('P0 sesión: suspensión revierte el cambio de estado si falla la revocación', async () => {
+      const { user, institution } = await createAuthTestData();
+      await login(user.email);
+      const token = await platform();
+      // Only the guarded disposable integration database; inject a failure
+      // directly into the real PostgreSQL write, not an application mock.
+      await prisma.$executeRaw`CREATE FUNCTION qa_reject_revocation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic revocation failure'; END; $$`;
+      try {
+        await prisma.$executeRaw`CREATE TRIGGER qa_reject_revocation BEFORE UPDATE ON "AuthSession" FOR EACH ROW EXECUTE FUNCTION qa_reject_revocation()`;
+        const res = await request(app.getHttpServer())
+          .patch(`/institutions/${institution.publicId}`)
+          .set('Authorization', `Bearer ${token}`)
+          .send({ activa: false });
+        expect(res.status).toBeGreaterThanOrEqual(400);
+        expect(
+          (
+            await prisma.institution.findUniqueOrThrow({
+              where: { id: institution.id },
+            })
+          ).activa,
+        ).toBe(true);
+        expect(await activeSessions(user.id)).toBe(1);
+      } finally {
+        await prisma.$executeRaw`DROP TRIGGER IF EXISTS qa_reject_revocation ON "AuthSession"`;
+        await prisma.$executeRaw`DROP FUNCTION IF EXISTS qa_reject_revocation()`;
+      }
+    });
+
+    it('P0 sesión: suspensión repara sesiones pendientes incluso si colegio ya está inactivo', async () => {
+      const { user, institution } = await createAuthTestData();
+      const tokens = await login(user.email);
+      const token = await platform();
+      // Simulate a partially completed old suspension.
+      await prisma.institution.update({
+        where: { id: institution.id },
+        data: { activa: false },
+      });
+      const url = `/institutions/${institution.publicId}`;
+      expect(
+        (
+          await request(app.getHttpServer())
+            .patch(url)
+            .set('Authorization', `Bearer ${token}`)
+            .send({ activa: false })
+        ).status,
+      ).toBe(200);
+      expect(await activeSessions(user.id)).toBe(0);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .patch(url)
+            .set('Authorization', `Bearer ${token}`)
+            .send({ activa: true })
+        ).status,
+      ).toBe(200);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .post('/auth/refresh')
+            .send({ refresh_token: tokens.refresh_token })
+        ).status,
+      ).toBe(401);
+    });
+
+    it('P0 sesión: suspender un colegio no revoca sesiones de otro ni del administrador global', async () => {
+      const { institution, user } = await createAuthTestData();
+      const other = await prisma.institution.create({
+        data: { nombre: 'Otro colegio', slug: 'other-auth-school' },
+      });
+      const otherUser = await prisma.user.create({
+        data: {
+          institutionId: other.id,
+          nombres: 'Otro',
+          apellidos: 'Docente',
+          email: 'other-auth@test.edu',
+          role: 'PROFESOR',
+          password: HASHED_PASSWORD,
+        },
+      });
+      await login(user.email);
+      const otherTokens = await login(otherUser.email);
+      const token = await platform();
+      expect(
+        (
+          await request(app.getHttpServer())
+            .patch(`/institutions/${institution.publicId}`)
+            .set('Authorization', `Bearer ${token}`)
+            .send({ activa: false })
+        ).status,
+      ).toBe(200);
+      expect(await activeSessions(user.id)).toBe(0);
+      expect(await activeSessions(otherUser.id)).toBe(1);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .post('/auth/refresh')
+            .send({ refresh_token: otherTokens.refresh_token })
+        ).status,
+      ).toBe(201);
+      const admin = await prisma.user.findUniqueOrThrow({
+        where: { email: 'platform-auth@test.edu' },
+      });
+      expect(await activeSessions(admin.id)).toBe(1);
+    });
+
+    it('P0 sesión: refresh y login concurrentes con suspensión no dejan sesiones activas del colegio', async () => {
+      const { user, institution } = await createAuthTestData();
+      const tokens = await login(user.email);
+      const token = await platform();
+      const url = `/institutions/${institution.publicId}`;
+      const [refresh, newLogin, suspension] = await Promise.all([
+        request(app.getHttpServer())
+          .post('/auth/refresh')
+          .send({ refresh_token: tokens.refresh_token }),
+        request(app.getHttpServer())
+          .post('/auth/login')
+          .send({ email: user.email, password: TEST_PASSWORD }),
+        request(app.getHttpServer())
+          .patch(url)
+          .set('Authorization', `Bearer ${token}`)
+          .send({ activa: false }),
+      ]);
+      expect([201, 401]).toContain(refresh.status);
+      expect([201, 401]).toContain(newLogin.status);
+      expect(suspension.status).toBe(200);
+      expect(await activeSessions(user.id)).toBe(0);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .patch(url)
+            .set('Authorization', `Bearer ${token}`)
+            .send({ activa: true })
+        ).status,
+      ).toBe(200);
+      for (const candidate of [
+        tokens.refresh_token,
+        refresh.body.refresh_token,
+        newLogin.body.refresh_token,
+      ].filter(Boolean)) {
+        expect(
+          (
+            await request(app.getHttpServer())
+              .post('/auth/refresh')
+              .send({ refresh_token: candidate })
+          ).status,
+        ).toBe(401);
+      }
+      expect((await login(user.email)).refresh_token).toBeTruthy();
+    });
+  });
+
   // ─── POST /auth/login ────────────────────────────────────────────────────
 
   describe('POST /auth/login', () => {
