@@ -9,6 +9,7 @@ import { assertE2eDatabase } from './assert-e2e-database';
 
 const SLUG = 'e2e-recedu';
 const CATALOG_SLUG = 'e2e-recedu-catalog';
+const ROLLOVER_SLUG = 'e2e-recedu-rollover';
 const PASSWORD = 'E2e-Password-1';
 const FIXTURE_PATH = resolve(__dirname, '.generated/fixture.json');
 
@@ -27,12 +28,21 @@ export type E2eFixture = {
     subject: string;
     total: number;
   };
+  rollover: {
+    institution: string;
+    secretaryEmail: string;
+    grade: string;
+    group: string;
+    subject: string;
+    oldPeriod: string;
+  };
   report: {
     notaFinal: number;
     notaFinalText: string;
     observaciones: string;
   };
   users: {
+    superAdmin: { email: string; nombres: string; apellidos: string };
     secretaria: { email: string; nombres: string; apellidos: string };
     profesor: { email: string; nombres: string; apellidos: string };
     profesorLibre: { email: string; nombres: string; apellidos: string };
@@ -57,12 +67,25 @@ const fixture: E2eFixture = {
     subject: 'Catálogo Materia 105',
     total: 105,
   },
+  rollover: {
+    institution: 'E2E Cambio de período',
+    secretaryEmail: 'e2e.rollover@e2e.test',
+    grade: 'Rollover Grado',
+    group: 'Rollover Grupo',
+    subject: 'Rollover Materia',
+    oldPeriod: 'Rollover anterior',
+  },
   report: {
     notaFinal: 3.7,
     notaFinalText: '3.70',
     observaciones: 'E2E-REPORTE-370',
   },
   users: {
+    superAdmin: {
+      email: 'e2e.superadmin@e2e.test',
+      nombres: 'Admin',
+      apellidos: 'E2E',
+    },
     secretaria: {
       email: 'e2e.secretaria@e2e.test',
       nombres: 'Secre',
@@ -303,6 +326,115 @@ async function main() {
         password,
         role: 'SECRETARIA',
         mustChangePassword: false,
+      },
+    });
+
+    // Dedicated school and platform account for period-lifecycle browser QA.
+    // This fixture is recreated only after the same disposable-DB guard.
+    const previousRollover = await prisma.institution.findUnique({
+      where: { slug: ROLLOVER_SLUG },
+      select: { id: true },
+    });
+    if (previousRollover) {
+      await prisma.user.deleteMany({
+        where: { institutionId: previousRollover.id },
+      });
+      await prisma.institution.delete({ where: { id: previousRollover.id } });
+    }
+    await prisma.user.deleteMany({
+      where: {
+        email: fixture.users.superAdmin.email,
+        institutionId: null,
+        role: 'SUPER_ADMIN',
+      },
+    });
+    await prisma.user.create({
+      data: {
+        ...fixture.users.superAdmin,
+        password,
+        role: 'SUPER_ADMIN',
+        mustChangePassword: false,
+      },
+    });
+    const rolloverSchool = await prisma.institution.create({
+      data: { nombre: fixture.rollover.institution, slug: ROLLOVER_SLUG },
+    });
+    const rolloverPeriod = await prisma.academicPeriod.create({
+      data: {
+        institutionId: rolloverSchool.id,
+        nombre: fixture.rollover.oldPeriod,
+        codigo: 'ROLL-OLD',
+        estado: 'ACTIVE',
+        fechaInicio: new Date('2027-01-01'),
+        fechaFin: new Date('2027-03-31'),
+      },
+    });
+    const rolloverGrade = await prisma.grade.create({
+      data: {
+        institutionId: rolloverSchool.id,
+        nombre: fixture.rollover.grade,
+      },
+    });
+    const rolloverGroup = await prisma.group.create({
+      data: {
+        institutionId: rolloverSchool.id,
+        gradeId: rolloverGrade.id,
+        nombre: fixture.rollover.group,
+      },
+    });
+    const rolloverSubject = await prisma.subject.create({
+      data: {
+        institutionId: rolloverSchool.id,
+        nombre: fixture.rollover.subject,
+      },
+    });
+    const rolloverLink = await prisma.groupSubject.create({
+      data: {
+        groupId: rolloverGroup.id,
+        subjectId: rolloverSubject.id,
+        academicPeriodId: rolloverPeriod.id,
+      },
+    });
+    const rolloverOffering = await prisma.academicOffering.create({
+      data: {
+        groupId: rolloverGroup.id,
+        subjectId: rolloverSubject.id,
+        academicPeriodId: rolloverPeriod.id,
+        groupSubjectId: rolloverLink.id,
+      },
+    });
+    const rolloverTeacher = await prisma.user.create({
+      data: {
+        institutionId: rolloverSchool.id,
+        nombres: 'Docente',
+        apellidos: 'Rollover',
+        email: 'e2e.rolloverteacher@e2e.test',
+        password,
+        role: 'PROFESOR',
+      },
+    });
+    await prisma.teacherAssignment.create({
+      data: {
+        groupId: rolloverGroup.id,
+        subjectId: rolloverSubject.id,
+        teacherId: rolloverTeacher.id,
+        academicOfferingId: rolloverOffering.id,
+      },
+    });
+    await prisma.teacherOfferingAssignment.create({
+      data: {
+        teacherId: rolloverTeacher.id,
+        academicOfferingId: rolloverOffering.id,
+      },
+    });
+    await prisma.user.create({
+      data: {
+        institutionId: rolloverSchool.id,
+        nombres: 'Secretaría',
+        apellidos: 'Rollover',
+        email: fixture.rollover.secretaryEmail,
+        password,
+        role: 'SECRETARIA',
       },
     });
 

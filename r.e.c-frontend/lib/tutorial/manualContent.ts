@@ -271,7 +271,7 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
         type: "list",
         items: [
           "Define primero la jerarquía grado → grupo → materias del plan.",
-          "Revisa que cada grupo tenga las materias que el colegio espera enseñar. Si todavía no hay período activo, puedes configurar la estructura sin crear una oferta de otro período.",
+          "Revisa que cada grupo tenga las materias que el colegio espera enseñar. Si todavía no hay período activo, puedes configurar la estructura sin crear una oferta de otro período. Al activar el siguiente período, REC prepara las materias y asignaciones docentes vigentes de tu colegio, sin copiar alumnos, evaluaciones ni notas. Revisa después la matrícula actual.",
           "En **Resumen → Ver materias**, quitar una materia retira también sus asignaciones docentes y la oferta actual, pero conserva las notas y el historial. Para reactivarla, vuelve a asignar la materia y luego los docentes.",
           "Tras cambios estructurales, valida una cuenta de docente y una de estudiante de prueba.",
         ],

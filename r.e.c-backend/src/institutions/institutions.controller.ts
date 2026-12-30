@@ -7,12 +7,14 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import { UserRole } from '../users/dto/user-role.enum';
+import { Actor } from '../common/tenant';
 import { InstitutionsService } from './institutions.service';
 import { CreateInstitutionDto } from './dto/create-institution.dto';
 import { UpdateInstitutionDto } from './dto/update-institution.dto';
@@ -66,6 +68,7 @@ export class InstitutionsController {
 
   @Post(':id/periods')
   createPeriod(
+    @Req() req: { user: Actor },
     @Param('id') id: string,
     @Body()
     dto: {
@@ -76,23 +79,25 @@ export class InstitutionsController {
       fechaFin: string;
     },
   ) {
-    return this.institutions.createPeriodByPublicId(id, dto);
+    return this.institutions.createPeriodByPublicId(req.user, id, dto);
   }
 
   @Patch(':id/periods/:periodId/activate')
   activatePeriod(
+    @Req() req: { user: Actor },
     @Param('id') id: string,
     @Param('periodId', ParseIntPipe) periodId: number,
   ) {
-    return this.institutions.activatePeriodByPublicId(id, periodId);
+    return this.institutions.activatePeriodByPublicId(req.user, id, periodId);
   }
 
   @Patch(':id/periods/:periodId/close')
   closePeriod(
+    @Req() req: { user: Actor },
     @Param('id') id: string,
     @Param('periodId', ParseIntPipe) periodId: number,
   ) {
-    return this.institutions.closePeriodByPublicId(id, periodId);
+    return this.institutions.closePeriodByPublicId(req.user, id, periodId);
   }
 
   @Patch(':id/periods/:periodId')
@@ -113,9 +118,10 @@ export class InstitutionsController {
 
   @Delete(':id/periods/:periodId')
   deletePeriod(
+    @Req() req: { user: Actor },
     @Param('id') id: string,
     @Param('periodId', ParseIntPipe) periodId: number,
   ) {
-    return this.institutions.deletePeriodByPublicId(id, periodId);
+    return this.institutions.deletePeriodByPublicId(req.user, id, periodId);
   }
 }

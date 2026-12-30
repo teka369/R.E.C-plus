@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import InstitutionPeriodsPanel from "@/components/super-admin/InstitutionPeriodsPanel";
 import ThemeToggle from "@/components/ui/ThemeToggle";
 import api from "@/lib/axios";
 import { getErrorMessage } from "@/lib/errors";
@@ -14,16 +15,6 @@ type Institution = {
   maxUsers: number;
   usersCount: number;
   activa: boolean;
-};
-
-type AcademicPeriod = {
-  id: number;
-  nombre: string;
-  codigo: string;
-  tipo: string;
-  estado: string;
-  fechaInicio: string;
-  fechaFin: string;
 };
 
 type SortKey = "nombre" | "slug" | "activa" | "users" | "maxUsers";
@@ -94,111 +85,15 @@ export default function SuperAdminDashboardPage() {
   const [editingMaxUsersValue, setEditingMaxUsersValue] = useState<string>("");
 
   const [success, setSuccess] = useState<string | null>(null);
-  const [expandedPeriods, setExpandedPeriods] = useState<Record<string, boolean>>({});
-  const [periods, setPeriods] = useState<Record<string, AcademicPeriod[]>>({});
-  const [loadingPeriods, setLoadingPeriods] = useState<Record<string, boolean>>({});
-  const [creatingPeriod, setCreatingPeriod] = useState<Record<string, boolean>>({});
-  const [periodForm, setPeriodForm] = useState<Record<string, { nombre: string; codigo: string; fechaInicio: string; fechaFin: string }>>({});
+  const [selectedPeriodInstitution, setSelectedPeriodInstitution] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Institution | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deleting, setDeleting] = useState(false);
-  const [editingPeriod, setEditingPeriod] = useState<{ institutionId: string; period: AcademicPeriod } | null>(null);
-  const [editPeriodForm, setEditPeriodForm] = useState<{ nombre: string; codigo: string; fechaInicio: string; fechaFin: string }>({ nombre: "", codigo: "", fechaInicio: "", fechaFin: "" });
-
-  const fetchPeriods = async (institutionId: string) => {
-    setLoadingPeriods((p) => ({ ...p, [institutionId]: true }));
-    try {
-      const res = await api.get<AcademicPeriod[]>(`/institutions/${institutionId}/periods`);
-      setPeriods((p) => ({ ...p, [institutionId]: res.data }));
-    } catch {
-      // silently fail
-    } finally {
-      setLoadingPeriods((p) => ({ ...p, [institutionId]: false }));
-    }
-  };
-
-  const togglePeriods = (institutionId: string) => {
-    const isExpanded = expandedPeriods[institutionId];
-    setExpandedPeriods((p) => ({ ...p, [institutionId]: !isExpanded }));
-    if (!isExpanded && !periods[institutionId]) {
-      void fetchPeriods(institutionId);
-    }
-  };
-
-  const handleCreatePeriod = async (institutionId: string) => {
-    const form = periodForm[institutionId];
-    if (!form?.nombre || !form?.codigo || !form?.fechaInicio || !form?.fechaFin) {
-      setError("Todos los campos del periodo son requeridos");
-      return;
-    }
-    setCreatingPeriod((p) => ({ ...p, [institutionId]: true }));
-    setError(null);
-    try {
-      await api.post(`/institutions/${institutionId}/periods`, form);
-      setSuccess("Periodo creado y activado correctamente.");
-      setPeriodForm((p) => ({ ...p, [institutionId]: { nombre: "", codigo: "", fechaInicio: "", fechaFin: "" } }));
-      await fetchPeriods(institutionId);
-    } catch (err) {
-      setError(getErrorMessage(err, "No se pudo crear el periodo"));
-    } finally {
-      setCreatingPeriod((p) => ({ ...p, [institutionId]: false }));
-    }
-  };
-
-  const handleActivatePeriod = async (institutionId: string, periodId: number) => {
-    setError(null);
-    try {
-      await api.patch(`/institutions/${institutionId}/periods/${periodId}/activate`);
-      setSuccess("Periodo activado.");
-      await fetchPeriods(institutionId);
-    } catch (err) {
-      setError(getErrorMessage(err, "No se pudo activar el periodo"));
-    }
-  };
-
-  const handleClosePeriod = async (institutionId: string, periodId: number) => {
-    setError(null);
-    try {
-      await api.patch(`/institutions/${institutionId}/periods/${periodId}/close`);
-      setSuccess("Periodo cerrado.");
-      await fetchPeriods(institutionId);
-    } catch (err) {
-      setError(getErrorMessage(err, "No se pudo cerrar el periodo"));
-    }
-  };
-
-  const handleStartEditPeriod = (institutionId: string, period: AcademicPeriod) => {
-    setEditingPeriod({ institutionId, period });
-    setEditPeriodForm({
-      nombre: period.nombre,
-      codigo: period.codigo,
-      fechaInicio: period.fechaInicio.slice(0, 10),
-      fechaFin: period.fechaFin.slice(0, 10),
-    });
-  };
-
-  const handleSaveEditPeriod = async () => {
-    if (!editingPeriod) return;
-    setError(null);
-    try {
-      await api.patch(`/institutions/${editingPeriod.institutionId}/periods/${editingPeriod.period.id}`, editPeriodForm);
-      setSuccess("Periodo actualizado.");
-      setEditingPeriod(null);
-      await fetchPeriods(editingPeriod.institutionId);
-    } catch (err) {
-      setError(getErrorMessage(err, "No se pudo actualizar el periodo"));
-    }
-  };
-
-  const handleDeletePeriod = async (institutionId: string, periodId: number) => {
-    setError(null);
-    try {
-      await api.delete(`/institutions/${institutionId}/periods/${periodId}`);
-      setSuccess("Periodo eliminado.");
-      await fetchPeriods(institutionId);
-    } catch (err) {
-      setError(getErrorMessage(err, "No se pudo eliminar el periodo"));
-    }
+  const periodTrigger = useRef<HTMLButtonElement | null>(null);
+  const closePeriods = () => { setSelectedPeriodInstitution(null); periodTrigger.current?.focus(); };
+  const togglePeriods = (institutionId: string, trigger: HTMLButtonElement) => {
+    periodTrigger.current = trigger;
+    setSelectedPeriodInstitution(current => current === institutionId ? null : institutionId);
   };
 
   const handleDeleteInstitution = async () => {
@@ -292,22 +187,14 @@ export default function SuperAdminDashboardPage() {
     return Math.max(1, Math.ceil(sortedInstitutions.length / pageSize));
   }, [pageSize, sortedInstitutions.length]);
 
+  const currentPage = Math.min(page, totalPages);
   const pagedInstitutions = useMemo(() => {
-    const start = (page - 1) * pageSize;
+    const start = (currentPage - 1) * pageSize;
     return sortedInstitutions.slice(start, start + pageSize);
-  }, [page, pageSize, sortedInstitutions]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [searchTerm, statusFilter, sortKey, sortDirection, pageSize]);
-
-  useEffect(() => {
-    if (page > totalPages) {
-      setPage(totalPages);
-    }
-  }, [page, totalPages]);
+  }, [currentPage, pageSize, sortedInstitutions]);
 
   const handleSort = (nextKey: SortKey) => {
+    setPage(1);
     if (nextKey === sortKey) {
       setSortDirection((prev) => (prev === "asc" ? "desc" : "asc"));
       return;
@@ -488,10 +375,10 @@ export default function SuperAdminDashboardPage() {
   };
 
   return (
-    <main className="min-h-screen bg-rec-bg-base p-6 md:p-8">
-      <section className="mx-auto max-w-7xl space-y-6">
+    <main className="min-h-screen min-w-0 bg-rec-bg-base p-3 sm:p-6 md:p-8">
+      <section className="mx-auto min-w-0 max-w-7xl space-y-6">
         <header className="flex flex-col gap-4 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Administración global</p>
               <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary sm:text-3xl">Instituciones</h1>
@@ -517,12 +404,12 @@ export default function SuperAdminDashboardPage() {
 
         </header>
 
-        <section className="grid gap-6">
-          <form onSubmit={handleProvision} className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 shadow-sm">
+        <section className="grid min-w-0 gap-6">
+          <form onSubmit={handleProvision} className="min-w-0 rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-3 shadow-sm sm:p-5">
             <h2 className="text-sm font-semibold text-rec-text-primary">Nuevo colegio</h2>
             <p className="mt-1 text-sm text-rec-text-muted">Crea la institución y al menos una secretaría. El aislamiento entre colegios no cambia.</p>
 
-            <div className="mt-4 grid gap-3">
+            <div className="mt-4 grid min-w-0 gap-3">
               <input
                 value={provisionForm.institutionNombre}
                 onChange={(e) => {
@@ -537,7 +424,7 @@ export default function SuperAdminDashboardPage() {
                 }}
                 placeholder="Nombre de la institución"
                 aria-label="Nombre de la institución"
-                className="min-h-11 rounded-lg border border-rec-border-default px-3 text-sm"
+                className="min-h-11 min-w-0 w-full rounded-lg border border-rec-border-default px-3 text-sm"
                 required
               />
               <input
@@ -549,7 +436,7 @@ export default function SuperAdminDashboardPage() {
                 }}
                 placeholder="Identificador, por ejemplo colegio-norte"
                 aria-label="Identificador del colegio"
-                className="min-h-11 rounded-lg border border-rec-border-default px-3 text-sm"
+                className="min-h-11 min-w-0 w-full rounded-lg border border-rec-border-default px-3 text-sm"
                 required
               />
               <input
@@ -559,13 +446,13 @@ export default function SuperAdminDashboardPage() {
                 }
                 placeholder="Dominio de correo, por ejemplo colegio.edu.co"
                 aria-label="Dominio de correo"
-                className="min-h-11 rounded-lg border border-rec-border-default px-3 text-sm"
+                className="min-h-11 min-w-0 w-full rounded-lg border border-rec-border-default px-3 text-sm"
               />
               <div className="h-px bg-rec-bg-subtle" />
               <h3 className="font-semibold text-rec-text-secondary">Secretarias</h3>
 
               {provisionForm.secretarias.map((secretaria, idx) => (
-                <div key={secretaria.id} className="space-y-2 rounded-lg border border-rec-border-default bg-rec-bg-base p-3">
+                <div key={secretaria.id} className="grid min-w-0 gap-2 rounded-lg border border-rec-border-default bg-rec-bg-base p-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold text-rec-text-subtle">Secretaria {idx + 1}</span>
                     {provisionForm.secretarias.length > 1 && (
@@ -582,14 +469,16 @@ export default function SuperAdminDashboardPage() {
                     value={secretaria.nombres}
                     onChange={(e) => handleUpdateSecretaria(secretaria.id, "nombres", e.target.value)}
                     placeholder="Nombres"
-                    className="rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
+                    aria-label={`Nombres de secretaría ${idx + 1}`}
+                    className="min-w-0 w-full rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
                     required
                   />
                   <input
                     value={secretaria.apellidos}
                     onChange={(e) => handleUpdateSecretaria(secretaria.id, "apellidos", e.target.value)}
                     placeholder="Apellidos"
-                    className="rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
+                    aria-label={`Apellidos de secretaría ${idx + 1}`}
+                    className="min-w-0 w-full rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
                     required
                   />
                   <input
@@ -597,7 +486,8 @@ export default function SuperAdminDashboardPage() {
                     value={secretaria.email}
                     onChange={(e) => handleUpdateSecretaria(secretaria.id, "email", e.target.value)}
                     placeholder="Correo"
-                    className="rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
+                    aria-label={`Correo de secretaría ${idx + 1}`}
+                    className="min-w-0 w-full rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
                     required
                   />
                   <input
@@ -605,7 +495,8 @@ export default function SuperAdminDashboardPage() {
                     value={secretaria.password}
                     onChange={(e) => handleUpdateSecretaria(secretaria.id, "password", e.target.value)}
                     placeholder="Contraseña"
-                    className="rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
+                    aria-label={`Contraseña inicial de secretaría ${idx + 1}`}
+                    className="min-w-0 w-full rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
                     required
                   />
                 </div>
@@ -630,21 +521,23 @@ export default function SuperAdminDashboardPage() {
           </form>
         </section>
 
-        <section className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-4 shadow-sm md:p-6">
+        <section className="min-w-0 rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-3 shadow-sm sm:p-4 md:p-6">
           <h2 className="text-lg font-bold text-rec-text-primary">Instituciones registradas</h2>
           <p className="mt-1 text-sm text-rec-text-subtle">Gestion operativa con activacion e inactivacion.</p>
 
-          <div className="mt-4 grid gap-3 md:grid-cols-3">
+          <div className="mt-4 grid min-w-0 gap-3 md:grid-cols-3">
             <input
               value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Buscar por nombre, slug o codigo"
-              className="rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
+              onChange={(e) => { setSearchTerm(e.target.value); setPage(1); setSelectedPeriodInstitution(null); }}
+              placeholder="Buscar por nombre, identificador o código"
+              aria-label="Buscar colegio"
+              className="min-w-0 w-full rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
             />
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as "ALL" | "ACTIVE" | "INACTIVE")}
-              className="rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
+              aria-label="Filtrar colegios por estado"
+              onChange={(e) => { setStatusFilter(e.target.value as "ALL" | "ACTIVE" | "INACTIVE"); setPage(1); setSelectedPeriodInstitution(null); }}
+              className="min-w-0 w-full rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
             >
               <option value="ALL">Todos los estados</option>
               <option value="ACTIVE">Solo activas</option>
@@ -667,15 +560,15 @@ export default function SuperAdminDashboardPage() {
                 <li key={`card-${inst.publicId}`} className="space-y-2 py-4">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="text-sm font-medium text-rec-text-primary">{inst.nombre}</p>
-                      <p className="text-xs text-rec-text-muted">{inst.slug} · {inst.dominio || "sin dominio"}</p>
+                      <p className="break-words text-sm font-medium text-rec-text-primary">{inst.nombre}</p>
+                      <p className="break-words text-xs text-rec-text-muted">{inst.slug} · {inst.dominio || "sin dominio"}</p>
                     </div>
                     <span className="text-xs font-semibold text-rec-text-secondary">{inst.activa ? "Activa" : "Inactiva"}</span>
                   </div>
                   <p className="text-sm text-rec-text-secondary">{inst.usersCount} de {inst.maxUsers} usuarios</p>
                   <div className="flex flex-wrap gap-3 text-sm font-semibold">
                     <button type="button" className="text-rec-primary" onClick={() => handleEditInstitution(inst)}>Editar</button>
-                    <button type="button" className="text-rec-text-secondary" onClick={() => togglePeriods(inst.publicId)}>Periodos</button>
+                    <button type="button" className="text-rec-text-secondary" aria-label={`Períodos de ${inst.nombre}`} aria-expanded={selectedPeriodInstitution === inst.publicId} aria-controls={selectedPeriodInstitution === inst.publicId ? `periods-${inst.publicId}` : undefined} onClick={event => togglePeriods(inst.publicId, event.currentTarget)}>{selectedPeriodInstitution === inst.publicId ? "Ocultar períodos" : "Períodos"}</button>
                     <button type="button" className="text-rec-text-secondary" onClick={() => void handleToggleActive(inst)}>{inst.activa ? "Inactivar" : "Activar"}</button>
                     <button type="button" className="text-rec-danger-text" onClick={() => { setDeleteTarget(inst); setDeleteConfirmText(""); }}>Eliminar</button>
                   </div>
@@ -794,10 +687,13 @@ export default function SuperAdminDashboardPage() {
                       <td className="py-3 pr-4" data-label="Estado">{inst.activa ? "Activa" : "Inactiva"}</td>
                       <td className="py-3 pr-4" data-label="Periodo">
                         <button
-                          onClick={() => togglePeriods(inst.publicId)}
+                          onClick={event => togglePeriods(inst.publicId, event.currentTarget)}
+                          aria-label={`Períodos de ${inst.nombre}`}
+                          aria-expanded={selectedPeriodInstitution === inst.publicId}
+                          aria-controls={selectedPeriodInstitution === inst.publicId ? `periods-${inst.publicId}` : undefined}
                           className="text-xs font-semibold text-rec-info-text hover:underline"
                         >
-                          {expandedPeriods[inst.publicId] ? "Ocultar" : "Periodos"} ▾
+                          {selectedPeriodInstitution === inst.publicId ? "Ocultar" : "Períodos"} ▾
                         </button>
                       </td>
                       <td className="py-3 pr-4" data-label="Acciones">
@@ -865,165 +761,12 @@ export default function SuperAdminDashboardPage() {
                 </tbody>
               </table>
 
-              {pagedInstitutions.map((inst) =>
-                expandedPeriods[inst.publicId] ? (
-                  <div key={`periods-${inst.publicId}`} className="mt-3 rounded-xl border border-rec-border-default bg-rec-bg-base p-4">
-                    <h4 className="text-sm font-semibold text-rec-text-secondary">Periodos academicos — {inst.nombre}</h4>
-
-                    {loadingPeriods[inst.publicId] ? (
-                      <p className="mt-2 text-xs text-rec-text-subtle">Cargando periodos...</p>
-                    ) : (periods[inst.publicId] ?? []).length === 0 ? (
-                      <p className="mt-2 text-xs text-rec-warning-text">No hay periodos creados. Crea uno para poder asignar estudiantes a grupos.</p>
-                    ) : (
-                      <div className="mt-2 overflow-x-auto">
-                        <table className="min-w-full text-xs">
-                          <thead>
-                            <tr className="border-b border-rec-border-default text-rec-text-subtle">
-                              <th className="py-1 pr-3 text-left">Codigo</th>
-                              <th className="py-1 pr-3 text-left">Nombre</th>
-                              <th className="py-1 pr-3 text-left">Estado</th>
-                              <th className="py-1 pr-3 text-left">Inicio</th>
-                              <th className="py-1 pr-3 text-left">Fin</th>
-                              <th className="py-1 pr-3 text-left">Accion</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {(periods[inst.publicId] ?? []).map((p) =>
-                              editingPeriod?.period.id === p.id ? (
-                              <tr key={p.id} className="border-b border-rec-border-subtle bg-rec-info-bg">
-                                <td className="py-1.5 pr-3">
-                                  <input value={editPeriodForm.codigo} onChange={(e) => setEditPeriodForm((f) => ({ ...f, codigo: e.target.value }))} className="w-full rounded border border-rec-border-strong px-1 py-0.5 text-xs font-mono" />
-                                </td>
-                                <td className="py-1.5 pr-3">
-                                  <input value={editPeriodForm.nombre} onChange={(e) => setEditPeriodForm((f) => ({ ...f, nombre: e.target.value }))} className="w-full rounded border border-rec-border-strong px-1 py-0.5 text-xs" />
-                                </td>
-                                <td className="py-1.5 pr-3">
-                                  <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                    p.estado === "ACTIVE" ? "bg-rec-success-bg-muted text-rec-success-text" :
-                                    p.estado === "CLOSED" ? "bg-rec-bg-subtle text-rec-text-muted" :
-                                    "bg-rec-warning-bg text-rec-warning-text"
-                                  }`}>
-                                    {p.estado === "ACTIVE" ? "Activo" : p.estado === "CLOSED" ? "Cerrado" : p.estado}
-                                  </span>
-                                </td>
-                                <td className="py-1.5 pr-3">
-                                  <input type="date" value={editPeriodForm.fechaInicio} onChange={(e) => setEditPeriodForm((f) => ({ ...f, fechaInicio: e.target.value }))} className="rounded border border-rec-border-strong px-1 py-0.5 text-xs" />
-                                </td>
-                                <td className="py-1.5 pr-3">
-                                  <input type="date" value={editPeriodForm.fechaFin} onChange={(e) => setEditPeriodForm((f) => ({ ...f, fechaFin: e.target.value }))} className="rounded border border-rec-border-strong px-1 py-0.5 text-xs" />
-                                </td>
-                                <td className="py-1.5 pr-3">
-                                  <div className="flex gap-1">
-                                    <button
-                                      onClick={() => void handleSaveEditPeriod()}
-                                      className="rounded bg-[color:var(--rec-primary-strong)] px-2 py-0.5 text-[10px] font-semibold text-rec-text-on-media hover:opacity-90"
-                                    >
-                                      Guardar
-                                    </button>
-                                    <button
-                                      onClick={() => setEditingPeriod(null)}
-                                      className="rounded border border-rec-border-strong px-2 py-0.5 text-[10px] font-semibold text-rec-text-secondary hover:bg-rec-bg-muted"
-                                    >
-                                      Cancelar
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                              ) : (
-                              <tr key={p.id} className="border-b border-rec-border-subtle">
-                                <td className="py-1.5 pr-3 font-mono">{p.codigo}</td>
-                                <td className="py-1.5 pr-3">{p.nombre}</td>
-                                <td className="py-1.5 pr-3">
-                                  <span className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                    p.estado === "ACTIVE" ? "bg-rec-success-bg-muted text-rec-success-text" :
-                                    p.estado === "CLOSED" ? "bg-rec-bg-subtle text-rec-text-muted" :
-                                    "bg-rec-warning-bg text-rec-warning-text"
-                                  }`}>
-                                    {p.estado === "ACTIVE" ? "Activo" : p.estado === "CLOSED" ? "Cerrado" : p.estado}
-                                  </span>
-                                </td>
-                                <td className="py-1.5 pr-3">{new Date(p.fechaInicio).toLocaleDateString()}</td>
-                                <td className="py-1.5 pr-3">{new Date(p.fechaFin).toLocaleDateString()}</td>
-                                <td className="py-1.5 pr-3">
-                                  <div className="flex gap-1">
-                                    {p.estado !== "ACTIVE" ? (
-                                      <button
-                                        onClick={() => void handleActivatePeriod(inst.publicId, p.id)}
-                                        className="rounded bg-rec-primary px-2 py-0.5 text-[10px] font-semibold text-rec-text-on-media hover:bg-rec-primary-strong"
-                                      >
-                                        Activar
-                                      </button>
-                                    ) : (
-                                      <button
-                                        onClick={() => void handleClosePeriod(inst.publicId, p.id)}
-                                        className="rounded bg-rec-ink px-2 py-0.5 text-[10px] font-semibold text-rec-text-on-media hover:opacity-90"
-                                      >
-                                        Cerrar
-                                      </button>
-                                    )}
-                                    <button
-                                      onClick={() => handleStartEditPeriod(inst.publicId, p)}
-                                      className="rounded border border-rec-border-strong px-2 py-0.5 text-[10px] font-semibold text-rec-text-secondary hover:bg-rec-bg-muted"
-                                    >
-                                      Editar
-                                    </button>
-                                    <button
-                                      onClick={() => void handleDeletePeriod(inst.publicId, p.id)}
-                                      className="rounded border border-rec-danger-border px-2 py-0.5 text-[10px] font-semibold text-rec-danger-text hover:bg-rec-danger-bg"
-                                    >
-                                      Eliminar
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                              )
-                            )}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
-
-                    <p className="mt-3 text-xs text-rec-text-secondary">
-                      Solo puede haber un período activo por colegio. Al crear o activar otro, el anterior se cierra automáticamente.
-                    </p>
-                    <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-                      <input
-                        value={periodForm[inst.publicId]?.nombre ?? ""}
-                        onChange={(e) => setPeriodForm((p) => ({ ...p, [inst.publicId]: { ...(p[inst.publicId] ?? { nombre: "", codigo: "", fechaInicio: "", fechaFin: "" }), nombre: e.target.value } }))}
-                        placeholder="Nombre (ej: 2026 - I)"
-                        className="rounded border border-rec-border-strong px-2 py-1 text-xs"
-                      />
-                      <input
-                        value={periodForm[inst.publicId]?.codigo ?? ""}
-                        onChange={(e) => setPeriodForm((p) => ({ ...p, [inst.publicId]: { ...(p[inst.publicId] ?? { nombre: "", codigo: "", fechaInicio: "", fechaFin: "" }), codigo: e.target.value } }))}
-                        placeholder="Codigo (ej: 2026-1)"
-                        className="rounded border border-rec-border-strong px-2 py-1 text-xs"
-                      />
-                      <input
-                        type="date"
-                        value={periodForm[inst.publicId]?.fechaInicio ?? ""}
-                        onChange={(e) => setPeriodForm((p) => ({ ...p, [inst.publicId]: { ...(p[inst.publicId] ?? { nombre: "", codigo: "", fechaInicio: "", fechaFin: "" }), fechaInicio: e.target.value } }))}
-                        className="rounded border border-rec-border-strong px-2 py-1 text-xs"
-                      />
-                      <input
-                        type="date"
-                        value={periodForm[inst.publicId]?.fechaFin ?? ""}
-                        onChange={(e) => setPeriodForm((p) => ({ ...p, [inst.publicId]: { ...(p[inst.publicId] ?? { nombre: "", codigo: "", fechaInicio: "", fechaFin: "" }), fechaFin: e.target.value } }))}
-                        className="rounded border border-rec-border-strong px-2 py-1 text-xs"
-                      />
-                    </div>
-                    <button
-                      onClick={() => void handleCreatePeriod(inst.publicId)}
-                      disabled={creatingPeriod[inst.publicId]}
-                      className="mt-2 rounded bg-rec-primary-strong px-3 py-1 text-xs font-semibold text-rec-text-on-media disabled:opacity-60"
-                    >
-                      {creatingPeriod[inst.publicId] ? "Creando..." : "Crear periodo activo"}
-                    </button>
-                  </div>
-                ) : null,
-              )}
             </div>
           ) : null}
+
+          {!loading && !error && pagedInstitutions.filter(inst => inst.publicId === selectedPeriodInstitution).map(inst => (
+            <InstitutionPeriodsPanel key={inst.publicId} institutionId={inst.publicId} institutionName={inst.nombre} onClose={closePeriods} />
+          ))}
 
           {!loading && !error && sortedInstitutions.length === 0 ? (
             <p className="mt-4 text-sm text-rec-text-subtle">No hay instituciones para los filtros aplicados.</p>
@@ -1035,7 +778,7 @@ export default function SuperAdminDashboardPage() {
                 <span>Filas por pagina</span>
                 <select
                   value={pageSize}
-                  onChange={(e) => setPageSize(Number(e.target.value))}
+                  onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}
                   className="rounded-md border border-rec-border-strong px-2 py-1"
                 >
                   <option value={5}>5</option>
@@ -1046,18 +789,18 @@ export default function SuperAdminDashboardPage() {
 
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  disabled={page === 1}
+                  onClick={() => setPage(Math.max(1, currentPage - 1))}
+                  disabled={currentPage === 1}
                   className="rounded-md border border-rec-border-strong px-3 py-1 disabled:opacity-50"
                 >
                   Anterior
                 </button>
                 <span>
-                  Pagina {page} de {totalPages}
+                  Página {currentPage} de {totalPages}
                 </span>
                 <button
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  disabled={page === totalPages}
+                  onClick={() => setPage(Math.min(totalPages, currentPage + 1))}
+                  disabled={currentPage === totalPages}
                   className="rounded-md border border-rec-border-strong px-3 py-1 disabled:opacity-50"
                 >
                   Siguiente

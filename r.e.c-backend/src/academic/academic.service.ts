@@ -19,7 +19,10 @@ import {
 } from '@prisma/client';
 import { UpdateGradingPolicyDto } from './dto/update-grading-policy.dto';
 import { PrismaService } from '../prisma/prisma.service';
-import { activateInstitutionPeriod } from '../common/academic-period-activation';
+import {
+  activateInstitutionPeriod,
+  closeInstitutionPeriod,
+} from '../common/academic-period-activation';
 import { UserRole } from '../users/dto/user-role.enum';
 import { lockUserSecurity } from '../auth/user-security-lock';
 import { lockInstitution } from '../common/institution-lock';
@@ -1797,16 +1800,17 @@ export class AcademicService extends TenantScopedService {
     // Resolve the authorized period's actual institution, never the
     // SUPER_ADMIN global read scope. Both APIs share the same transition.
     const period = await this.getAcademicPeriod(actor, id);
-    return activateInstitutionPeriod(this.prisma, period.institutionId, id);
+    return activateInstitutionPeriod(
+      this.prisma,
+      actor,
+      period.institutionId,
+      id,
+    );
   }
 
   async closeAcademicPeriod(actor: Actor, id: number) {
-    await this.getAcademicPeriod(actor, id);
-    const result = await this.prisma.academicPeriod.update({
-      where: { id },
-      data: { estado: AcademicPeriodStatus.CLOSED, fechaCierre: new Date() },
-    });
-    return result;
+    const period = await this.getAcademicPeriod(actor, id);
+    return closeInstitutionPeriod(this.prisma, actor, period.institutionId, id);
   }
 
   // ─── Ofertas Académicas (AcademicOffering) ──────────────────────────────────
@@ -1916,6 +1920,15 @@ export class AcademicService extends TenantScopedService {
         subject: { select: { id: true, nombre: true, codigo: true } },
         academicPeriod: { select: { id: true, nombre: true, estado: true } },
         teacherAssignments: {
+          where: {
+            teacher: {
+              institutionId: school,
+              role: UserRole.PROFESOR,
+              deletedAt: null,
+            },
+            group: { institutionId: school },
+            subject: { institutionId: school },
+          },
           include: {
             teacher: { select: { id: true, nombres: true, apellidos: true } },
           },
@@ -1927,7 +1940,8 @@ export class AcademicService extends TenantScopedService {
   }
 
   async getOfferingDetail(actor: Actor, offeringId: number) {
-    await this.authorizeOfferingRead(actor, offeringId);
+    const authorized = await this.authorizeOfferingRead(actor, offeringId);
+    const school = this.getActorInstitutionId(actor);
     const offering = await this.prisma.academicOffering.findFirst({
       where: {
         id: offeringId,
@@ -1940,11 +1954,29 @@ export class AcademicService extends TenantScopedService {
         subject: true,
         academicPeriod: true,
         teacherAssignments: {
+          where: {
+            teacher: {
+              institutionId: school,
+              role: UserRole.PROFESOR,
+              deletedAt: null,
+            },
+            groupId: authorized.groupId,
+            subjectId: authorized.subjectId,
+            group: { institutionId: school },
+            subject: { institutionId: school },
+          },
           include: {
             teacher: { select: { id: true, nombres: true, apellidos: true } },
           },
         },
         teacherOfferingAssignments: {
+          where: {
+            teacher: {
+              institutionId: school,
+              role: UserRole.PROFESOR,
+              deletedAt: null,
+            },
+          },
           include: {
             teacher: { select: { id: true, nombres: true, apellidos: true } },
           },

@@ -1033,6 +1033,653 @@ describe('Academic integration', () => {
       });
     }
 
+    async function rolloverFixture() {
+      const school = tenantA.institution.id;
+      const old = await fixturePeriod(school, 'OLD', true);
+      const next = await fixturePeriod(school, 'NEXT');
+      const other = await fixturePeriod(tenantB.institution.id, 'OTHER', true);
+      const grade = await prisma.grade.create({
+        data: { institutionId: school, nombre: 'Décimo' },
+      });
+      const group = await prisma.group.create({
+        data: { institutionId: school, gradeId: grade.id, nombre: '10A' },
+      });
+      const subject = await prisma.subject.create({
+        data: { institutionId: school, nombre: 'Matemáticas' },
+      });
+      const link = await prisma.groupSubject.create({
+        data: {
+          groupId: group.id,
+          subjectId: subject.id,
+          academicPeriodId: old.id,
+          weeklyHours: 4,
+        },
+      });
+      const offering = await prisma.academicOffering.create({
+        data: {
+          groupId: group.id,
+          subjectId: subject.id,
+          groupSubjectId: link.id,
+          academicPeriodId: old.id,
+          weeklyHours: 4,
+        },
+      });
+      const assignment = await prisma.teacherAssignment.create({
+        data: {
+          groupId: group.id,
+          subjectId: subject.id,
+          teacherId: tenantA.profesor.id,
+          academicOfferingId: offering.id,
+        },
+      });
+      const mirror = await prisma.teacherOfferingAssignment.create({
+        data: {
+          teacherId: assignment.teacherId,
+          academicOfferingId: offering.id,
+        },
+      });
+      const student = await prisma.user.create({
+        data: {
+          institutionId: school,
+          nombres: 'Alumno',
+          apellidos: 'Sintético',
+          email: 'rollover-student@test.edu',
+          password: HASHED_PASSWORD,
+          role: 'ESTUDIANTE',
+        },
+      });
+      const enrollment = await prisma.studentGroup.create({
+        data: {
+          studentId: student.id,
+          groupId: group.id,
+          academicPeriodId: old.id,
+        },
+      });
+      const record = await prisma.studentAcademicRecord.create({
+        data: {
+          studentId: student.id,
+          groupId: group.id,
+          subjectId: subject.id,
+          academicOfferingId: offering.id,
+          notaFinal: 4,
+        },
+      });
+      const evaluation = await prisma.academicEvaluation.create({
+        data: {
+          academicOfferingId: offering.id,
+          titulo: 'Parcial previo',
+          orden: 0,
+        },
+      });
+      const note = await prisma.evaluationGrade.create({
+        data: {
+          academicEvaluationId: evaluation.id,
+          studentGroupId: enrollment.id,
+          nota: 4,
+        },
+      });
+      return {
+        school,
+        old,
+        next,
+        other,
+        group,
+        subject,
+        link,
+        offering,
+        assignment,
+        mirror,
+        enrollment,
+        record,
+        evaluation,
+        note,
+      };
+    }
+
+    it('P0 rollover: materializa currículo y docentes, no copia matrícula ni notas', async () => {
+      const f = await rolloverFixture();
+      const outsider = await prisma.teacherAssignment.create({
+        data: {
+          groupId: f.group.id,
+          subjectId: f.subject.id,
+          teacherId: tenantB.profesor.id,
+          academicOfferingId: f.offering.id,
+        },
+      });
+      await prisma.teacherOfferingAssignment.create({
+        data: {
+          teacherId: tenantB.profesor.id,
+          academicOfferingId: f.offering.id,
+        },
+      });
+      const retired = await prisma.subject.create({
+        data: { institutionId: f.school, nombre: 'Retirada' },
+      });
+      await prisma.groupSubject.create({
+        data: { groupId: f.group.id, subjectId: retired.id, isActive: false },
+      });
+      const archived = await prisma.subject.create({
+        data: {
+          institutionId: f.school,
+          nombre: 'Archivada',
+          deletedAt: new Date(),
+        },
+      });
+      await prisma.groupSubject.create({
+        data: { groupId: f.group.id, subjectId: archived.id },
+      });
+      const latest = await prisma.auditLog.findFirst({
+        orderBy: { id: 'desc' },
+        select: { id: true },
+      });
+      const newAudit = { gt: latest?.id ?? 0 };
+      const actor = tenantA.secretariaToken;
+      const activate = () =>
+        request(app.getHttpServer())
+          .put(`/academic/periods/${f.next.id}/activate`)
+          .set('Authorization', `Bearer ${actor}`);
+      expect((await activate()).status).toBe(200);
+      const offers = await prisma.academicOffering.findMany({
+        where: { academicPeriodId: f.next.id },
+      });
+      expect(offers).toHaveLength(1);
+      expect(offers[0]).toMatchObject({
+        groupId: f.group.id,
+        subjectId: f.subject.id,
+        groupSubjectId: f.link.id,
+        weeklyHours: 4,
+        isActive: true,
+      });
+      const current = offers[0];
+      expect(
+        await prisma.teacherAssignment.findUnique({
+          where: { id: f.assignment.id },
+        }),
+      ).toMatchObject({ academicOfferingId: current.id });
+      expect(
+        await prisma.teacherAssignment.findUnique({
+          where: { id: outsider.id },
+        }),
+      ).toEqual(outsider);
+      expect(
+        await prisma.teacherOfferingAssignment.findMany({
+          where: { academicOfferingId: current.id },
+        }),
+      ).toMatchObject([{ teacherId: tenantA.profesor.id }]);
+      expect(
+        await prisma.groupSubject.findUnique({ where: { id: f.link.id } }),
+      ).toMatchObject({ academicPeriodId: f.next.id });
+      expect(
+        await prisma.academicOffering.findUnique({
+          where: { id: f.offering.id },
+        }),
+      ).toEqual(f.offering);
+      expect(
+        await prisma.teacherOfferingAssignment.findUnique({
+          where: { id: f.mirror.id },
+        }),
+      ).toEqual(f.mirror);
+      expect(
+        await prisma.studentAcademicRecord.findUnique({
+          where: { id: f.record.id },
+        }),
+      ).toEqual(f.record);
+      expect(
+        await prisma.evaluationGrade.findUnique({ where: { id: f.note.id } }),
+      ).toEqual(f.note);
+      expect(
+        await prisma.studentGroup.count({
+          where: { academicPeriodId: f.next.id },
+        }),
+      ).toBe(0);
+      expect(
+        await prisma.studentAcademicRecord.count({
+          where: { academicOfferingId: current.id },
+        }),
+      ).toBe(0);
+      expect(
+        await prisma.academicEvaluation.count({
+          where: { academicOfferingId: current.id },
+        }),
+      ).toBe(0);
+      expect(
+        await prisma.academicPeriod.findUnique({ where: { id: f.other.id } }),
+      ).toEqual(f.other);
+      const detail = await request(app.getHttpServer())
+        .get(`/academic/offerings/${f.offering.id}`)
+        .set('Authorization', `Bearer ${actor}`);
+      expect(detail.status).toBe(200);
+      expect(detail.body.teacherAssignments).toEqual([]);
+      expect(
+        detail.body.teacherOfferingAssignments.map(
+          (row: { teacherId: number }) => row.teacherId,
+        ),
+      ).toEqual([tenantA.profesor.id]);
+      const activePeriodAudits = await prisma.auditLog.findMany({
+        where: {
+          institutionId: f.school,
+          tableName: 'AcademicPeriod',
+          id: newAudit,
+          recordId: String(f.next.id),
+          userId: tenantA.secretaria.id,
+        },
+        orderBy: { id: 'desc' },
+        take: 1,
+      });
+      expect(activePeriodAudits[0]).toMatchObject({
+        action: 'UPDATE',
+        newValues: { estado: 'ACTIVE' },
+      });
+      const audits = await prisma.auditLog.count({
+        where: {
+          institutionId: f.school,
+          tableName: 'AcademicOffering',
+          id: newAudit,
+          recordId: String(current.id),
+          action: 'CREATE',
+          userId: tenantA.secretaria.id,
+        },
+      });
+      expect(audits).toBe(1);
+      expect((await activate()).status).toBe(200);
+      expect(
+        await prisma.academicOffering.findMany({
+          where: { academicPeriodId: f.next.id },
+        }),
+      ).toEqual(offers);
+      expect(
+        await prisma.teacherOfferingAssignment.count({
+          where: { academicOfferingId: current.id },
+        }),
+      ).toBe(1);
+      expect(
+        await prisma.auditLog.count({
+          where: {
+            institutionId: f.school,
+            tableName: 'AcademicOffering',
+            id: newAudit,
+            recordId: String(current.id),
+            action: 'CREATE',
+            userId: tenantA.secretaria.id,
+          },
+        }),
+      ).toBe(audits);
+    });
+
+    it('P0 rollover: plataforma crea activo con las relaciones operativas del colegio', async () => {
+      const f = await rolloverFixture();
+      const token = await platformToken();
+      const response = await request(app.getHttpServer())
+        .post(`/institutions/${tenantA.institution.publicId}/periods`)
+        .set('Authorization', `Bearer ${token}`)
+        .send(periodDto('NEW'));
+      expect(response.status).toBe(201);
+      const offer = await prisma.academicOffering.findFirst({
+        where: {
+          academicPeriodId: response.body.id,
+          groupId: f.group.id,
+          subjectId: f.subject.id,
+        },
+      });
+      expect(offer).not.toBeNull();
+      expect(
+        await prisma.teacherOfferingAssignment.count({
+          where: {
+            academicOfferingId: offer!.id,
+            teacherId: tenantA.profesor.id,
+          },
+        }),
+      ).toBe(1);
+      expect(
+        await prisma.academicPeriod.findUnique({ where: { id: f.other.id } }),
+      ).toEqual(f.other);
+    });
+
+    it('P0 rollover: fallo de espejo hace rollback del cierre, vínculos y ofertas', async () => {
+      const f = await rolloverFixture();
+      await prisma.$executeRawUnsafe(
+        `CREATE FUNCTION fail_rollover_mirror() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."academicOfferingId" <> ${f.offering.id} THEN RAISE EXCEPTION 'synthetic rollover failure'; END IF; RETURN NEW; END $$`,
+      );
+      try {
+        await prisma.$executeRawUnsafe(
+          'CREATE TRIGGER fail_rollover_mirror BEFORE INSERT ON "TeacherOfferingAssignment" FOR EACH ROW EXECUTE FUNCTION fail_rollover_mirror()',
+        );
+        const res = await request(app.getHttpServer())
+          .put(`/academic/periods/${f.next.id}/activate`)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+        expect(res.status).toBeGreaterThanOrEqual(400);
+        expect(
+          await prisma.academicPeriod.findUnique({ where: { id: f.old.id } }),
+        ).toEqual(f.old);
+        expect(
+          await prisma.academicPeriod.findUnique({ where: { id: f.next.id } }),
+        ).toEqual(f.next);
+        expect(
+          await prisma.groupSubject.findUnique({ where: { id: f.link.id } }),
+        ).toEqual(f.link);
+        expect(
+          await prisma.teacherAssignment.findUnique({
+            where: { id: f.assignment.id },
+          }),
+        ).toEqual(f.assignment);
+        expect(
+          await prisma.academicOffering.count({
+            where: { academicPeriodId: f.next.id },
+          }),
+        ).toBe(0);
+      } finally {
+        await prisma.$executeRawUnsafe(
+          'DROP TRIGGER IF EXISTS fail_rollover_mirror ON "TeacherOfferingAssignment"',
+        );
+        await prisma.$executeRawUnsafe(
+          'DROP FUNCTION IF EXISTS fail_rollover_mirror()',
+        );
+      }
+    });
+
+    it('P0 rollover: oferta retirada no se reactiva al volver a abrir un período', async () => {
+      const f = await rolloverFixture();
+      const disabled = await prisma.academicOffering.create({
+        data: {
+          groupId: f.group.id,
+          subjectId: f.subject.id,
+          groupSubjectId: f.link.id,
+          academicPeriodId: f.next.id,
+          isActive: false,
+        },
+      });
+      await prisma.teacherOfferingAssignment.create({
+        data: {
+          academicOfferingId: disabled.id,
+          teacherId: tenantA.profesor.id,
+        },
+      });
+      const res = await request(app.getHttpServer())
+        .put(`/academic/periods/${f.next.id}/activate`)
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      expect(res.status).toBe(200);
+      expect(
+        await prisma.academicOffering.findUnique({
+          where: { id: disabled.id },
+        }),
+      ).toEqual(disabled);
+      expect(
+        await prisma.teacherAssignment.findUnique({
+          where: { id: f.assignment.id },
+        }),
+      ).toMatchObject({ academicOfferingId: null });
+      expect(
+        await prisma.teacherOfferingAssignment.count({
+          where: { academicOfferingId: disabled.id },
+        }),
+      ).toBe(0);
+      expect(
+        await prisma.teacherOfferingAssignment.findUnique({
+          where: { id: f.mirror.id },
+        }),
+      ).toEqual(f.mirror);
+    });
+
+    it('P0 rollover: currículo incoherente entre colegios impide activar sin cambios parciales', async () => {
+      const f = await rolloverFixture();
+      const foreign = await prisma.subject.create({
+        data: { institutionId: tenantB.institution.id, nombre: 'Ajena' },
+      });
+      const invalid = await prisma.groupSubject.create({
+        data: { groupId: f.group.id, subjectId: foreign.id },
+      });
+      const res = await request(app.getHttpServer())
+        .put(`/academic/periods/${f.next.id}/activate`)
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      expect(res.status).toBe(409);
+      expect(
+        await prisma.academicPeriod.findUnique({ where: { id: f.old.id } }),
+      ).toEqual(f.old);
+      expect(
+        await prisma.academicPeriod.findUnique({ where: { id: f.next.id } }),
+      ).toEqual(f.next);
+      expect(
+        await prisma.academicOffering.count({
+          where: { academicPeriodId: f.next.id },
+        }),
+      ).toBe(0);
+      expect(
+        await prisma.groupSubject.findUnique({ where: { id: invalid.id } }),
+      ).toEqual(invalid);
+    });
+
+    it('P0 rollover: reabrir período no devuelve permiso a docente retirado y conserva calificación', async () => {
+      const f = await rolloverFixture();
+      const activate = (id: number) =>
+        request(app.getHttpServer())
+          .put(`/academic/periods/${id}/activate`)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      expect((await activate(f.next.id)).status).toBe(200);
+      const res = await request(app.getHttpServer())
+        .delete(`/academic/teachers/assignments/${f.assignment.id}`)
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      expect(res.status).toBe(200);
+      expect(
+        await prisma.teacherOfferingAssignment.findUnique({
+          where: { id: f.mirror.id },
+        }),
+      ).toEqual(f.mirror);
+      expect((await activate(f.old.id)).status).toBe(200);
+      expect(
+        await prisma.teacherOfferingAssignment.findUnique({
+          where: { id: f.mirror.id },
+        }),
+      ).toBeNull();
+      expect(
+        await prisma.studentAcademicRecord.findUnique({
+          where: { id: f.record.id },
+        }),
+      ).toEqual(f.record);
+      expect(
+        await prisma.evaluationGrade.findUnique({ where: { id: f.note.id } }),
+      ).toEqual(f.note);
+      expect(
+        await prisma.academicPeriod.findUnique({ where: { id: f.old.id } }),
+      ).toMatchObject({ estado: 'ACTIVE', fechaCierre: null });
+      expect(
+        await prisma.academicPeriod.findUnique({ where: { id: f.next.id } }),
+      ).toMatchObject({ estado: 'CLOSED', fechaCierre: expect.any(Date) });
+    });
+
+    it('P0 rollover: protege períodos usados de borrado por cascada y conserva borrador vacío eliminable', async () => {
+      const f = await rolloverFixture();
+      const token = await platformToken();
+      const remove = (id: number) =>
+        request(app.getHttpServer())
+          .delete(`/institutions/${tenantA.institution.publicId}/periods/${id}`)
+          .set('Authorization', `Bearer ${token}`);
+      expect((await remove(f.old.id)).status).toBe(409);
+      const linkedDraft = await fixturePeriod(f.school, 'LINKED');
+      await prisma.academicOffering.create({
+        data: {
+          groupId: f.group.id,
+          subjectId: f.subject.id,
+          academicPeriodId: linkedDraft.id,
+          groupSubjectId: f.link.id,
+        },
+      });
+      expect((await remove(linkedDraft.id)).status).toBe(409);
+      expect((await remove(f.other.id)).status).toBe(404);
+      expect((await remove(f.next.id)).status).toBe(200);
+      expect(
+        await prisma.academicPeriod.findUnique({ where: { id: f.next.id } }),
+      ).toBeNull();
+      expect(
+        await prisma.studentAcademicRecord.findUnique({
+          where: { id: f.record.id },
+        }),
+      ).toEqual(f.record);
+      expect(
+        await prisma.evaluationGrade.findUnique({ where: { id: f.note.id } }),
+      ).toEqual(f.note);
+    });
+
+    it.each([20, 100])(
+      'P0 rollover: configura por lote %i grupos sin período activo previo',
+      async (groupsCount) => {
+        const school = tenantA.institution.id;
+        const grade = await prisma.grade.create({
+          data: { institutionId: school, nombre: 'Escala sintética' },
+        });
+        const groups = await prisma.group.createManyAndReturn({
+          data: Array.from({ length: groupsCount }, (_, i) => ({
+            institutionId: school,
+            gradeId: grade.id,
+            nombre: `G${i}`,
+          })),
+        });
+        const subjects = await prisma.subject.createManyAndReturn({
+          data: Array.from({ length: 10 }, (_, i) => ({
+            institutionId: school,
+            nombre: `M${i}`,
+          })),
+        });
+        const pairs = groups.flatMap((g) =>
+          subjects.map((s) => ({ groupId: g.id, subjectId: s.id })),
+        );
+        await prisma.groupSubject.createMany({ data: pairs });
+        const teachers = await prisma.user.createManyAndReturn({
+          data: Array.from({ length: 20 }, (_, i) => ({
+            institutionId: school,
+            nombres: 'Docente',
+            apellidos: `Carga ${i}`,
+            email: `rollover-scale-${i}@test.edu`,
+            password: HASHED_PASSWORD,
+            role: 'PROFESOR' as const,
+          })),
+        });
+        await prisma.teacherAssignment.createMany({
+          data: pairs.map((pair, index) => ({
+            ...pair,
+            teacherId: teachers[index % teachers.length].id,
+          })),
+        });
+        const next = await fixturePeriod(school, 'FIRST');
+        const activate = () =>
+          request(app.getHttpServer())
+            .put(`/academic/periods/${next.id}/activate`)
+            .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+        const begin = Date.now();
+        expect((await activate()).status).toBe(200);
+        const firstMs = Date.now() - begin;
+        const repeat = Date.now();
+        expect((await activate()).status).toBe(200);
+        const repeatMs = Date.now() - repeat;
+        console.log(
+          `rollover synthetic ${pairs.length} offers: activation ${firstMs}ms, idempotent ${repeatMs}ms`,
+        );
+        expect(
+          await prisma.academicOffering.count({
+            where: { academicPeriodId: next.id },
+          }),
+        ).toBe(pairs.length);
+        expect(
+          await prisma.teacherOfferingAssignment.count({
+            where: { academicOffering: { academicPeriodId: next.id } },
+          }),
+        ).toBe(pairs.length);
+        expect(
+          await prisma.teacherAssignment.count({
+            where: { academicOffering: { academicPeriodId: next.id } },
+          }),
+        ).toBe(pairs.length);
+        expect(
+          await prisma.studentGroup.count({
+            where: { academicPeriodId: next.id },
+          }),
+        ).toBe(0);
+      },
+    );
+
+    it('P0 rollover: activaciones simultáneas materializan cada período y solo el activo recibe punteros operativos', async () => {
+      const f = await rolloverFixture();
+      const otherNext = await fixturePeriod(f.school, 'NEXT2');
+      const activate = (id: number) =>
+        request(app.getHttpServer())
+          .put(`/academic/periods/${id}/activate`)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      const results = await Promise.all([
+        activate(f.next.id),
+        activate(otherNext.id),
+      ]);
+      expect(results.map((x) => x.status)).toEqual([200, 200]);
+      const periods = await prisma.academicPeriod.findMany({
+        where: { institutionId: f.school, estado: 'ACTIVE' },
+      });
+      expect(periods).toHaveLength(1);
+      const offers = await prisma.academicOffering.findMany({
+        where: { academicPeriodId: { in: [f.next.id, otherNext.id] } },
+      });
+      expect(offers).toHaveLength(2);
+      const operational = offers.find(
+        (o) => o.academicPeriodId === periods[0].id,
+      );
+      expect(operational).toBeTruthy();
+      expect(
+        await prisma.groupSubject.findUnique({ where: { id: f.link.id } }),
+      ).toMatchObject({ academicPeriodId: periods[0].id });
+      expect(
+        await prisma.teacherAssignment.findUnique({
+          where: { id: f.assignment.id },
+        }),
+      ).toMatchObject({ academicOfferingId: operational!.id });
+      expect(
+        await prisma.teacherOfferingAssignment.count({
+          where: {
+            academicOfferingId: { in: offers.map((o) => o.id) },
+            teacherId: tenantA.profesor.id,
+          },
+        }),
+      ).toBe(2);
+      expect(
+        await prisma.evaluationGrade.findUnique({ where: { id: f.note.id } }),
+      ).toEqual(f.note);
+    });
+
+    it('P0 rollover: carrera eliminar borrador vs activar no borra período confirmado', async () => {
+      const f = await rolloverFixture();
+      const token = await platformToken();
+      const [activated, removed] = await Promise.all([
+        request(app.getHttpServer())
+          .put(`/academic/periods/${f.next.id}/activate`)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`),
+        request(app.getHttpServer())
+          .delete(
+            `/institutions/${tenantA.institution.publicId}/periods/${f.next.id}`,
+          )
+          .set('Authorization', `Bearer ${token}`),
+      ]);
+      if (activated.status === 200) {
+        expect(removed.status).toBe(409);
+        expect(
+          await prisma.academicPeriod.findUnique({ where: { id: f.next.id } }),
+        ).toMatchObject({ estado: 'ACTIVE' });
+        expect(
+          await prisma.academicOffering.count({
+            where: { academicPeriodId: f.next.id },
+          }),
+        ).toBe(1);
+      } else {
+        expect([activated.status, removed.status]).toEqual([404, 200]);
+        expect(
+          await prisma.academicPeriod.findUnique({ where: { id: f.next.id } }),
+        ).toBeNull();
+        expect(
+          await prisma.academicPeriod.findUnique({ where: { id: f.old.id } }),
+        ).toEqual(f.old);
+      }
+      expect(
+        await prisma.studentAcademicRecord.findUnique({
+          where: { id: f.record.id },
+        }),
+      ).toEqual(f.record);
+    });
+
     it('P0: SUPER_ADMIN activa solo el colegio propietario del período', async () => {
       const token = await platformToken();
       const oldA = await fixturePeriod(tenantA.institution.id, 'A1', true);
