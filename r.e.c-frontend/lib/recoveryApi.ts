@@ -99,7 +99,17 @@ export type RecoveryStudentStats = {
   avgFinalScore: number | null;
 };
 
+export type RecoveryRequestPage = {
+  data: RecoveryRequest[];
+  meta: { total: number; page: number; limit: number; totalPages: number };
+};
+
 export const recoveryApi = {
+  async listGroupRequestPage(groupId: number, options: { page: number; limit: number; signal?: AbortSignal }): Promise<RecoveryRequestPage> {
+    const { page, limit, signal } = options;
+    const res = await api.get<RecoveryRequestPage>(`/recovery/groups/${groupId}/requests`, { params: { page, limit }, signal });
+    return res.data;
+  },
   async createRequest(payload: CreateRecoveryRequestInput): Promise<RecoveryRequest> {
     const res = await api.post<RecoveryRequest>("/recovery/requests", payload);
     return res.data;

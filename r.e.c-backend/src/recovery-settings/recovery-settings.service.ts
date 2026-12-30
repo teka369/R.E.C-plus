@@ -45,7 +45,7 @@ export class RecoverySettingsService extends TenantScopedService {
     const period = await this.prisma.academicPeriod.findFirst({
       where: { estado: 'ACTIVE', institutionId },
       select: { id: true },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
     return period?.id ?? null;
   }

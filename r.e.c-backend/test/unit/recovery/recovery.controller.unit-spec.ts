@@ -44,7 +44,7 @@ describe('RecoveryController', () => {
   });
 
   it('listMyRequests delegates with pagination', () => {
-    controller.listMyRequests('2', '10', studentReq);
+    controller.listMyRequests({ page: 2, limit: 10 }, studentReq);
     expect(service.listMyRequests).toHaveBeenCalledWith(studentActor, {
       page: 2,
       limit: 10,
@@ -52,15 +52,12 @@ describe('RecoveryController', () => {
   });
 
   it('listMyRequests handles undefined pagination', () => {
-    controller.listMyRequests(undefined, undefined, studentReq);
-    expect(service.listMyRequests).toHaveBeenCalledWith(studentActor, {
-      page: undefined,
-      limit: undefined,
-    });
+    controller.listMyRequests({}, studentReq);
+    expect(service.listMyRequests).toHaveBeenCalledWith(studentActor, {});
   });
 
   it('listGroupRequests delegates', () => {
-    controller.listGroupRequests(1, '1', '5', req);
+    controller.listGroupRequests(1, { page: 1, limit: 5 }, req);
     expect(service.listGroupRequests).toHaveBeenCalledWith(actor, 1, {
       page: 1,
       limit: 5,

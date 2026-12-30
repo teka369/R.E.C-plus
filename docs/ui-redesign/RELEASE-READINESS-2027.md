@@ -2343,3 +2343,33 @@ sin WebGL y movimiento reducido; no intro obligatoria en login.
 - No migración de esquema, no cambio de lockfile/dependencias,
   ningún servicio o dato real. Conserva NO-GO hasta cierre
   de P0 y CI. Todas las mejoras proceden del fixture desechable.
+
+## Ciclo 23 — 2026-12-30 10:23 COT — Recuperaciones: matrículas, historial y acompañamiento
+
+### Contraste con el uso escolar (P1, sin imponer política)
+
+- El [SIEE 2025 de I.E. Francisco Miranda](https://modulo.master2000.net/recursos/uploads/92/2025/SIE2025ACTUALIZADO.pdf) y el [Ministerio de Educación Nacional, SIEE](https://www.mineducacion.gov.co/1780/w3-article-397381.html?_noredirect=1) distinguen autonomía institucional, seguimiento durante el año y estrategias de apoyo. El [Documento 11, pp. 39–42](https://www.mineducacion.gov.co/1759/articles-213769_archivo_pdf_evaluacion.pdf#page=40) presenta acompañamiento permanente y un caso con informe/acta para consejo y Secretaría. No extrapolar una escala, fechas o formatos particulares a todos los colegios.
+- Rec ya permite observaciones individuales con tipo SEGUIMIENTO, mejoras propuestas y estado pendiente/atendida, sin depender de la ventana. Mantener esta capacidad en vez de duplicar otro módulo de apoyo: agregar acceso explícito desde Recuperaciones para docente y estudiante y explicar distinción en guía textual y dinámica. El vídeo no se regrabó.
+- Mantener solicitud formal del estudiante en ventana definida por Secretaría, respuesta y actividades/notas por el docente asignado. El cierre conserva las lecturas, y Secretaría puede consultar el resultado sin reabrir: nuevo historial real por grupo, paginación de 12, estado/fecha/nota/docente/comentario, estados de carga/error/vacío y reintento con cancelación de peticiones antiguas. No denominarlo acta oficial ni automatizar promoción o aprobación con nota fija.
+- Reducir ambigüedad en textos: COMPLETED significa proceso completado, no necesariamente que se aprobó la materia. Configuración de ventana: un hook para los tres roles, derivación de apertura/cierre por fechas mientras la pantalla permanece abierta, error de consulta explícito, bloquear escrituras de docente/estudiante si no se pudo verificar; API sigue siendo autoridad.
+
+### P0 reproducido y corregido
+
+- Fixture real con matrícula antigua cerrada y matrícula actual activa: el código inicial elegía el grupo histórico (y profesor incorrecto). Crear ahora exige matrícula no eliminada, activa, sin fecha de finalización y del mismo período que la ventana; materia activa y no eliminada, coherente con período (o vínculo legado sin período); docente vigente de misma institución. Criterio determinista de orden; misma función inclusiva de ventana para configuración y servicio.
+- Estadísticas por estudiante incluían expedientes de otros docentes de la misma institución; agrupación por estado también contabilizaba solicitudes canceladas por soft delete. Usar un único predicado con institución, autoría docente cuando corresponde y deletedAt explícito para count/groupBy/aggregate. Misma protección en agregados por grupo y pendientes por institución; se elimina consulta redundante de vinculación sin otorgar acceso a datos ajenos.
+- Edición de actividad admitía fecha límite anterior a inicio. Edición y adjunto verificaban solo el creador, no que solicitud padre siguiera visible y dentro de su scope. Centralizar autorización del expediente antes de efectos y validar fecha. Lecturas de históricos autorizadas se conservan.
+- Paginación de solicitudes aceptaba entradas negativas/no numéricas/fraccionarias y podía devolver 500 de Prisma. Reutilizar DTO validado (límite 100, página positiva), orden estable fecha/id. No se alteró esquema ni estado real, ni versión de dependencias.
+
+### Siguientes focos
+
+- Prioridad máxima: terminar las 27 infracciones frontend restantes sin silenciar reglas y corregir consultas compartidas de usuarios (doble lectura por id/publicId), relaciones de traslado/inactividad y suspensión en curso. En Recuperaciones aún se requiere historial paginado real y filtros/contadores globales de docente/estudiante (los clientes antiguos consumen solo primera página), concurrencia de cambios de estado/ventana y archivos (persistencia, reemplazo, contenido/stream, limpieza), aislamiento de observaciones, protección de historial frente a borrado y reubicación, vínculo explícito a período/acta configurable y exportación privada solo tras revisar flujos institucionales. No introducir roles/funciones de familia, plantillas de actas ni nota de aprobación universal sin validación del flujo.
+- Separar formalmente política institucional y apoyo permanente: no inventar autorización para cambiar expedientes históricos; conservar la trazabilidad y determinar futuras mejoras con evidencia. El enlace a Observaciones aprovecha el módulo existente, no afirma que sea un plan formal completo. Revisar las matrículas de dicho módulo (actualmente solo comprueba status ACTIVE en creación).
+
+### Verificación
+
+- CI anterior #124 (583a183): 6/7 jobs aprobados, incluidos E2E, integración, unitarias, guards y build; solo lint frontend pendiente (27 errores/45 avisos).
+- Baseline del ciclo: primer intento de fixture corregido por emails sintéticos no normalizados; segunda ejecución real 5/5 fallaron (grupo histórico, stats ajenas, fecha inválida, paginación 500, recorrido formal asignado al docente equivocado). Con cambios, 5/5 en dos ejecuciones dirigidas. Se verificó adicionalmente rechazo de matrícula retirada o finalizada, solicitud padre cancelada y adjunto sin side effects, colectivos tras cierre y paginación inválida 400.
+- Suite backend: 661/661 unitarias, 196/196 integración (13 suites, +5, PostgreSQL 15 desechable), 2/2 Redis real desechable, 4/4 Nest E2E; lint backend, Prisma validate y build Nest exit 0.
+- Browser: 1/1 dirigido en dos ejecuciones, última confirma apoyo individual antes de la ventana por API real, solicitud formal y cierre, 13 solicitudes sintéticas con paginación 12+1, nota 2 con estado completado, recuperación 502 de historial y ventana, cinco tamaños 320/390/768/1024/1440 sin overflow. Suite completa **96/96**, 4.5 min, Chromium alternativo local. TypeScript frontend exit 0; lint frontend permanece 27 errores/45 avisos, sin nuevas infracciones ni reglas silenciadas.
+- No tocar main, producción, secretos ni dependencias. Prisma ofrecía un salto mayor 7.10.1→8.0.1 en CLI; no instalar sin estudiar compatibilidad y ensayar migración aislada.
+- Build Next final exit 0; 959 pruebas acumuladas en la pasada local (661+196+2+4+96). Se conserva NO-GO por lints pendientes y P0 aún abiertos.

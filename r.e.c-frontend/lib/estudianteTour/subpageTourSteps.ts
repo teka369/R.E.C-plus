@@ -546,6 +546,16 @@ export const EST_RECUPERACIONES_TOUR_STEPS: TourStepDef[] = [
       "Presta atención a los avisos de periodo y plazos.",
   },
   {
+    selector: "#tour-est-rec-seguimiento",
+    popover: {
+      title: "Seguimiento durante el año",
+      description: "Consulta las orientaciones individuales de tus docentes en Observaciones, aunque la ventana de recuperaciones esté cerrada.",
+      side: "bottom",
+      align: "start",
+    },
+    voice: "Consulta las orientaciones individuales de tus docentes en Observaciones, aunque la ventana de recuperaciones esté cerrada.",
+  },
+  {
     selector: "#tour-est-rec-form",
     popover: {
       title: "Nueva solicitud",

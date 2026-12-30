@@ -14,8 +14,8 @@ export type RecoveryScheduleMeta = {
 };
 
 export const recoverySettingsApi = {
-  async getConfig(): Promise<RecoveryConfig> {
-    const res = await api.get<RecoveryConfig>("/recovery/config");
+  async getConfig(signal?: AbortSignal): Promise<RecoveryConfig> {
+    const res = await api.get<RecoveryConfig>("/recovery/config", { signal });
     return res.data;
   },
 

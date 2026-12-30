@@ -423,6 +423,16 @@ export const RECUPERACIONES_TOUR_STEPS: TourStepDef[] = [
       "Esta zona concentra alertas del periodo y avisos importantes.",
   },
   {
+    selector: "#tour-rec-seguimiento",
+    popover: {
+      title: "Seguimiento durante el año",
+      description: "Para un apoyo individual antes o después de la ventana formal, abre Observaciones y registra un seguimiento.",
+      side: "bottom",
+      align: "start",
+    },
+    voice: "Para un apoyo individual antes o después de la ventana formal, abre Observaciones y registra un seguimiento.",
+  },
+  {
     selector: "#tour-rec-panel",
     popover: {
       title: "Grupo y contadores",

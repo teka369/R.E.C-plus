@@ -152,7 +152,7 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
       {
         type: "list",
         items: [
-          "El **periodo** lo controla secretaría: si está cerrado, solo podrás consultar histórico.",
+          "El **periodo** lo controla secretaría: si está cerrado, en Recuperaciones solo podrás consultar el histórico. Para acompañamiento continuo, abre **Observaciones** y registra un seguimiento individual.",
           "Usa la pestaña de **mensajes** para aclarar dudas sin salir del expediente de la solicitud.",
           "Prioriza solicitudes pendientes: el panel suele resaltar el volumen de respuestas pendientes.",
         ],
@@ -321,13 +321,14 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
     blocks: [
       {
         type: "p",
-        text: "Secretaría define **cuándo** los estudiantes pueden solicitar recuperaciones y bajo qué **ventanas de tiempo**. Docentes y estudiantes ven el estado en tiempo real según esa configuración.",
+        text: "Secretaría define **cuándo** los estudiantes pueden solicitar recuperaciones y bajo qué **ventanas de tiempo**. Docentes y estudiantes consultan el estado de la ventana; si no se puede verificar, las acciones quedan deshabilitadas.",
       },
       {
         type: "list",
         items: [
           "Antes de abrir el periodo, comunica fechas a la planta docente.",
-          "Revisa subpáginas de **configuración** u **horario oficial** si tu despliegue las incluye para ajustar detalle.",
+          "Usa **Configuración** para ajustar las fechas y **Horario oficial** para publicar el documento del colegio.",
+          "En **Historial y resultados**, selecciona un grupo para consultar los estados y notas registradas, incluso tras el cierre. No reemplaza el acta oficial.",
         ],
       },
     ],
@@ -530,7 +531,7 @@ export const ESTUDIANTE_MANUAL: ManualChapter[] = [
       {
         type: "list",
         items: [
-          "Si el periodo está **cerrado**, normalmente solo podrás **consultar** histórico.",
+          "Si el periodo está **cerrado**, puedes **consultar** el histórico de recuperaciones. En **Observaciones** puedes revisar las orientaciones individuales de tus docentes.",
           "Revisa avisos de **plazo** (24 h, 3 días) para no perder la ventana.",
         ],
       },

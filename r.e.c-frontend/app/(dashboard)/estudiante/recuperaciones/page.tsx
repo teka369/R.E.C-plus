@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useRecoveryChat } from "@/hooks/useRecoveryChat";
@@ -13,15 +15,15 @@ import {
   type RecoveryRequestStatus,
   type RecoveryRequestType,
 } from "@/lib/recoveryApi";
-import { recoverySettingsApi } from "@/lib/recoverySettingsApi";
+import { useRecoveryWindow } from "@/hooks/useRecoveryWindow";
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const STATUS_OPTION_LABELS: Record<RecoveryRequestStatus, string> = {
-  PENDING: "Pendiente (cierre)",
-  APPROVED: "Aceptada (proceso)",
+  PENDING: "Pendiente",
+  APPROVED: "Aprobada (en proceso)",
   REJECTED: "Rechazada",
-  COMPLETED: "Aprobaste",
+  COMPLETED: "Completada",
 };
 
 const STATUS_COLORS: Record<RecoveryRequestStatus, string> = {
@@ -93,10 +95,10 @@ function fmtDateTime(iso: string | null | undefined) {
 }
 
 function getStatusLabel(status: RecoveryRequestStatus, respondedAt?: string | null) {
-  if (status === "PENDING") return respondedAt ? "Pendiente (cierre)" : "Pendiente de revision";
+  if (status === "PENDING") return respondedAt ? "Pendiente (cierre)" : "Pendiente de revisión";
   if (status === "APPROVED") return "Aceptada";
   if (status === "REJECTED") return "Rechazada";
-  return "Aprobaste";
+  return "Completada";
 }
 
 // ── Sub-components ────────────────────────────────────────────────────────────
@@ -129,10 +131,7 @@ export default function EstudianteRecuperacionesPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const [periodActive, setPeriodActive] = useState(true);
-  const [periodLoading, setPeriodLoading] = useState(true);
-  const [periodEndAt, setPeriodEndAt] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const { periodActive, periodLoading, periodEndAt, periodError, nowMs, retryPeriod } = useRecoveryWindow();
   const [showForm, setShowForm] = useState(false);
 
   // New request form
@@ -211,28 +210,7 @@ export default function EstudianteRecuperacionesPage() {
     loadMain();
   }, [loadMain]);
 
-  useEffect(() => {
-    const run = async () => {
-      try {
-        const config = await recoverySettingsApi.getConfig();
-        setPeriodActive(config.active);
-        setPeriodEndAt(config.endAt ?? null);
-      } catch {
-        setPeriodActive(true);
-        setPeriodEndAt(null);
-      } finally {
-        setPeriodLoading(false);
-      }
-    };
-    run();
-  }, []);
 
-  useEffect(() => {
-    const id = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => clearInterval(id);
-  }, []);
 
   useEffect(() => {
     if (!selectedRequestId) {
@@ -349,7 +327,7 @@ export default function EstudianteRecuperacionesPage() {
           <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Recuperaciones</h1>
           <p className="mt-1 text-sm text-rec-text-muted">
             Solicita, revisa actividades y habla con tu docente.
-            {!periodLoading ? ` Periodo ${periodActive ? "activo" : "inactivo"}.` : ""}
+            {!periodLoading ? ` Periodo ${periodError ? "sin verificar" : periodActive ? "activo" : "inactivo"}.` : ""}
             {periodCountdown ? ` Cierra en ${periodCountdown}.` : ""}
           </p>
         </div>
@@ -363,6 +341,11 @@ export default function EstudianteRecuperacionesPage() {
         </button>
       </header>
 
+      <div id="tour-est-rec-seguimiento" className="flex flex-col gap-2 rounded-lg border border-rec-border-default bg-rec-bg-elevated p-4 text-sm sm:flex-row sm:items-center sm:justify-between">
+        <p className="min-w-0 text-rec-text-muted">Puedes consultar las orientaciones de seguimiento de tus docentes durante el año, sin esperar a que se abra la ventana formal.</p>
+        <Link href="/estudiante/feedback" prefetch={false} className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-rec-border-default px-3 text-center font-semibold text-rec-text-primary">Consultar mis observaciones</Link>
+      </div>
+
       <div id="tour-est-rec-avisos" className="space-y-3">
         {error && (
           <div className="flex items-center justify-between rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text">
@@ -373,7 +356,13 @@ export default function EstudianteRecuperacionesPage() {
         {success && (
           <div className="rounded-lg border border-rec-success-border bg-rec-success-bg px-4 py-3 text-sm text-rec-success-text">{success}</div>
         )}
-        {!periodLoading && !periodActive && (
+        {periodError && (
+          <div role="alert" className="rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text">
+            No se pudo verificar el periodo. Puedes consultar tus datos, pero las acciones están deshabilitadas.
+            <button type="button" className="ml-2 min-h-11 underline font-semibold" onClick={retryPeriod}>Reintentar periodo</button>
+          </div>
+        )}
+        {!periodLoading && !periodError && !periodActive && (
           <div className="rounded-lg border border-rec-warning-border bg-rec-warning-bg px-4 py-3 text-sm text-rec-warning-text">
             ⚠️ El periodo de recuperación está inactivo. Solo puedes consultar la información.
           </div>
@@ -454,7 +443,7 @@ export default function EstudianteRecuperacionesPage() {
               { label: "Total", value: kpis.total, color: "text-rec-text-secondary" },
               { label: "Pendiente cierre", value: kpis.pending, color: "text-rec-warning-text" },
               { label: "Aceptadas", value: kpis.approved, color: "text-rec-info-text" },
-              { label: "Aprobaste", value: kpis.completed, color: "text-rec-success-text" },
+              { label: "Completada", value: kpis.completed, color: "text-rec-success-text" },
               ...(kpis.rejected > 0 ? [{ label: "Rechazadas", value: kpis.rejected, color: "text-rec-danger-text" }] : []),
               ...(kpis.avgScore != null ? [{ label: "Promedio nota", value: kpis.avgScore, color: "text-rec-text-secondary" }] : []),
             ].map((kpi) => (
@@ -593,7 +582,7 @@ export default function EstudianteRecuperacionesPage() {
                   <div className="space-y-4">
                     <div className="rounded-lg border border-rec-info-border bg-rec-info-bg px-4 py-2 text-xs text-rec-info-text">
                       Flujo de estado: el docente primero <strong>acepta o rechaza</strong> tu solicitud.
-                      Al final del proceso te deja en <strong>pendiente de cierre</strong> o <strong>aprobaste</strong>.
+                      Al finalizar, tu docente registra una nota y marca la solicitud como <strong>completada</strong>. Esto no implica que hayas aprobado la materia.
                     </div>
                     <div className="rounded-lg bg-rec-bg-base p-4 text-sm space-y-3">
                       <div className="flex flex-wrap gap-4">
