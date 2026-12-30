@@ -14,6 +14,7 @@ import {
 } from '@prisma/client';
 import { UpdateGradingPolicyDto } from './dto/update-grading-policy.dto';
 import { PrismaService } from '../prisma/prisma.service';
+import { activateInstitutionPeriod } from '../common/academic-period-activation';
 import { UserRole } from '../users/dto/user-role.enum';
 
 // ─── Period interfaces ───────────────────────────────────────────────────────
@@ -1272,20 +1273,10 @@ export class AcademicService extends TenantScopedService {
   }
 
   async activateAcademicPeriod(actor: Actor, id: number) {
-    await this.getAcademicPeriod(actor, id);
-    // Solo un período puede estar ACTIVE a la vez
-    await this.prisma.academicPeriod.updateMany({
-      where: {
-        estado: AcademicPeriodStatus.ACTIVE,
-        ...this.scopeToInstitution(actor),
-      },
-      data: { estado: AcademicPeriodStatus.CLOSED },
-    });
-    const result = await this.prisma.academicPeriod.update({
-      where: { id },
-      data: { estado: AcademicPeriodStatus.ACTIVE },
-    });
-    return result;
+    // Resolve the authorized period's actual institution, never the
+    // SUPER_ADMIN global read scope. Both APIs share the same transition.
+    const period = await this.getAcademicPeriod(actor, id);
+    return activateInstitutionPeriod(this.prisma, period.institutionId, id);
   }
 
   async closeAcademicPeriod(actor: Actor, id: number) {

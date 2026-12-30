@@ -88,6 +88,7 @@ describe('AcademicService (unit)', () => {
       delete: jest.fn(),
     },
     $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
   };
 
   const gateway = { emitToTenant: jest.fn(), emitToUser: jest.fn() };
@@ -977,9 +978,15 @@ describe('AcademicService (unit)', () => {
   });
 
   describe('activateAcademicPeriod', () => {
+    beforeEach(() => {
+      prisma.$transaction.mockImplementation((fn) => fn(prisma));
+      prisma.$queryRaw.mockResolvedValue([{ id: 100 }]);
+    });
+
     it('cierra período anterior y activa el nuevo', async () => {
       prisma.academicPeriod.findFirst.mockResolvedValue({
         id: 2,
+        institutionId: 100,
         estado: 'DRAFT',
       });
       prisma.academicPeriod.updateMany.mockResolvedValue({ count: 1 });
@@ -991,7 +998,10 @@ describe('AcademicService (unit)', () => {
       const result = await service.activateAcademicPeriod(secretariaActor, 2);
 
       expect(result.estado).toBe('ACTIVE');
-      expect(prisma.academicPeriod.updateMany).toHaveBeenCalled();
+      expect(prisma.academicPeriod.updateMany).toHaveBeenCalledWith({
+        where: { institutionId: 100, estado: 'ACTIVE', id: { not: 2 } },
+        data: { estado: 'CLOSED' },
+      });
     });
   });
 

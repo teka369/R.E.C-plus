@@ -4,6 +4,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  activateInstitutionPeriod,
+  closeOtherActivePeriods,
+  withInstitutionPeriodLock,
+} from '../common/academic-period-activation';
 import { CreateInstitutionDto } from './dto/create-institution.dto';
 import { UpdateInstitutionDto } from './dto/update-institution.dto';
 import { ProvisionInstitutionDto } from './dto/provision-institution.dto';
@@ -321,50 +326,37 @@ export class InstitutionsService {
       fechaFin: string;
     },
   ) {
-    const existing = await this.prisma.academicPeriod.findUnique({
-      where: {
-        institutionId_codigo: { institutionId, codigo: dto.codigo },
-      },
-    });
-    if (existing) {
-      throw new BadRequestException(
-        `Ya existe un periodo con codigo "${dto.codigo}" en esta institucion`,
-      );
-    }
+    return withInstitutionPeriodLock(this.prisma, institutionId, async (tx) => {
+      const existing = await tx.academicPeriod.findUnique({
+        where: {
+          institutionId_codigo: { institutionId, codigo: dto.codigo },
+        },
+      });
+      if (existing) {
+        throw new BadRequestException(
+          `Ya existe un periodo con codigo "${dto.codigo}" en esta institucion`,
+        );
+      }
 
-    return this.prisma.academicPeriod.create({
-      data: {
-        institutionId,
-        nombre: dto.nombre,
-        codigo: dto.codigo,
-        tipo: (dto.tipo ?? 'TERM') as 'TERM' | 'RECOVERY' | 'INTERSESSION',
-        estado: AcademicPeriodStatus.ACTIVE,
-        fechaInicio: new Date(dto.fechaInicio),
-        fechaFin: new Date(dto.fechaFin),
-      },
+      // The platform action is explicitly "Crear periodo activo".
+      // Closing previous periods and creating the replacement are atomic.
+      await closeOtherActivePeriods(tx, institutionId);
+      return tx.academicPeriod.create({
+        data: {
+          institutionId,
+          nombre: dto.nombre,
+          codigo: dto.codigo,
+          tipo: (dto.tipo ?? 'TERM') as 'TERM' | 'RECOVERY' | 'INTERSESSION',
+          estado: AcademicPeriodStatus.ACTIVE,
+          fechaInicio: new Date(dto.fechaInicio),
+          fechaFin: new Date(dto.fechaFin),
+        },
+      });
     });
   }
 
   async activatePeriod(institutionId: number, periodId: number) {
-    const period = await this.prisma.academicPeriod.findFirst({
-      where: { id: periodId, institutionId },
-    });
-    if (!period) throw new NotFoundException('Periodo no encontrado');
-
-    await this.prisma.$transaction([
-      this.prisma.academicPeriod.updateMany({
-        where: { institutionId, estado: AcademicPeriodStatus.ACTIVE },
-        data: { estado: AcademicPeriodStatus.CLOSED },
-      }),
-      this.prisma.academicPeriod.update({
-        where: { id: periodId },
-        data: { estado: AcademicPeriodStatus.ACTIVE },
-      }),
-    ]);
-
-    return this.prisma.academicPeriod.findUnique({
-      where: { id: periodId },
-    });
+    return activateInstitutionPeriod(this.prisma, institutionId, periodId);
   }
 
   async closePeriod(institutionId: number, periodId: number) {

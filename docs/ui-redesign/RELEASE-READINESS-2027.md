@@ -650,3 +650,92 @@ fixture y test) exit 0, build frontend exit 0. Lint completo
 frontend sigue **39 errores / 55 avisos**, sin errores nuevos
 en archivos modificados. El CI de la nueva revisión verificará
 los restantes E2E/roles. NO-GO; sin merge ni despliegue.
+
+## Ciclo 9 — 29 dic 2026, 20:23 COT — P0 plano de control y períodos
+
+Base: `de68ee76d2152943af8c2a9bc915020d6ba6e352`.
+CI #109 de esa base: 596 unitarias, 141 integración, 2
+Redis, 4 Nest E2E y 53 Playwright verdes, ambos guards,
+backend lint/build y frontend build verdes; lint frontend
+sigue rojo (39 errores conocidos).
+
+### Hallazgos comprobados y correcciones
+
+El controlador `/institutions` sí exige SUPER_ADMIN; el
+rol Secretaría no accede (403), una pareja colegio/período
+incompatible devuelve 404 y Docente no activa (403).
+No confundir eso con aislamiento completo: la API académica
+permitía al SUPER_ADMIN ejecutar `updateMany` con alcance
+global. Reproducción HTTP con dos colegios en PostgreSQL
+real 15.20: al activar un período de A, B perdió su activo.
+Crear período activo desde la API de plataforma dejaba el
+anterior activo. Ocho activaciones concurrentes alternadas
+entre las dos APIs dejaron 2 períodos activos donde debe
+haber sólo 1. Baseline dirigido: 3 fallos, 1 control pasó.
+
+Unifiqué ambas activaciones en
+`common/academic-period-activation.ts`. El alcance sale
+del colegio propietario del período autorizado, jamás de
+un scope global. Cada transición usa transacción Read
+Committed con bloqueo de fila de Institution por ID
+(`FOR NO KEY UPDATE` parametrizado, no tabla global).
+Se comprueba pertenencia dentro de la transacción, se
+cierran únicamente otros activos del mismo colegio y se
+activa el destino; también se usa el bloqueo al crear
+un período activo desde plataforma. Se conserva el contrato
+explícito de UI "Crear periodo activo", sin cambiar DRAFT
+de Secretaría. Se informa en la UI que el anterior se
+cierra; fechaCierre conserva su semántica previa.
+El lock serializa también cuando no hay período activo;
+a diferencia de un lock de períodos, existe una fila
+estable por institución. No se vende como aceleración:
+añade una consulta/bloqueo en escritura administrativa
+poco frecuente para preservar integridad, no en lecturas.
+No se desplaza esta responsabilidad a Redis. Fuentes:
+[PostgreSQL 15: row locks](https://www.postgresql.org/docs/15/explicit-locking.html),
+[Read Committed](https://www.postgresql.org/docs/15/transaction-iso.html),
+[OWASP: Multi-Tenant Security](https://cheatsheetseries.owasp.org/cheatsheets/Multi_Tenant_Security_Cheat_Sheet.html).
+
+### Verificación
+
+- Guard E2E, Prisma generate y 47 migraciones desde cero
+  en recedu_e2e desechable: exit 0. Nunca datos reales.
+- Antes: 3/4 pruebas HTTP nuevas fallaron (efectos anteriores).
+  Después: 4/4 iniciales pasaron (7.573 s), incluyendo
+  ocho activaciones concurrentes con 200 y un solo activo.
+  Quinto caso verifica creación contra activación concurrente
+  y rollback al fallar creación por enum inválido; las cinco
+  están incluidas en la suite completa: **146/146 integración,
+  10/10 suites, 203.774 s**, exit 0. Otro colegio no alterado.
+- **596/596 unitarias, 37 suites**, exit 0. Tres tests del
+  guard dependían implícitamente de DATABASE_DIRECT_URL
+  externa; ahora pasan localDirect explícita, sin relajar
+  validación ni alterar guard productivo. Lint backend exit 0,
+  build exit 0, TypeScript frontend exit 0; el archivo de
+  superadmin aún tiene 2 errores de efecto/paginación
+  preexistentes (líneas 301 y 306 sin modificar). No se
+  ejecutó navegador en este ciclo; CI verificará los E2E.
+- No migración: la garantía cubre las rutas de aplicación
+  auditadas, no escrituras directas ni scripts externos;
+  evaluar índice único parcial en PostgreSQL tras inventario
+  de duplicados históricos y plan de saneamiento reversible,
+  sin cerrar/borrar datos reales automáticamente. No cambiar
+  política existente de período activo singular por tipo
+  sin investigación adicional de necesidades escolares.
+
+### Siguiente trabajo P0
+
+El superadmin aún requiere auditoría de mínimo privilegio:
+`/academic` contiene otras lecturas/escrituras globales
+para SUPER_ADMIN; revisar uso real antes de dividir plano
+de control y académico. Hallazgo estático adicional:
+`UsersService.create` comprueba maxUsers mediante count
+antes de bcrypt y create sin transacción/lock; probable
+carrera concurrente, reproducir antes de corregir. Revisar
+también alta masiva/cambios de rol, límites, suspensión
+(`InstitutionsService.update` separa estado y revocación
+de sesiones, consulta IDs), reactivación, eliminación,
+auditoría y UI superadmin. La eliminación actual incluye
+cascadas manuales y búsqueda de ofertas después de borrarlas;
+no ejecutar en datos reales. No declarar integración
+completa del rol todavía. PR #4 sigue borrador, NO-GO.

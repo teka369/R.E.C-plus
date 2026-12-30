@@ -11,7 +11,7 @@ const TEST_PASSWORD = 'Test1234!';
 const HASHED_PASSWORD = bcrypt.hashSync(TEST_PASSWORD, 10);
 
 interface TenantFixture {
-  institution: { id: number };
+  institution: { id: number; publicId: string };
   secretaria: { id: number; email: string };
   profesor: { id: number; email: string };
   secretariaToken: string;
@@ -412,6 +412,228 @@ describe('Academic integration', () => {
   // ─── Academic Periods ────────────────────────────────────────────────────
 
   describe('AcademicPeriods (periodos)', () => {
+    const periodDto = (codigo: string) => ({
+      nombre: codigo,
+      codigo,
+      fechaInicio: '2026-01-01',
+      fechaFin: '2026-12-31',
+    });
+
+    async function platformToken() {
+      const admin = await prisma.user.create({
+        data: {
+          nombres: 'Admin',
+          apellidos: 'Plataforma',
+          email: 'platform-periods@test.edu',
+          password: HASHED_PASSWORD,
+          role: 'SUPER_ADMIN',
+        },
+      });
+      return loginUser(app, admin.email);
+    }
+
+    async function fixturePeriod(
+      institutionId: number,
+      codigo: string,
+      active = false,
+    ) {
+      return prisma.academicPeriod.create({
+        data: {
+          ...periodDto(codigo),
+          institutionId,
+          fechaInicio: new Date('2026-01-01'),
+          fechaFin: new Date('2026-12-31'),
+          estado: active ? 'ACTIVE' : 'DRAFT',
+        },
+      });
+    }
+
+    it('P0: SUPER_ADMIN activa solo el colegio propietario del período', async () => {
+      const token = await platformToken();
+      const oldA = await fixturePeriod(tenantA.institution.id, 'A1', true);
+      const nextA = await fixturePeriod(tenantA.institution.id, 'A2');
+      const oldB = await fixturePeriod(tenantB.institution.id, 'B1', true);
+      const response = await request(app.getHttpServer())
+        .put(`/academic/periods/${nextA.id}/activate`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(response.status).toBe(200);
+      expect(response.body.estado).toBe('ACTIVE');
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: oldA.id },
+          })
+        ).estado,
+      ).toBe('CLOSED');
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: oldB.id },
+          })
+        ).estado,
+      ).toBe('ACTIVE');
+    });
+
+    it('P0: crear período activo desde plataforma no deja dos activos ni afecta otro colegio', async () => {
+      const token = await platformToken();
+      const oldA = await fixturePeriod(tenantA.institution.id, 'A1', true);
+      const oldB = await fixturePeriod(tenantB.institution.id, 'B1', true);
+      const response = await request(app.getHttpServer())
+        .post(`/institutions/${tenantA.institution.publicId}/periods`)
+        .set('Authorization', `Bearer ${token}`)
+        .send(periodDto('A2'));
+      expect(response.status).toBe(201);
+      expect(response.body.estado).toBe('ACTIVE');
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: oldA.id },
+          })
+        ).estado,
+      ).toBe('CLOSED');
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: oldB.id },
+          })
+        ).estado,
+      ).toBe('ACTIVE');
+      const duplicate = await request(app.getHttpServer())
+        .post(`/institutions/${tenantA.institution.publicId}/periods`)
+        .set('Authorization', `Bearer ${token}`)
+        .send(periodDto('A2'));
+      expect(duplicate.status).toBe(400);
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: response.body.id },
+          })
+        ).estado,
+      ).toBe('ACTIVE');
+    });
+
+    it('P0: activaciones concurrentes por ambas API mantienen un solo activo', async () => {
+      const token = await platformToken();
+      const oldB = await fixturePeriod(tenantB.institution.id, 'B1', true);
+      const periods = await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          fixturePeriod(tenantA.institution.id, `A${i}`),
+        ),
+      );
+      const results = await Promise.all(
+        periods.map((period, i) =>
+          i % 2 === 0
+            ? request(app.getHttpServer())
+                .put(`/academic/periods/${period.id}/activate`)
+                .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+            : request(app.getHttpServer())
+                .patch(
+                  `/institutions/${tenantA.institution.publicId}/periods/${period.id}/activate`,
+                )
+                .set('Authorization', `Bearer ${token}`),
+        ),
+      );
+      expect(results.map((result) => result.status)).toEqual(
+        Array(8).fill(200),
+      );
+      expect(
+        await prisma.academicPeriod.count({
+          where: { institutionId: tenantA.institution.id, estado: 'ACTIVE' },
+        }),
+      ).toBe(1);
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: oldB.id },
+          })
+        ).estado,
+      ).toBe('ACTIVE');
+    });
+
+    it('P0: crear y activar simultáneamente comparten la transición, y un fallo revierte el cierre', async () => {
+      const token = await platformToken();
+      const oldA = await fixturePeriod(tenantA.institution.id, 'A1', true);
+      const nextA = await fixturePeriod(tenantA.institution.id, 'A2');
+      const oldB = await fixturePeriod(tenantB.institution.id, 'B1', true);
+      const url = `/institutions/${tenantA.institution.publicId}/periods`;
+      // Invalid enum fails at Prisma creation, after the transactional close.
+      const failed = await request(app.getHttpServer())
+        .post(url)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ ...periodDto('invalid'), tipo: 'INVALID' });
+      expect(failed.status).toBeGreaterThanOrEqual(400);
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: oldA.id },
+          })
+        ).estado,
+      ).toBe('ACTIVE');
+      const [created, activated] = await Promise.all([
+        request(app.getHttpServer())
+          .post(url)
+          .set('Authorization', `Bearer ${token}`)
+          .send(periodDto('A3')),
+        request(app.getHttpServer())
+          .put(`/academic/periods/${nextA.id}/activate`)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`),
+      ]);
+      expect([created.status, activated.status]).toEqual([201, 200]);
+      expect(
+        await prisma.academicPeriod.count({
+          where: { institutionId: tenantA.institution.id, estado: 'ACTIVE' },
+        }),
+      ).toBe(1);
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: oldB.id },
+          })
+        ).estado,
+      ).toBe('ACTIVE');
+    });
+
+    it('P0: plataforma requiere colegio correcto y secretaría no puede administrar plataforma', async () => {
+      const token = await platformToken();
+      const oldB = await fixturePeriod(tenantB.institution.id, 'B1', true);
+      const url = `/institutions/${tenantA.institution.publicId}/periods/${oldB.id}/activate`;
+      expect(
+        (
+          await request(app.getHttpServer())
+            .patch(url)
+            .set('Authorization', `Bearer ${token}`)
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .patch(url)
+            .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .put(`/academic/periods/${oldB.id}/activate`)
+            .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .put(`/academic/periods/${oldB.id}/activate`)
+            .set('Authorization', `Bearer ${tenantA.profesorToken}`)
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: oldB.id },
+          })
+        ).estado,
+      ).toBe('ACTIVE');
+    });
+
     it('SECRETARIA puede crear un periodo → 201', async () => {
       const res = await request(app.getHttpServer())
         .post('/academic/periods')

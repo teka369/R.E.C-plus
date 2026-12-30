@@ -23,7 +23,9 @@ describe('assertE2eDatabase', () => {
     process.env.E2E_DATABASE = '1';
     const remote =
       'postgresql://postgres:postgres@ep-cool.neon.tech/recedu_e2e';
-    expect(() => assertE2eDatabase(remote)).toThrow(/proveedor remoto/);
+    expect(() => assertE2eDatabase(remote, localDirect)).toThrow(
+      /proveedor remoto/,
+    );
   });
 
   it('rechaza una URL directa remota aunque la runtime sea local', () => {
@@ -45,12 +47,14 @@ describe('assertE2eDatabase', () => {
   it('rechaza un host que no es loopback', () => {
     process.env.E2E_DATABASE = '1';
     const url = 'postgresql://postgres:postgres@db.internal/recedu_e2e';
-    expect(() => assertE2eDatabase(url)).toThrow(/no es loopback/);
+    expect(() => assertE2eDatabase(url, localDirect)).toThrow(/no es loopback/);
   });
 
   it('rechaza una URL malformada', () => {
     process.env.E2E_DATABASE = '1';
-    expect(() => assertE2eDatabase('no-es-url')).toThrow(/no es válida/);
+    expect(() => assertE2eDatabase('no-es-url', localDirect)).toThrow(
+      /no es válida/,
+    );
   });
 
   it('rechaza la base correcta si falta el flag', () => {

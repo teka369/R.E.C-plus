@@ -983,6 +983,9 @@ export default function SuperAdminDashboardPage() {
                       </div>
                     )}
 
+                    <p className="mt-3 text-xs text-rec-text-secondary">
+                      Solo puede haber un período activo por colegio. Al crear o activar otro, el anterior se cierra automáticamente.
+                    </p>
                     <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
                       <input
                         value={periodForm[inst.publicId]?.nombre ?? ""}

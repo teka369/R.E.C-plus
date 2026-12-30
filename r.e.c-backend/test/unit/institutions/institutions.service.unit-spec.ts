@@ -31,6 +31,7 @@ describe('InstitutionsService (unit)', () => {
       deleteMany: jest.fn(),
     },
     $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
     // Modelos para delete cascade
     message: { deleteMany: jest.fn() },
     notification: { deleteMany: jest.fn() },
@@ -232,6 +233,10 @@ describe('InstitutionsService (unit)', () => {
   });
 
   describe('createPeriod', () => {
+    beforeEach(() => {
+      prisma.$transaction.mockImplementation((fn) => fn(prisma));
+      prisma.$queryRaw.mockResolvedValue([{ id: 1 }]);
+    });
     it('crea un período nuevo', async () => {
       prisma.academicPeriod.findUnique.mockResolvedValue(null);
       prisma.academicPeriod.create.mockResolvedValue({
@@ -248,6 +253,10 @@ describe('InstitutionsService (unit)', () => {
       });
 
       expect(result.nombre).toBe('2026-1');
+      expect(prisma.academicPeriod.updateMany).toHaveBeenCalledWith({
+        where: { institutionId: 1, estado: 'ACTIVE' },
+        data: { estado: 'CLOSED' },
+      });
     });
 
     it('rechaza código duplicado', async () => {
@@ -268,20 +277,27 @@ describe('InstitutionsService (unit)', () => {
   });
 
   describe('activatePeriod', () => {
+    beforeEach(() => {
+      prisma.$transaction.mockImplementation((fn) => fn(prisma));
+      prisma.$queryRaw.mockResolvedValue([{ id: 1 }]);
+    });
     it('activa un período cerrando el anterior', async () => {
       prisma.academicPeriod.findFirst.mockResolvedValue({
         id: 2,
         institutionId: 1,
       });
-      prisma.$transaction.mockResolvedValue([]);
-      prisma.academicPeriod.findUnique.mockResolvedValue({
+      prisma.academicPeriod.update.mockResolvedValue({
         id: 2,
         estado: 'ACTIVE',
       });
 
       const result = await service.activatePeriod(1, 2);
 
-      expect(result!.estado).toBe('ACTIVE');
+      expect(result.estado).toBe('ACTIVE');
+      expect(prisma.academicPeriod.updateMany).toHaveBeenCalledWith({
+        where: { institutionId: 1, estado: 'ACTIVE', id: { not: 2 } },
+        data: { estado: 'CLOSED' },
+      });
     });
 
     it('rechaza período inexistente', async () => {
