@@ -186,6 +186,7 @@ jobs:
           --health-retries=5
     env:
       NODE_ENV: test
+      E2E_DATABASE: "1"
       # Solo el Postgres del job. Nunca secrets.DATABASE_URL (podría ser producción).
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/recedu_test?schema=public
       DATABASE_DIRECT_URL: postgresql://postgres:postgres@localhost:5432/recedu_test?schema=public
@@ -220,7 +221,7 @@ jobs:
         run: pnpm --filter r.e.c-backend exec prisma generate
 
       - name: Run Prisma migrations
-        run: pnpm --filter r.e.c-backend exec prisma migrate deploy
+        run: pnpm --filter r.e.c-backend run test:integration:migrate
 
       - name: Run integration tests
         env:

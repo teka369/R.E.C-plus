@@ -53,9 +53,10 @@ pnpm --filter r.e.c-backend run test:unit
 pnpm build
 ```
 
-La integración necesita PostgreSQL y Redis de prueba. En GitHub Actions los levanta el workflow. Localmente:
+La integración necesita PostgreSQL y Redis de prueba. En GitHub Actions los levanta el workflow. Localmente, configura las tres URLs de PostgreSQL desechable y `E2E_DATABASE=1` como indica [Pruebas](docs/quality/pruebas.md); después usa:
 
 ```bash
+pnpm --filter r.e.c-backend run test:integration:migrate
 pnpm --filter r.e.c-backend run test:integration
 ```
 

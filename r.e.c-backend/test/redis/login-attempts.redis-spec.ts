@@ -2,6 +2,7 @@ import Redis from 'ioredis';
 import { randomUUID } from 'node:crypto';
 import { LoginAttemptsService } from '../../src/auth/login-attempts.service';
 import { LoginAttemptsMemoryStore } from '../../src/auth/login-attempts-memory.store';
+import { assertDisposableRedisUrl } from '../helpers/disposable-redis';
 
 function disposableRedisUrl(): string {
   const value = process.env.REDIS_URL;
@@ -10,14 +11,7 @@ function disposableRedisUrl(): string {
       'REDIS_TEST=1 and a disposable loopback REDIS_URL are required',
     );
   }
-  const url = new URL(value);
-  if (
-    url.protocol !== 'redis:' ||
-    !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-  ) {
-    throw new Error('Only disposable loopback Redis is allowed');
-  }
-  return value;
+  return assertDisposableRedisUrl(value);
 }
 
 describe('Login attempts on real disposable Redis', () => {

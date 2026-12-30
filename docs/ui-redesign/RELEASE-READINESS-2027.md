@@ -1333,3 +1333,137 @@ legacy, flood de packets (middleware previo a handlers), cierre
 y reinicio completo Redis; comprobar historial de notificaciones
 y sincronización tras desconexión. Intercalar frontend P0
 (Materiales, StudentSubjectCard/InfoTooltip y lint restantes).
+
+## 2026-12-30 02:23 COT — Ciclo 15, P0 seguridad de entornos de prueba
+
+Base 5d203baee8ce7099942ab1a03bb95bb6bc0db87d; main
+3319d7bdb79add0dcc304a3772beaa035d2151fa. CI #115 del ciclo
+anterior: guards, lint backend, unitarias, integración (incluido
+Redis multinodo), E2E verdes; lint frontend pendiente.
+
+### Evidencia
+
+- Integración sólo exigía una URL; `DATABASE_URL_TEST` podía ser
+  distinta de la URL runtime o direct, sin bandera. El setup
+  ejecutaba TRUNCATE CASCADE al inicio, antes de cada caso y al
+  final. Comando `test:integration:migrate` y CI invocaban Prisma
+  directamente, sin validar el destino. Además 10 suites
+  repetían el mismo TRUNCATE antes de cada test.
+- Reproducción **sin conectarse**: guard E2E anterior aprobó
+  `?host=invalid.example`, `?port=6543`, `?options=...`,
+  `/extra`, `#fragment` y otras variantes. Construir pg.Client
+  (sin connect) confirmó host real invalid.example y puerto
+  6543 en vez de los de la URL visible; /extra cambió nombre
+  real de DB. PGPORT ambiental también suplantó puerto
+  implícito 5432 (construct-only: 6543). No se contactó ningún
+  destino inventado. Documentación primaria de parser:
+  https://github.com/brianc/node-postgres/blob/master/packages/pg-connection-string/README.md
+- Redis anterior sólo verificaba host/protocolo. Construcción de
+  ioredis con lazyConnect (status wait, sin conexión) confirmó
+  query port=6380 con puerto omitido y path=/tmp/... de socket
+  Unix en una URL aparentemente local. Bloquear también éstos.
+- Documento rollback anterior sugería comandos inexistentes
+  migrate down/reset --to y trataba resolve como reversión
+  física. CLI 7.10.1 migrate --help confirma comandos válidos.
+  Revisado con fuentes de Prisma v7 (no API nueva v8):
+  https://www.prisma.io/docs/cli/v7/migrate/resolve
+  https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/patching-and-hotfixing
+  https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/development-and-production
+
+### Implementación
+
+1. Guard compartido para integración/E2E, sin dependencias nuevas.
+   E2E_DATABASE=1 explícito; integración exige DATABASE_URL,
+   DATABASE_DIRECT_URL y DATABASE_URL_TEST, todos mismo host,
+   puerto y nombre de base descartable recedu_test/recedu_e2e
+   (sufijo opcional), public; E2E conserva restricción recedu_e2e.
+   Solo TCP loopback localhost/127.0.0.1/::1, usuario explícito,
+   parámetros exclusivamente schema=public una vez o ninguno.
+   Rechazo de rutas alteradas, fragmentos, PGHOST/PGPORT/
+   PGDATABASE/PGHOSTADDR/PGSERVICE/PGOPTIONS y equivalentes,
+   sin imprimir credenciales. No se relaja ninguna condición
+   anterior. Si Redis configurado, redis:// loopback y sin
+   parámetros/fragmentos; reutilización también en pruebas
+   Redis y Socket.IO.
+2. SetupFiles de Jest valida antes de importar suites; helper
+   Prisma verifica antes de construir cliente; antes de cada
+   TRUNCATE consulta PostgreSQL real en **misma transacción/
+   conexión** (current_database, current_schema, inet_server_addr,
+   inet_server_port) y aborta si no coincide. SQL TRUNCATE fijo,
+   con tablas calificadas public, sin executeRawUnsafe.
+   Solo 1 cleanup global por caso; se retiraron los duplicados
+   de 10 suites sin quitar pruebas. Cálculo estructural: antes
+   168 + 160 + 2*11 = 350 TRUNCATE; después 169 + 2*12 = 193
+   (-157 / 44.9%, incluyendo 1 nueva prueba); consultas de
+   verificación se añaden por seguridad. No inferir p95 ni
+   velocidad producción de tiempos de CI distintos.
+3. Migraciones de integración ahora command guardado
+   test:integration:migrate en CI y README, valida las tres URLs
+   y conexión real de cada credencial/destino distinto antes
+   de Prisma. E2E guard CLI también prueba identidad real
+   antes de migrar. Seed E2E ya no importa helper de mantenimiento
+   que carga dotenv; revisa destino antes de crear/borrar.
+   Nest E2E verifica antes de inicializar y limpiar, no ejecuta
+   cleanup si setup no autorizó, cierra aplicación en finally.
+   Las pruebas ignoran .env local (Nest NODE_ENV=test o flag,
+   Prisma CLI flag), no heredan Redis/mail/PG del desarrollador.
+   Comportamiento dotenv normal se conserva sin flag.
+4. Guías pruebas y rollback corregidas para Prisma 7. No comandos
+   destructivos en producción, no prometer rollback SQL mediante
+   cambios de historial; restauración en copia, corrección hacia
+   adelante y aprobación antes de acciones reales. No se ejecutó
+   backup, reset ni despliegue real.
+
+Límite: no autoriza túneles, forwards o proxies a una base remota
+aunque su dirección local y nombre parezcan coincidir. Nombre
+descartable y bandera no sustituyen aislamiento de infraestructura.
+El guard es defensa ante configuración incorrecta y cliente
+desalineado, no prueba criptográfica de ubicación física de una
+base maliciosamente disfrazada. Pg/Prisma CLI reciben URLs revisadas;
+los comandos administrativos generales fuera de flujo test aún
+requieren autorización y proceso seguro.
+
+### Verificación
+- Primera corrección: 43/43 pruebas guard focalizadas, 634/634
+  unitarias entonces; CLI adversarial real: migración con host
+  override exit 1 antes de Prisma, Jest con TEST puerto distinto
+  exit 1 (0 tests ejecutados, setupFiles), E2E direct port
+  override exit 1. No conexiones a destinos inválidos. Test
+  sentinel PostgreSQL demuestra que un cliente ya construido
+  conserva su fila sintética pese a cambiar las tres URLs
+  a destino distinto; versión final comprueba puerto y base.
+- Añadimos variantes ambientales y Redis; versión final
+  **643/643 unitarias (39 suites, 13.6 s, +41)**, lint backend
+  0, build Nest exit 0. Prisma generate probado flag activo e
+  inactivo. Sin nuevas dependencias ni migración de esquema.
+- Primera integración completa 169/169 (241.0 s). Suite final
+  169/169 (12 suites, 258.9 s), 2/2 Redis (1.42 s).
+  PostgreSQL 15.20/Redis 7.4.7 locales, CI equivalente:
+  migraciones 48 aplicadas por wrapper protegido. Se ejecutó
+  con .env sintético que intentaba inyectar PGOPTIONS,
+  PGPORT, PGDATABASE y Redis distinto; CLI y Nest ignoraron
+  esos valores y no se consultó una base equivocada.
+- E2E final: identidad real verificada antes de migrar, 48
+  migraciones, 4/4 Nest E2E (8.68 s), seed dos veces (incluye
+  reemplazo de institución sintética), **61/61 Playwright
+  (3.2 min)** con Redis y PostgreSQL locales. Se retiraron
+  .env sintético y config temporal, sin subir reportes generados.
+  Permanece warning botón anidado; CI #115 confirma 39 errores
+  y 55 avisos de lint frontend, no tocados. NO-GO.
+
+### Siguiente P0 frontend (intercalar seguridad y UX funcional)
+
+Corregir warning comprobado de hidratación y accesibilidad:
+`app/(dashboard)/estudiante/gestion-academica/page.tsx`,
+StudentSubjectCard (botón expandir contiene botón InfoTooltip)
+y copia idéntica InfoTooltip en `docente/gestion-academica/page.tsx`.
+Reproducir interfaz real en fixture, teclado y móvil; separar
+controles nativos sin anidar botones, compartir componente
+accesible (focus, hover, click, Escape, texto asociado y tamaño
+táctil), asegurar tooltip no recortado por overflow-hidden y
+que no despliegue la tarjeta al consultar ayuda. Validar
+aria-expanded/aria-controls, interacción teclado, 320/390/1440,
+sin regresiones de filtro de corte, nota/simulador.
+Luego Materiales (duplicación/lint y precedencia filtros); P0
+logout BFF/backend, refresh malformado y límites WS siguen
+pendientes. Investigación colegios 30 dic ya registrada ciclo 13.

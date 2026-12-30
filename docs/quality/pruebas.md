@@ -21,18 +21,24 @@ pnpm run build
 pnpm exec prisma validate
 ```
 
-Integración, con `DATABASE_URL` apuntando a una base de prueba vacía (en CI, `recedu_test`):
+Integración, desde el backend y con una base PostgreSQL **local desechable** creada expresamente (CI usa `recedu_test`):
 
 ```bash
-pnpm exec prisma migrate deploy
+export E2E_DATABASE=1
+export DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/recedu_test?schema=public
+export DATABASE_DIRECT_URL="$DATABASE_URL"
+export DATABASE_URL_TEST="$DATABASE_URL"
+pnpm run test:integration:migrate
 pnpm run test:integration
 ```
+
+Los procesos de prueba no cargan el .env local; exporta los valores de prueba explícitamente. Las tres URLs son obligatorias y deben apuntar al mismo host loopback, puerto, base descartable (`recedu_test` o `recedu_e2e`, con sufijo opcional) y esquema public. No se permiten túneles a bases reales, parámetros de conexión adicionales ni variables PG que redirijan el destino. Si se configura Redis, también debe ser una instancia desechable en loopback, con URL sin parámetros ni fragmentos; las pruebas Redis explícitas exigen esa URL. El comando de migración verifica la identidad real de PostgreSQL antes de migrar; Jest valida las URLs antes de cargar la suite y comprueba la conexión dentro de cada transacción de limpieza, antes de TRUNCATE. No ejecutar `prisma migrate deploy` directamente para este flujo de pruebas.
 
 No uses `--forceExit`. Si Jest no termina, hay un handle abierto.
 
 ## E2E desechable
 
-Hace falta PostgreSQL en loopback, base `recedu_e2e`, y `E2E_DATABASE=1`. El guardia `test/e2e/assert-e2e-database.ts` aborta si falta el flag, si el host no es loopback, si el nombre no es `recedu_e2e`, o si la URL menciona un proveedor remoto.
+Hace falta PostgreSQL en loopback, base `recedu_e2e`, y `E2E_DATABASE=1`. El guardia compartido aborta si faltan las URLs o la bandera, si el destino no es loopback, si el nombre no es `recedu_e2e` (sufijo desechable opcional), si las URLs difieren o si contienen parámetros que cambian el destino. Comprueba la conexión real antes de migrar y sembrar.
 
 ```bash
 export E2E_DATABASE=1

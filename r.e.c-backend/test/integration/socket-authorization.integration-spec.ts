@@ -6,6 +6,7 @@ import { Server } from 'socket.io';
 import { createServer } from 'node:http';
 import Redis from 'ioredis';
 import { createRecRedisAdapter } from '../../src/common/socket-io.adapter';
+import { assertDisposableRedisUrl } from '../helpers/disposable-redis';
 import { SocketAccessService } from '../../src/auth/socket-access.service';
 import request from 'supertest';
 import { App } from 'supertest/types';
@@ -374,14 +375,7 @@ describe('Socket.IO authorization (real transport)', () => {
   // it only with a disposable loopback Redis. No remote Redis is permitted.
   if (process.env.SOCKET_REDIS_TEST === '1') {
     it('validates local recipients on two Redis-connected nodes and during publisher loss', async () => {
-      const value = process.env.REDIS_URL;
-      if (!value) throw new Error('REDIS_URL local obligatoria');
-      const parsed = new URL(value);
-      if (
-        parsed.protocol !== 'redis:' ||
-        !['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
-      )
-        throw new Error('Redis debe ser local desechable');
+      const value = assertDisposableRedisUrl(process.env.REDIS_URL);
       const f = await fixture();
       const access = app.get(SocketAccessService);
       const servers: Server[] = [];

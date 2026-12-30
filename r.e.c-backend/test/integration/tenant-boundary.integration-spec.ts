@@ -3,7 +3,6 @@ import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../../src/app.module';
-import { cleanTestDb } from '../helpers/db-cleanup';
 import { prismaTestClient as prisma } from '../helpers/prisma-test-client';
 import * as bcrypt from 'bcryptjs';
 
@@ -74,8 +73,6 @@ describe('TenantBoundaryGuard integration', () => {
   });
 
   beforeEach(async () => {
-    await cleanTestDb(prisma);
-
     const runId = Date.now();
     tenantA = await createTenantWithProfesor(app, 'A', runId);
     tenantB = await createTenantWithProfesor(app, 'B', runId);

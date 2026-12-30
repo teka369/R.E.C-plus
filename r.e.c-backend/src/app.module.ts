@@ -60,6 +60,9 @@ async function redisThrottlerStorageOrUndefined(
 @Module({
   imports: [
     ConfigModule.forRoot({
+      // Tests must not inherit a developer's remote database/Redis/mail settings.
+      ignoreEnvFile:
+        process.env.NODE_ENV === 'test' || process.env.E2E_DATABASE === '1',
       isGlobal: true,
       validationSchema: Joi.object({
         JWT_SECRET: Joi.string().min(32).required(),

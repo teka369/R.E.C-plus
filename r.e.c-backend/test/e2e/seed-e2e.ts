@@ -1,6 +1,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { createPrismaClient } from '../../scripts/create-prisma-client';
+import { PrismaClient } from '@prisma/client';
+import { createPgAdapter } from '../../src/prisma/pg-adapter';
+import { assertPrismaDisposableConnection } from '../helpers/assert-prisma-disposable-connection';
+import { verifyDisposableConnections } from '../helpers/verify-disposable-connection';
 import * as bcrypt from 'bcryptjs';
 import { assertE2eDatabase } from './assert-e2e-database';
 
@@ -94,11 +97,18 @@ const fixture: E2eFixture = {
 };
 
 async function main() {
-  assertE2eDatabase();
-  const prisma = createPrismaClient();
+  const target = assertE2eDatabase();
+  await verifyDisposableConnections(target, [
+    process.env.DATABASE_URL!,
+    process.env.DATABASE_DIRECT_URL!,
+  ]);
+  const prisma = new PrismaClient({
+    adapter: createPgAdapter(process.env.DATABASE_URL!),
+  });
   const password = await bcrypt.hash(PASSWORD, 12);
 
   try {
+    await assertPrismaDisposableConnection(prisma, target);
     const existing = await prisma.institution.findUnique({
       where: { slug: SLUG },
       select: { id: true },

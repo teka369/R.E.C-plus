@@ -1,4 +1,7 @@
-import 'dotenv/config';
+// Preserve normal CLI dotenv behavior, but not for explicitly disposable
+// tests: .env must not introduce PGOPTIONS or a different destination after
+// the test preflight has checked the environment.
+if (process.env.E2E_DATABASE !== '1') require('dotenv/config');
 import { defineConfig, env } from 'prisma/config';
 
 // Prisma 7 no carga .env solo. Las migraciones usan la conexión directa

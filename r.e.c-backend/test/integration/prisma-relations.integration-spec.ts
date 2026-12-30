@@ -1,11 +1,6 @@
-import { cleanTestDb } from '../helpers/db-cleanup';
 import { prismaTestClient as prisma } from '../helpers/prisma-test-client';
 
 describe('Prisma Integration - relations, constraints, cascades, transactions', () => {
-  beforeEach(async () => {
-    await cleanTestDb(prisma);
-  });
-
   async function seedAcademicContext() {
     const institution = await prisma.institution.create({
       data: {
