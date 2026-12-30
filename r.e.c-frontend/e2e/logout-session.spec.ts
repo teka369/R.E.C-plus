@@ -72,6 +72,7 @@ test('P0 BFF logout: no revive sucesor si logout compite con refresh', async ({
     ).status(),
   ).toBe(401);
   expect((await context.request.post('/api/auth/refresh')).status()).toBe(401);
+  expect((await context.request.get('/api/rec/users/me')).status()).toBe(401);
 });
 
 test('P0 BFF logout: revisión de otra cuenta no borra ni revoca la sesión nueva', async ({

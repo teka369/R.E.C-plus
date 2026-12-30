@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { verifyAccessToken } from "@/lib/server/verify-access-token";
+import { verifyAccessToken, assertRefreshMatchesAccess, hasConflictingSessionTokens } from "@/lib/server/verify-access-token";
 import { clearSessionCookies, setSessionCookies, sessionRevision } from "@/lib/server/session-cookies";
 import { getUpstreamBaseUrl } from "@/lib/server/upstream";
 import { applyRateLimitVisitorCookie, buildRateLimitForwardHeaders } from "@/lib/server/rate-limit-forward";
@@ -48,6 +48,11 @@ export async function POST(req: Request) {
 
     const res = NextResponse.json({ ok: true }, { headers: { "Cache-Control": "no-store" } });
     const refreshToken = typeof body?.refreshToken === "string" ? body.refreshToken.trim() : "";
+    if (refreshToken) {
+      try { assertRefreshMatchesAccess(refreshToken, verified); } catch {
+        return NextResponse.json({ ok: false, message: "Los tokens no pertenecen a la misma sesión" }, { status: 401, headers: { "Cache-Control": "no-store" } });
+      }
+    }
     const revision = setSessionCookies(res, verified, token, refreshToken || undefined);
     res.headers.set("X-Rec-Session-Revision", revision);
     return res;
@@ -71,21 +76,48 @@ export async function DELETE(req: NextRequest) {
   const refreshToken = store.get("rec_refresh")?.value;
   const { headers: rlHeaders, setVisitorCookie } = buildRateLimitForwardHeaders(req, store);
   let revocation: "confirmed" | "not-needed" | "invalid" | "unconfirmed" = "not-needed";
-  if (refreshToken) {
+  const signal = AbortSignal.timeout(8_000);
+  const access = store.get("rec_token")?.value;
+  const conflicting = refreshToken ? hasConflictingSessionTokens(access, refreshToken) : false;
+  if (conflicting) revocation = "invalid"; // never revoke the unrelated refresh family
+  if (refreshToken && !conflicting) {
     try {
       const upstream = await fetch(`${getUpstreamBaseUrl()}/auth/logout`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...rlHeaders },
         body: JSON.stringify({ refresh_token: refreshToken }),
         cache: "no-store",
-        signal: AbortSignal.timeout(8_000),
+        signal,
       });
-      // Invalid/expired refresh credentials already cannot refresh as-is.
-      // For a temporary failure report local logout only, not server revocation.
       revocation = upstream.ok ? "confirmed" :
         upstream.status === 401 || upstream.status === 400 ? "invalid" : "unconfirmed";
     } catch {
       revocation = "unconfirmed";
+    }
+  }
+  // If only access was persisted (or the local refresh is malformed), the
+  // signed access credential can close its own family. Never close a user
+  // globally, and share the 8s deadline across both attempts.
+  if (revocation === "not-needed" || revocation === "invalid") {
+    if (access) {
+      const verified = await verifyAccessToken(access).catch(() => null);
+      if (verified?.sessionFamilyId) {
+        try {
+          const upstream = await fetch(`${getUpstreamBaseUrl()}/auth/logout-access`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${access}`, ...rlHeaders },
+            cache: "no-store",
+            signal,
+          });
+          const body = upstream.ok ? await upstream.json().catch(() => null) : null;
+          revocation = upstream.ok && body?.revoked === true ? "confirmed" :
+            upstream.status === 401 ? "invalid" : "unconfirmed";
+        } catch {
+          revocation = "unconfirmed";
+        }
+      } else if (conflicting) {
+        revocation = "unconfirmed";
+      }
     }
   }
   const ok = revocation !== "unconfirmed";

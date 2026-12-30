@@ -200,6 +200,62 @@ describe('Socket.IO authorization (real transport)', () => {
     expect((await open(fresh, '/recovery', f.recovery.id)).accepted).toBe(true);
   });
 
+  it('P0 logout revokes existing app/recovery sockets but preserves another family of the same user', async () => {
+    const f = await fixture();
+    const postLogin = () =>
+      request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email: f.secretary.email, password });
+    const first = await postLogin();
+    const other = await postLogin();
+    expect([first.status, other.status]).toEqual([201, 201]);
+    const a = await open(first.body.access_token);
+    const chat = await open(
+      first.body.access_token,
+      '/recovery',
+      f.recovery.id,
+    );
+    const b = await open(other.body.access_token);
+    expect([a.accepted, chat.accepted, b.accepted]).toEqual([true, true, true]);
+    const aEvent = jest.fn(),
+      bEvent = jest.fn();
+    a.socket.on('notification:new', aEvent);
+    b.socket.on('notification:new', bEvent);
+    const gateway = app.get(AppGatewayService);
+    await gateway.emitToUser(f.secretary.id, 'notification:new', {
+      title: 'before',
+    });
+    await delay(150);
+    expect([aEvent.mock.calls.length, bEvent.mock.calls.length]).toEqual([
+      1, 1,
+    ]);
+    aEvent.mockClear();
+    bEvent.mockClear();
+    const revoked = await request(app.getHttpServer())
+      .post('/auth/logout')
+      .send({ refresh_token: first.body.refresh_token });
+    expect(revoked.status).toBe(201);
+    chat.socket.emit('sendMessage', {
+      requestId: f.recovery.id,
+      body: 'stale logout',
+    });
+    await gateway.emitToUser(f.secretary.id, 'notification:new', {
+      title: 'after',
+    });
+    await delay(300);
+    expect(aEvent).not.toHaveBeenCalled();
+    expect(bEvent).toHaveBeenCalledTimes(1);
+    expect(a.socket.connected).toBe(false);
+    expect(chat.socket.connected).toBe(false);
+    expect(b.socket.connected).toBe(true);
+    expect(
+      await prisma.recoveryMessage.count({
+        where: { requestId: f.recovery.id },
+      }),
+    ).toBe(0);
+    expect((await open(first.body.access_token)).accepted).toBe(false);
+  });
+
   it('rejects signed tokens with wrong issuer or audience', async () => {
     const f = await fixture();
     const jwt = app.get(JwtService);

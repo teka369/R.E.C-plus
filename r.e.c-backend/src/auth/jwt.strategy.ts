@@ -6,6 +6,7 @@ import type { Request } from 'express';
 import { extractAccessTokenFromRequest } from './jwt-from-request.util';
 import { UserRole } from '../users/dto/user-role.enum';
 import { AccessIdentityService } from './access-identity.service';
+import { isSessionFamilyId } from './session-family.util';
 
 type JwtPayload = {
   sub: number;
@@ -13,6 +14,9 @@ type JwtPayload = {
   email: string;
   institutionId?: number | null;
   institutionAuthVersion?: number;
+  sessionFamilyId?: string;
+  exp?: number;
+  type?: string;
 };
 
 @Injectable()
@@ -39,8 +43,17 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: JwtPayload) {
-    if (!payload.sub) {
-      throw new UnauthorizedException('JWT mal formado: falta sub (userId)');
+    if (
+      !Number.isSafeInteger(payload.sub) ||
+      payload.sub <= 0 ||
+      !Object.values(UserRole).includes(payload.role) ||
+      typeof payload.exp !== 'number' ||
+      !Number.isFinite(payload.exp) ||
+      payload.type === 'refresh' ||
+      (payload.sessionFamilyId !== undefined &&
+        !isSessionFamilyId(payload.sessionFamilyId))
+    ) {
+      throw new UnauthorizedException('Token de acceso inválido');
     }
 
     const identity = {
@@ -48,10 +61,15 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       role: payload.role,
       institutionId: payload.institutionId ?? null,
       institutionAuthVersion: payload.institutionAuthVersion,
+      sessionFamilyId: payload.sessionFamilyId,
+      expiresAt: payload.exp * 1000,
     };
-    // Keep historical fixture bypass isolated to Passport's test path.
-    // Socket middleware never uses that bypass.
-    if (process.env.NODE_ENV !== 'test') {
+    // Historical manually signed fixture tokens have no family. All real
+    // issued tokens are checked even in test mode; Socket.IO never bypasses.
+    if (
+      process.env.NODE_ENV !== 'test' ||
+      identity.sessionFamilyId !== undefined
+    ) {
       await this.identities.assertCurrent(identity);
     }
 

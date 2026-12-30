@@ -23,6 +23,7 @@ import {
   hashRefreshToken,
   matchesRefreshToken,
 } from './refresh-token-hash.util';
+import { isSessionFamilyId, sameSessionFamily } from './session-family.util';
 
 type AuthInstitution = {
   id: number;
@@ -63,6 +64,7 @@ type TokenPayload = {
   email: string;
   institutionId: number | null;
   institutionAuthVersion?: number;
+  sessionFamilyId: string;
   mustChangePassword?: boolean;
 };
 
@@ -70,6 +72,7 @@ type RefreshPayload = {
   sub: number;
   type: 'refresh';
   jti: string;
+  sessionFamilyId?: string;
 };
 
 type DecodedWithExp = {
@@ -134,7 +137,10 @@ export class AuthService {
     });
   }
 
-  private async createRefreshSession(userId: number): Promise<{
+  private async createRefreshSession(
+    userId: number,
+    familyId: string,
+  ): Promise<{
     refreshToken: string;
     jti: string;
     expiresAt: Date;
@@ -142,7 +148,7 @@ export class AuthService {
   }> {
     const jti = randomUUID();
     const refreshToken = await this.jwt.signAsync(
-      { sub: userId, type: 'refresh', jti },
+      { sub: userId, type: 'refresh', jti, sessionFamilyId: familyId },
       {
         secret: this.getRefreshSecret(),
         expiresIn: this.getRefreshExpiresIn() as StringValue,
@@ -184,21 +190,25 @@ export class AuthService {
 
   private async issueTokensForUser(
     user: AuthUser,
-    previousSessionId?: number,
+    previousSession?: { id: number; familyId: string | null },
   ): Promise<{
     response: AuthTokensResponse;
     sessionId: number;
   }> {
+    // Legacy refresh rows acquire a family on first rotation; a new login
+    // always receives its own family, independent of other devices.
+    const familyId = previousSession?.familyId ?? randomUUID();
     const accessPayload: TokenPayload = {
       sub: user.id,
       role: user.role,
       email: user.email,
       institutionId: user.institutionId ?? null,
       institutionAuthVersion: user.institution?.authVersion,
+      sessionFamilyId: familyId,
       mustChangePassword: user.mustChangePassword === true,
     };
     const accessToken = await this.issueAccessToken(accessPayload);
-    const refreshSession = await this.createRefreshSession(user.id);
+    const refreshSession = await this.createRefreshSession(user.id, familyId);
 
     // Hashing and signing are outside the lock. Check the authenticated
     // snapshot again before writing anything; serialize session issuance
@@ -251,17 +261,19 @@ export class AuthService {
             userId: user.id,
             jti: refreshSession.jti,
             tokenHash: refreshSession.tokenHash,
+            familyId,
             expiresAt: refreshSession.expiresAt,
           },
         });
 
         // Single-use refresh token. If another request or revocation won,
         // roll back the successor instead of leaving a live orphan session.
-        if (previousSessionId !== undefined) {
+        if (previousSession) {
           const now = new Date();
           const consumed = await tx.authSession.updateMany({
             where: {
-              id: previousSessionId,
+              id: previousSession.id,
+              familyId: previousSession.familyId ?? null,
               userId: user.id,
               revokedAt: null,
               expiresAt: { gt: now },
@@ -360,13 +372,20 @@ export class AuthService {
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
         payload.jti,
       ) ||
+      (payload.sessionFamilyId !== undefined &&
+        !isSessionFamilyId(payload.sessionFamilyId)) ||
       typeof payload.exp !== 'number' ||
       !Number.isSafeInteger(payload.exp) ||
       payload.exp <= Math.floor(Date.now() / 1000)
     ) {
       throw new UnauthorizedException('Token de refresh inválido o expirado');
     }
-    return { sub: payload.sub, type: 'refresh', jti: payload.jti };
+    return {
+      sub: payload.sub,
+      type: 'refresh',
+      jti: payload.jti,
+      sessionFamilyId: payload.sessionFamilyId,
+    };
   }
 
   async refresh(refreshToken: string): Promise<AuthTokensResponse> {
@@ -378,7 +397,10 @@ export class AuthService {
     if (!session) {
       throw new UnauthorizedException('Sesión inválida');
     }
-    if (session.userId !== payload.sub) {
+    if (
+      session.userId !== payload.sub ||
+      !sameSessionFamily(session.familyId, payload.sessionFamilyId)
+    ) {
       throw new UnauthorizedException('Sesión inválida');
     }
     if (session.revokedAt) {
@@ -420,7 +442,10 @@ export class AuthService {
       throw new UnauthorizedException('La institución está inactiva');
     }
 
-    const issued = await this.issueTokensForUser(user, session.id);
+    const issued = await this.issueTokensForUser(user, {
+      id: session.id,
+      familyId: session.familyId,
+    });
 
     return issued.response;
   }
@@ -429,40 +454,67 @@ export class AuthService {
     const payload = await this.verifyRefreshToken(refreshToken);
     const session = await this.prisma.authSession.findUnique({
       where: { jti: payload.jti },
-      select: { id: true, userId: true, tokenHash: true },
+      select: { id: true, userId: true, tokenHash: true, familyId: true },
     });
     // A valid signed token for an already removed session is idempotent.
     if (!session) return;
     if (
       session.userId !== payload.sub ||
+      !sameSessionFamily(session.familyId, payload.sessionFamilyId) ||
       !(await matchesRefreshToken(refreshToken, session.tokenHash))
     ) {
       throw new UnauthorizedException('Sesión inválida');
     }
 
-    // Same lock order as issuance: user row before AuthSession writes.
-    // A refresh that won the lock already linked its successor; a refresh
-    // that loses the lock fails the revokedAt compare-and-set. Traverse
-    // only the forward rotation chain, never another device or another user.
+    await this.revokeFamily(payload.sub, session.familyId, session.id);
+  }
+
+  /** Access-only browser sessions can still close their own verified family. */
+  async logoutAccess(
+    userId: number,
+    familyId: string | undefined,
+  ): Promise<boolean> {
+    if (!isSessionFamilyId(familyId)) return false; // legacy access cannot identify a device
+    await this.revokeFamily(userId, familyId);
+    return true;
+  }
+
+  private async revokeFamily(
+    userId: number,
+    familyId: string | null,
+    legacyRootId?: number,
+  ): Promise<void> {
+    // Serialize with issuance: user row before session writes.
     await this.prisma.$transaction(
       async (tx) => {
         const [owner] = await tx.$queryRaw<
           { id: number }[]
         >`SELECT id FROM "User"
-        WHERE id = ${payload.sub} FOR NO KEY UPDATE`;
+          WHERE id = ${userId} FOR NO KEY UPDATE`;
         if (!owner) return;
+        if (familyId) {
+          // Indexed lookup, no recursive chain scan for new tokens.
+          await tx.authSession.updateMany({
+            where: { userId, familyId, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+          return;
+        }
+        if (legacyRootId === undefined) return;
+        // Legacy tokens still revoke descendants, including the first
+        // successor that was assigned a family after this migration.
         await tx.$executeRaw`
-        WITH RECURSIVE chain(id, "replacedById") AS (
-          SELECT id, "replacedById" FROM "AuthSession"
-          WHERE id = ${session.id} AND "userId" = ${payload.sub}
-          UNION
-          SELECT next.id, next."replacedById"
-          FROM "AuthSession" next JOIN chain ON next.id = chain."replacedById"
-          WHERE next."userId" = ${payload.sub}
-        )
-        UPDATE "AuthSession" SET "revokedAt" = NOW(), "updatedAt" = NOW()
-        WHERE "userId" = ${payload.sub} AND "revokedAt" IS NULL
-          AND id IN (SELECT id FROM chain)`;
+          WITH RECURSIVE chain(id, "replacedById") AS (
+            SELECT id, "replacedById" FROM "AuthSession"
+            WHERE id = ${legacyRootId} AND "userId" = ${userId}
+            UNION
+            SELECT next.id, next."replacedById"
+            FROM "AuthSession" next JOIN chain ON next.id = chain."replacedById"
+            WHERE next."userId" = ${userId}
+          )
+          UPDATE "AuthSession" SET "revokedAt" = NOW(), "updatedAt" = NOW()
+          WHERE "userId" = ${userId} AND "revokedAt" IS NULL
+            AND id IN (SELECT id FROM chain)`;
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );

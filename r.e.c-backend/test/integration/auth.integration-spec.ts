@@ -6,6 +6,8 @@ import { AppModule } from '../../src/app.module';
 import { prismaTestClient as prisma } from '../helpers/prisma-test-client';
 import * as bcrypt from 'bcryptjs';
 import { JwtService } from '@nestjs/jwt';
+import { randomUUID } from 'node:crypto';
+import { hashRefreshToken } from '../../src/auth/refresh-token-hash.util';
 
 const TEST_PASSWORD = 'Test1234!';
 const HASHED_PASSWORD = bcrypt.hashSync(TEST_PASSWORD, 10);
@@ -202,6 +204,163 @@ describe('Auth integration', () => {
       );
     });
 
+    it('P0 access: logout rechaza inmediatamente access JWT anterior y renovado sin cerrar otro dispositivo', async () => {
+      const { user } = await createAuthTestData();
+      const first = await login(user.email);
+      const other = await login(user.email);
+      const rotate = await request(app!.getHttpServer())
+        .post('/auth/refresh')
+        .send({ refresh_token: first.refresh_token });
+      expect(rotate.status).toBe(201);
+      const jwt = app!.get(JwtService);
+      const family = (token: string) =>
+        jwt.decode<{ sessionFamilyId?: string }>(token).sessionFamilyId;
+      expect(family(first.access_token)).toMatch(/^[0-9a-f-]{36}$/);
+      expect(family(first.refresh_token)).toBe(family(first.access_token));
+      expect(family(rotate.body.access_token)).toBe(family(first.access_token));
+      expect(family(rotate.body.refresh_token)).toBe(
+        family(first.access_token),
+      );
+      expect(family(other.access_token)).not.toBe(family(first.access_token));
+      expect((await me(first.access_token)).status).toBe(200);
+      expect((await me(rotate.body.access_token, true)).status).toBe(200);
+      expect((await me(other.access_token)).status).toBe(200);
+      const close = await request(app!.getHttpServer())
+        .post('/auth/logout')
+        .send({ refresh_token: first.refresh_token });
+      expect(close.status).toBe(201);
+      expect((await me(first.access_token)).status).toBe(401);
+      expect((await me(rotate.body.access_token, true)).status).toBe(401);
+      expect((await me(other.access_token)).status).toBe(200);
+    });
+
+    it('P0 access: legacy refresh NULL adquiere familia y logout anterior revoca su sucesor', async () => {
+      const { user, institution } = await createAuthTestData();
+      const jwt = app!.get(JwtService);
+      const jti = randomUUID();
+      const legacyRefresh = await jwt.signAsync(
+        { sub: user.id, type: 'refresh', jti },
+        {
+          secret: process.env.JWT_REFRESH_SECRET,
+          expiresIn: 3600,
+        },
+      );
+      const legacyAccess = await jwt.signAsync(
+        {
+          sub: user.id,
+          role: user.role,
+          email: user.email,
+          institutionId: institution.id,
+        },
+        {
+          issuer: process.env.JWT_ISSUER,
+          audience: process.env.JWT_AUDIENCE,
+        },
+      );
+      await prisma.authSession.create({
+        data: {
+          userId: user.id,
+          jti,
+          tokenHash: hashRefreshToken(legacyRefresh),
+          expiresAt: new Date(Date.now() + 3600000),
+        },
+      });
+      expect(
+        (await prisma.authSession.findUniqueOrThrow({ where: { jti } }))
+          .familyId,
+      ).toBeNull();
+      expect((await me(legacyAccess)).status).toBe(200);
+      const rotated = await request(app!.getHttpServer())
+        .post('/auth/refresh')
+        .send({ refresh_token: legacyRefresh });
+      expect(rotated.status).toBe(201);
+      const newClaims = jwt.decode<{ sessionFamilyId: string }>(
+        rotated.body.access_token,
+      );
+      expect(newClaims.sessionFamilyId).toMatch(/^[0-9a-f-]{36}$/);
+      expect((await me(rotated.body.access_token)).status).toBe(200);
+      expect(
+        (
+          await request(app!.getHttpServer())
+            .post('/auth/logout')
+            .send({ refresh_token: legacyRefresh })
+        ).status,
+      ).toBe(201);
+      expect((await me(rotated.body.access_token)).status).toBe(401);
+      // Explicit compatibility limit: an old access token without a family
+      // cannot be attributed to a device, and expires naturally.
+      expect((await me(legacyAccess)).status).toBe(200);
+      expect(await activeSessions(user.id)).toBe(0);
+    });
+
+    it('P0 access: logout con access solamente cierra esa familia (también super admin)', async () => {
+      const admin = await prisma.user.create({
+        data: {
+          nombres: 'Super',
+          apellidos: 'Familia',
+          email: 'family-admin@test.edu',
+          password: HASHED_PASSWORD,
+          mustChangePassword: true,
+          role: 'SUPER_ADMIN',
+        },
+      });
+      const first = await login(admin.email);
+      const other = await login(admin.email);
+      const close = await request(app!.getHttpServer())
+        .post('/auth/logout-access')
+        .set('Authorization', `Bearer ${first.access_token}`);
+      expect(close.status).toBe(201);
+      expect(close.body).toEqual({ success: true, revoked: true });
+      expect((await me(first.access_token)).status).toBe(401);
+      expect(
+        (
+          await request(app!.getHttpServer())
+            .post('/auth/refresh')
+            .send({ refresh_token: first.refresh_token })
+        ).status,
+      ).toBe(401);
+      expect((await me(other.access_token)).status).toBe(200);
+      expect(await activeSessions(admin.id)).toBe(1);
+    });
+
+    it('P0 access: familia ajena o malformada firmada no autoriza la cuenta', async () => {
+      const { user, institution } = await createAuthTestData();
+      const jwt = app!.get(JwtService);
+      const own = await login(user.email);
+      const other = await prisma.user.create({
+        data: {
+          institutionId: institution.id,
+          nombres: 'Otro',
+          apellidos: 'Actor',
+          email: 'family-other@test.edu',
+          password: HASHED_PASSWORD,
+          role: 'PROFESOR',
+        },
+      });
+      const otherTokens = await login(other.email);
+      const otherFamily = jwt.decode<{ sessionFamilyId: string }>(
+        otherTokens.access_token,
+      ).sessionFamilyId;
+      for (const family of [otherFamily, randomUUID(), 'invalid', null]) {
+        const token = await jwt.signAsync(
+          {
+            sub: user.id,
+            role: user.role,
+            email: user.email,
+            institutionId: institution.id,
+            sessionFamilyId: family,
+          },
+          {
+            issuer: process.env.JWT_ISSUER,
+            audience: process.env.JWT_AUDIENCE,
+          },
+        );
+        expect((await me(token)).status).toBe(401);
+      }
+      expect((await me(own.access_token)).status).toBe(200);
+      expect((await me(otherTokens.access_token)).status).toBe(200);
+    });
+
     it('P0 logout: revoca el sucesor de un refresh anterior, sin cerrar otros dispositivos', async () => {
       const { user } = await createAuthTestData();
       const first = await login(user.email);
@@ -231,7 +390,9 @@ describe('Auth integration', () => {
       const { user } = await createAuthTestData();
       const initial = await login(user.email);
       const jwt = app!.get(JwtService);
-      const decoded = jwt.decode<{ jti: string }>(initial.refresh_token);
+      const decoded = jwt.decode<{ jti: string; sessionFamilyId: string }>(
+        initial.refresh_token,
+      );
       const row = await prisma.authSession.findUniqueOrThrow({
         where: { jti: decoded.jti },
       });
@@ -239,7 +400,12 @@ describe('Auth integration', () => {
       // Different, correctly signed token with same identity/JTI must not
       // authorize a newly issued session (bcrypt truncates JWT at 72 bytes).
       const substituted = await jwt.signAsync(
-        { sub: user.id, type: 'refresh', jti: decoded.jti },
+        {
+          sub: user.id,
+          type: 'refresh',
+          jti: decoded.jti,
+          sessionFamilyId: decoded.sessionFamilyId,
+        },
         {
           secret: process.env.JWT_REFRESH_SECRET,
           expiresIn: 120,

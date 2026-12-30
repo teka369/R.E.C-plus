@@ -5,7 +5,7 @@ import {
   applyRateLimitVisitorCookie,
   buildRateLimitForwardHeaders,
 } from "@/lib/server/rate-limit-forward";
-import { verifyAccessToken } from "@/lib/server/verify-access-token";
+import { verifyAccessToken, assertRefreshMatchesAccess, hasConflictingSessionTokens } from "@/lib/server/verify-access-token";
 import { setSessionCookies, sessionRevision } from "@/lib/server/session-cookies";
 
 /**
@@ -25,6 +25,13 @@ export async function POST(req: NextRequest) {
       { ok: false, message: "No hay refresh token" },
       { status: 401 },
     );
+    applyRateLimitVisitorCookie(res, setVisitorCookie);
+    return res;
+  }
+
+  if (hasConflictingSessionTokens(store.get("rec_token")?.value, refreshToken)) {
+    const res = NextResponse.json({ ok: false, message: "Las credenciales pertenecen a sesiones distintas" },
+      { status: 401, headers: { "Cache-Control": "no-store" } });
     applyRateLimitVisitorCookie(res, setVisitorCookie);
     return res;
   }
@@ -95,6 +102,7 @@ export async function POST(req: NextRequest) {
   let verified;
   try {
     verified = await verifyAccessToken(newAccessToken);
+    assertRefreshMatchesAccess(newRefreshToken, verified);
   } catch {
     const res = NextResponse.json(
       { ok: false, message: "El nuevo token no es válido" },

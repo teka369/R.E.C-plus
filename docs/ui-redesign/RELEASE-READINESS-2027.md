@@ -1851,3 +1851,151 @@ de fallos como artefacto temporal. next-env.d.ts conservado.
   Next y Nest, Prisma validate: exit 0. NO-GO hasta resolver
   revocación access y otros P0/ESLint. Sin merge, producción,
   actualización indiscriminada ni acceso a datos reales.
+
+## 2026-12-30 06:23 COT — Ciclo 19, vincular access a familia de sesión
+
+CI #120 (5a322ca, run 52733198709) verificó 658 unitarias,
+173 integración, 2 Redis, 4 Nest, 81 Playwright, build y guards;
+único job rojo: ESLint frontend 37 errores / 46 avisos previos.
+
+### Baseline y solución
+
+- Reproducción real antes de modificar: tras logout, el access
+  anterior aún devolvía 200 en /users/me, esperado 401. BFF
+  POST /api/auth/session aceptaba access de estudiante y refresh
+  de docente (200 en vez de 401), potencial cambio de identidad
+  en la siguiente renovación.
+- Esquema Prisma: migración aditiva 20261230112300_auth_session_family
+  añade familyId UUID nullable y un índice compuesto por familia,
+  usuario, revocación y vencimiento. Los registros anteriores no
+  se borran ni se rellenan artificialmente. Se aplicó sobre las
+  bases desechables ya migradas por el baseline.
+- Login genera un UUID de familia por dispositivo/sesión, distinto
+  del JTI rotatorio. Access y refresh incluyen sessionFamilyId;
+  la rotación conserva la familia a través del CAS transaccional,
+  con familia esperada en el WHERE. Refresh verifica que la claim
+  firmada concuerde con la fila. Sesiones anteriores con familyId
+  NULL adquieren nueva familia en primera renovación; el logout
+  del refresh antiguo sigue recorriendo la cadena heredada.
+- Logout usa UPDATE parametrizado e indexado por userId/familyId
+  (bajo mismo lock User que emisión), sin recorrer cadena en
+  nuevas sesiones; conserva CTE solo para legado. POST
+  /auth/logout-access con JwtAuthGuard permite revocar una
+  familia cuando el browser tiene únicamente access, incluso
+  con contraseña temporal. No recibe un identificador arbitrario
+  de otro usuario/dispositivo. No revocación global por logout.
+- Passport y Socket.IO usan AccessIdentityService: consulta
+  fresca del actor y una condición EXISTS relacional de sesión
+  viva (revokedAt NULL, expiresAt futuro) en HTTP/paquete
+  entrante; Socket.IO saliente agrupa IDs de usuarios y familias
+  diferentes en lotes <=500, compara familia + propietario y
+  caducidad, no por pestaña/socket ni cache positiva. Rechaza
+  claims de familia inválidas. Se mantiene el bypass histórico
+  de fixtures de Passport solo para tokens manuales sin familia
+  y NODE_ENV=test; todo JWT realmente emitido se valida incluso
+  durante E2E. Socket.IO no tiene bypass.
+- Access antiguo sigue válido durante una renovación de su
+  propia familia, de modo que no interrumpe peticiones en curso.
+  Una vez confirmado logout, los access aún no expirados de
+  esa familia dejan de autorizar nuevas peticiones/handshakes,
+  paquetes y entregas. No afecta otra sesión del mismo usuario,
+  incluyendo super admin. Un socket inactivo queda desconectado
+  en su siguiente evento/entrega, no afirmar desconexión global
+  instantánea ni cancelar operaciones ya autorizadas en vuelo.
+- BFF verifica firma/HS256/exp/rol del access y issuer/audience
+  cuando configurados. Compara sub y familia de refresh con
+  access en POST session y respuesta de renovación; decodificar
+  refresh solo veta una pareja incoherente, jamás autentica el
+  refresh en Next (Nest mantiene su secreto y verificación).
+  BFF DELETE tiene fallback logout-access solo con access
+  firmado de familia válida, incluyendo refresh inválido.
+  Comparte timeout global de 8s; cookies locales se eliminan
+  aun ante fallo upstream con revocación no confirmada.
+- Compatibilidad explícita: access legacy sin familia no puede
+  atribuirse a dispositivo, sigue teniendo su vigencia normal
+  hasta exp; a partir de login/refresh nuevo se garantiza la
+  comprobación de familia. No mezclar nodos viejos/nuevos al
+  desplegar; rollback al código viejo perdería revocación de
+  access y los hashes nuevos de ciclo 18 serían incompatibles.
+  Migración nullable no rompe lecturas previas; rollback requiere
+  plan de reautenticación y nunca borrar filas de producción.
+
+### Rendimiento y pruebas iniciales
+
+- Microbenchmark SQL PostgreSQL 15 desechable con 50.000 filas
+  sintéticas, 10.000 familias de cinco rotaciones: lookup exacto
+  de familia viva utilizó Index Only Scan de índice nuevo
+  (0.092 ms, 6 bloques hit). Lote de 500: bitmap del índice
+  de revocación existente (1.982 ms, 214 bloques hit, 500 filas).
+  Segunda corrida 0.060/3.919 ms. Se probó orden alternativo
+  familyId/revokedAt/expiresAt/userId: 0.082/6.758 ms con índice
+  recién creado (lecturas frías); no evidencia suficiente para
+  sustituir el orden probado o añadir otro índice redundante.
+  Son tiempos de consulta aislada, no p95 de API ni carga real.
+  Datos sintéticos en transacción revertida; nada en producción.
+- 661/661 unitarias (+3) incluyendo 501 familias de un usuario,
+  dedupe de tabs, titular ajeno, expiración y consulta indexable.
+  33/33 integración dirigida Auth + Socket.IO, transportes
+  reales y dos nodos Redis. 19/19 Playwright dirigido
+  (familias/logout/renew/socket-expiry), 4/4 Nest E2E.
+  Incluye access-only, cuenta ajena, dos familias del mismo
+  usuario, revocación de token anterior y nuevo tras refresh,
+  legado NULL migrado, super admin y socket activo.
+- Pendientes próximos P0: cambio de cuenta mientras hay
+  peticiones Axios pendientes: el interceptor actual no lleva
+  revisión de la sesión original al reintentar, podría usar
+  cookies de otra sesión. Diseñar fence de familia en BFF/API
+  y cliente, sin un GET adicional por cada solicitud; eventos
+  de logout/identity change en tabs cooperantes sin transportar
+  JWT y no exponer UI cacheada. También cambios de rol/
+  contraseña, retención de sesiones viejas, GET session local
+  inspecciona cookies pero no es prueba de autorización server.
+  Alternar con Materiales, lints, funcionalidad escolar y marca
+  3D para mantener todas las prioridades acumuladas activas.
+- Inspección P0 siguiente: UsersService.update cambia role/
+  institutionId/email dentro de transacción (lock User) pero
+  no revoca authSession; cambiar contraseña propia/administrativa
+  usa user.update directo, sin CAS de contraseña anterior ni
+  revocación. Por ello se debe reproducir acceso/refresh tras
+  cambio y al volver a rol anterior (y eventual restore).
+  Revisar autorización de cambio administrativo bajo mismo
+  lock de tenant/usuario y UX de reautenticación cuando se
+  revocan sesiones. Priorizar esto y el fence de cambio de
+  cuenta, sin introducir proceso de producción todavía.
+
+### Defensa adicional de cookies heredadas y verificación
+
+Después de la primera suite full 85/85 (4.9 min), se añade
+un caso para parejas de cookies conflictivas que ya podían
+existir antes de este cambio. El BFF rechaza refresh de una
+familia/cuenta distinta *antes* de llamar a Nest (401, no
+borra cookies del ganador). DELETE no envía el refresh ajeno;
+usa únicamente el access firmado de la familia mostrada para
+revocar esa sesión, o avisa que no confirmó la revocación si
+no tiene credencial válida. La comprobación de decodificación
+no autenticada solo sirve para vetar, no para autorizar.
+Prueba real: refresh ajeno permanece sin rotar y puede
+renovarse después; access original deja de funcionar. Suite
+dirigida final 19/19 (45.9 s), sin el test de socket de 22 s
+que sí estaba en la dirigida anterior y en la suite completa.
+
+Backend: full **178/178** integración (+5) con PostgreSQL y
+Redis reales, Redis 2/2, Nest 4/4 y unitarias 661/661.
+Prueba dirigida super admin con mustChangePassword=true:
+logout-access permitido y otra sesión intacta. Prisma
+migración fresca probada además de upgrade sobre DB baseline.
+ESLint backend 0; frontend 37/46 previos.
+
+Full browser repetido con el código final y fixture recién
+sembrado: **86/86** (4.2 min), Chromium local alternativo,
+5 tests nuevos desde ciclo 18. CI mantiene su navegador y
+configuración oficial. Snapshot anterior 85/85 antes de la
+defensa adicional. /users/me y WebSocket prueban rechazo
+real de access familiar incluso si se reinstala cookie;
+GET session no sustituye autorización de Nest.
+TypeScript final, build Next/Nest y Prisma validate exit 0.
+ESLint sigue con los 37 errores / 46 avisos de fuente previos;
+no ocultar reglas. NO-GO hasta cerrar vida de sesión en cambios
+de cuenta/rol/contraseña y demás P0. Todos los experimentos
+fueron desechables. No se hizo merge, deploy, force-push,
+cambio de dependencias ni escritura en producción.

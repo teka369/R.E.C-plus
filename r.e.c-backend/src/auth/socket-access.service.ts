@@ -6,6 +6,7 @@ import type { DefaultEventsMap, Namespace, Socket } from 'socket.io';
 import { PrismaService } from '../prisma/prisma.service';
 import { UserRole } from '../users/dto/user-role.enum';
 import { getRecTokenFromHandshakeCookie } from '../common/ws-handshake.util';
+import { isSessionFamilyId } from './session-family.util';
 import {
   AccessIdentityService,
   type AccessIdentity,
@@ -38,6 +39,7 @@ type SocketPayload = {
   role?: UserRole;
   institutionId?: number | null;
   institutionAuthVersion?: number;
+  sessionFamilyId?: string;
   exp?: number;
   type?: string;
 };
@@ -100,7 +102,9 @@ export class SocketAccessService {
       !Object.values(UserRole).includes(payload.role) ||
       typeof payload.exp !== 'number' ||
       !Number.isFinite(payload.exp) ||
-      payload.type === 'refresh'
+      payload.type === 'refresh' ||
+      (payload.sessionFamilyId !== undefined &&
+        !isSessionFamilyId(payload.sessionFamilyId))
     )
       throw new Error('Sesión inválida');
     const actor: SocketActor = {
@@ -108,6 +112,7 @@ export class SocketAccessService {
       role: payload.role,
       institutionId: payload.institutionId ?? null,
       institutionAuthVersion: payload.institutionAuthVersion,
+      sessionFamilyId: payload.sessionFamilyId,
       expiresAt: payload.exp * 1000,
     };
     await this.identities.assertCurrent(actor);

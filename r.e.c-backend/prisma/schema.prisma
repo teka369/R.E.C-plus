@@ -182,6 +182,7 @@ model AuthSession {
   userId       Int
   jti          String       @unique
   tokenHash    String
+  familyId     String?      @db.Uuid
   expiresAt    DateTime
   revokedAt    DateTime?
   replacedById Int?
@@ -192,6 +193,7 @@ model AuthSession {
   previous     AuthSession[] @relation("AuthSessionRotation")
 
   @@index([userId, revokedAt, expiresAt])
+  @@index([familyId, userId, revokedAt, expiresAt])
 }
 
 model Institution {
