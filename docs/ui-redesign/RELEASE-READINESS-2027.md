@@ -1196,3 +1196,140 @@ Redis caído ni polling costoso; medir y distinguir protección
 handshake vs sesiones abiertas. También guard antes de TRUNCATE
 integración y logout BFF/backend, refresh malformado; intercalar
 refactor frontend Materiales y aviso de botón anidado.
+
+## 2026-12-30 01:23 COT — Ciclo 14, P0 autorización WebSocket y resiliencia Redis
+
+Base 0f734373511ce4bc40585eebfd828532993fbcc4; main
+3319d7bdb79add0dcc304a3772beaa035d2151fa. CI #114 confirmado:
+599 unitarias, 160 integración, 2 Redis, 4 Nest E2E y 60
+Playwright verdes; guards y lint backend verdes. Único job rojo
+lint frontend, 39 errores/55 avisos heredados.
+
+### Reproducción y decisión
+
+Los gateways /app y /recovery verificaban firma solamente al
+conectar; no issuer/audience, ni DB/epoch ni expiración en mensajes
+posteriores. Prueba de transporte real con Nest, PostgreSQL local,
+socket.io-client 4.8.4 (misma resolución ya existente en frontend,
+sólo nuevo devDependency backend; instalación frozen-lockfile y
+política de supply-chain verdes). **5/5 fallaban antes**:
+- JWT de colegio suspendido/reactivado aceptado en ambos namespaces.
+- JWT firmado con issuer incorrecto aceptado.
+- Usuario ya conectado recibió notificaciones privadas e
+  institucionales después de suspensión/reactivación.
+- Dos mensajes de recuperación de sesiones revocadas persistieron
+  realmente en la base (2 en vez de 0).
+- Una notificación llegó a socket con JWT expirado.
+
+No es sólo problema de conexión: bloquear handshake sin revisar
+entradas y salidas dejaría sesiones existentes con datos o permisos
+obsoletos. Tampoco es suficiente desconectar rooms por Redis al
+suspender: Redis puede fallar y un nodo perder el aviso.
+
+### Implementación
+
+- AccessIdentityService compartido por Passport HTTP y sockets:
+  identidad, rol, institución (incluido null), borrado lógico,
+  activa, epoch y expiración cuando aplica. No cache de permisos
+  ni dependencia de Redis al decidir acceso. Passport conserva
+  bypass histórico sólo para fixtures NODE_ENV=test (pendiente),
+  pero dependencia obligatoria y middleware socket siempre
+  valida DB, incluso en test. JWT HS256, issuer/audience y exp.
+- Middleware de namespace **antes** de aceptar conexión en
+  /app y /recovery. Verifica Origin permitido cuando está presente:
+  CORS HTTP no protege upgrades WebSocket. Cada packet entrante
+  vuelve a consultar DB. Solicitud recovery del namespace legacy
+  se autoriza también antes de aceptar. Rechazos desconectan
+  sólo namespace, no otros canales del mismo transporte.
+- Todas emisiones de notificaciones user/tenant y mensajes
+  recovery pasan por entrega autorizada; reemplaza broadcast
+  directo y elimina método emitToRecovery sin consumidores.
+  Revalida destinatarios locales por lotes de hasta 500 IDs
+  únicos (varias pestañas del mismo usuario comparten consulta),
+  sin consulta si room vacío. En recuperación revalida además
+  estudiante/docente vigente o Secretaría de la institución;
+  sale del room un participante reasignado. Sin polling de sockets,
+  sin fetchSockets RPC cross-node, sin N consultas por destinatario.
+- Redis serverSideEmit distribuye una orden de entrega a otros
+  servidores; cada uno consulta PostgreSQL y emite localmente.
+  Local también funciona si el publicador Redis no está listo.
+  No se emite broadcast inseguro si DB o Redis falla; entregas
+  son best-effort (notificaciones persistidas siguen consultables).
+  No almacenar token crudo en socket.data. Consultas batch añaden
+  lectura de identidad para emisiones: medir fanout real antes de
+  optimizar, no afirmar reducción de latencia p95 sin benchmark.
+- En prueba Redis real (dos nodos) se detectó además rechazo de
+  promesa no manejado al cortar publicador (ioredis publish con
+  adaptador que no espera la promesa). Fachada de publicación
+  explícita evita cola offline/reenvío de eventos, degrada a
+  notificación local validada, captura fallo entre ready/publish.
+  Suscriptor mantiene conexión y resuscripción. Adapter registra
+  clientes y cierra al terminar. No tocar Redis de producción.
+- Frontend toma cookie vigente en cada handshake/reconexión,
+  JWT ya no viaja en query URL; conserva compatibilidad de
+  recepción query legacy temporal (revisar clientes móviles
+  antes de retirarla). Reutiliza coordinación de refresh con
+  revisión de familia/usuario, un intento al rechazo auth,
+  sin bucle ni reintento con otro login. Server disconnect
+  requiere reconectar manualmente con credencial actual.
+  Recuperaciones vuelve a unirse al room cuando reconecta;
+  no permite enviar mensajes optimistas desconectado.
+- Fuentes técnicas oficiales, contrastadas con implementación:
+  https://socket.io/docs/v4/middlewares
+  https://socket.io/docs/v4/server-socket-instance
+  https://socket.io/docs/v4/redis-adapter/
+  https://socket.io/docs/v4/client-socket-instance
+  Redis es transporte, no fuente de autoridad. No publicar secretos
+  ni asumir Redis confiable sin ACL/red privada en preparación deploy.
+
+Límite explícito: socket ocioso puede quedar abierto tras suspensión
+hasta próximo packet/emisión; en ese punto pierde acceso y se
+desconecta. No afirmar desconexión instantánea ni cancelación de
+una operación que ya pasó autorización antes de una suspensión
+concurrente. No realtime garantizado durante caída de Redis:
+recuperar datos persistidos por API y revisar sincronización de
+mensajes tras desconexión. Probar redis restart completo y carga
+multinodo mayor más adelante; evitar versiones antiguas sirviendo
+tráfico durante transición del protocolo interno. No migración DB.
+
+### Verificación
+
+- Base: 5 fallos reproducidos en transporte real, 16.1 s.
+  Primera corrección 5/5, 13.4 s. Ampliada a 8 casos con
+  Origin, reasignación de docente y distribución Redis.
+- Suite final: **168/168 integración (11 suites, 339.8 s)**,
+  PostgreSQL 15.20 y Redis 7.4.7 locales, guardia E2E aplicada
+  a ambas URLs antes de migrar; SOCKET_REDIS_TEST=1 activa
+  prueba dos nodos. Prueba cluster evidencia: mismo evento
+  entregado a ambos nodos una vez, no a otro colegio; tokens
+  antiguos no reciben en ninguno y se desconectan; tras pérdida
+  del publicador sólo entrega local autorizada. No afirmar
+  prueba de caída/reinicio completo del servidor ni throughput
+  de producción. Redis contador existente 2/2 real, 4.65 s.
+- 602/602 unitarias (38 suites, 18.6 s; +3 prueban
+  invalidación, deduplicación tabs y 501 usuarios en 2 lotes),
+  lint backend código 0, build backend exit 0. 4/4 Nest E2E.
+- TypeScript frontend y ESLint en 4 archivos tocados exit 0.
+- Browser E2E nueva prueba (1/1, 50 s) verificó mediante
+  frames reales Socket.IO y notificación API real que un JWT
+  expirado desconecta, renueva y reconecta, sin token en URL
+  ni pérdida de sesión. Suite completa **61/61** (3.5 min,
+  Redis y PostgreSQL reales locales, fixture oficial).
+  Chromium alternativo/video off sólo QA local; CI conserva
+  Chromium oficial y ahora apunta sockets al backend loopback.
+  Permanece aviso de hidratación por botón anidado.
+- Build Next.js final exit 0; lint frontend completo (retirada
+  config temporal QA) conserva 39 errores/55 avisos, no se ocultó
+  ninguna regla. No se ha hecho merge ni despliegue. NO-GO.
+
+### Siguiente P0
+Guardia integración antes de TRUNCATE/migrate: exigir bandera
+explícita, loopback y nombre descartable recedu_test/recedu_e2e
+para TEST, runtime y direct idénticos, proteger igualmente CI,
+verificar contra URLs remotas/diferentes sin ejecutar borrados.
+Después resolver logout BFF→backend y refresh malformado,
+auditar límites WS por conexión/usuario, origin/token query
+legacy, flood de packets (middleware previo a handlers), cierre
+y reinicio completo Redis; comprobar historial de notificaciones
+y sincronización tras desconexión. Intercalar frontend P0
+(Materiales, StudentSubjectCard/InfoTooltip y lint restantes).

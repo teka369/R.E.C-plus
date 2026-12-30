@@ -71,7 +71,7 @@ export class MaterialsService extends TenantScopedService {
       const n = await this.prisma.notification.create({
         data: { userId, title, body, type },
       });
-      this.appGatewayService.emitToUser(userId, 'notification:new', n);
+      void this.appGatewayService.emitToUser(userId, 'notification:new', n);
       const tokens = await this.prisma.pushToken.findMany({
         where: { userId },
         select: { token: true },

@@ -144,7 +144,7 @@ export class AcademicService extends TenantScopedService {
       const n = await this.prisma.notification.create({
         data: { userId, title, body, type },
       });
-      this.appGatewayService.emitToUser(userId, 'notification:new', n);
+      void this.appGatewayService.emitToUser(userId, 'notification:new', n);
       const tokens = await this.prisma.pushToken.findMany({
         where: { userId },
         select: { token: true },
@@ -368,7 +368,7 @@ export class AcademicService extends TenantScopedService {
       },
     });
     try {
-      this.appGatewayService.emitToTenant(
+      void this.appGatewayService.emitToTenant(
         grade.institutionId,
         'notification:new',
         {
@@ -1187,7 +1187,7 @@ export class AcademicService extends TenantScopedService {
       },
     });
     try {
-      this.appGatewayService.emitToTenant(
+      void this.appGatewayService.emitToTenant(
         actor.institutionId ?? null,
         'notification:new',
         {
@@ -1258,7 +1258,7 @@ export class AcademicService extends TenantScopedService {
       },
     });
     try {
-      this.appGatewayService.emitToTenant(
+      void this.appGatewayService.emitToTenant(
         actor.institutionId ?? null,
         'notification:new',
         {

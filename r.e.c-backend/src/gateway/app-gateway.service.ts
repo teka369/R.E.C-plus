@@ -1,26 +1,23 @@
-import { Inject, Injectable, forwardRef } from '@nestjs/common';
-import { RecoveryService } from '../recovery/recovery.service';
-import type { Server } from 'socket.io';
+import { Injectable } from '@nestjs/common';
+import type { Namespace } from 'socket.io';
+import { SocketAccessService } from '../auth/socket-access.service';
 
 @Injectable()
 export class AppGatewayService {
-  private server: Server | null = null;
+  private server: Namespace | null = null;
 
-  constructor(
-    @Inject(forwardRef(() => RecoveryService))
-    private readonly recoveryService: RecoveryService,
-  ) {}
+  constructor(private readonly access: SocketAccessService) {}
 
-  setServer(server: Server) {
+  setServer(server: Namespace) {
     this.server = server;
   }
 
-  emitToUser(userId: number, event: string, data: unknown) {
+  async emitToUser(userId: number, event: string, data: unknown) {
     if (!this.server || !Number.isInteger(userId) || userId <= 0) return;
-    this.server.to(`user-${userId}`).emit(event, data);
+    await this.access.deliver(this.server, `user-${userId}`, event, data);
   }
 
-  emitToTenant(
+  async emitToTenant(
     institutionId: number | null | undefined,
     event: string,
     data: unknown,
@@ -30,32 +27,13 @@ export class AppGatewayService {
       institutionId == null ||
       !Number.isInteger(institutionId) ||
       institutionId <= 0
-    ) {
+    )
       return;
-    }
-    this.server.to(`tenant-${institutionId}`).emit(event, data);
-  }
-
-  emitToRecovery(
-    institutionId: number | null | undefined,
-    requestId: number,
-    event: string,
-    data: unknown,
-  ) {
-    if (
-      !this.server ||
-      institutionId == null ||
-      !Number.isInteger(institutionId) ||
-      institutionId <= 0 ||
-      !Number.isInteger(requestId) ||
-      requestId <= 0
-    ) {
-      return;
-    }
-    const room = this.recoveryService.buildRecoveryRoom(
-      institutionId,
-      requestId,
+    await this.access.deliver(
+      this.server,
+      `tenant-${institutionId}`,
+      event,
+      data,
     );
-    this.server.to(room).emit(event, data);
   }
 }

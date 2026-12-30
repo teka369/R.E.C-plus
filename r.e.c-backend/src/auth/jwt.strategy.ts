@@ -1,12 +1,11 @@
-import { Injectable, Optional, UnauthorizedException } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { Strategy } from 'passport-jwt';
 import type { Request } from 'express';
 import { extractAccessTokenFromRequest } from './jwt-from-request.util';
 import { UserRole } from '../users/dto/user-role.enum';
-import { PrismaService } from '../prisma/prisma.service';
-import { matchesInstitutionAuthVersion } from './institution-auth-version';
+import { AccessIdentityService } from './access-identity.service';
 
 type JwtPayload = {
   sub: number;
@@ -20,7 +19,7 @@ type JwtPayload = {
 export class JwtStrategy extends PassportStrategy(Strategy) {
   constructor(
     configService: ConfigService,
-    @Optional() private readonly prisma?: PrismaService,
+    private readonly identities: AccessIdentityService,
   ) {
     const secret = configService.get<string>('JWT_SECRET');
     if (!secret) {
@@ -41,56 +40,24 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
   async validate(payload: JwtPayload) {
     if (!payload.sub) {
-      throw new Error('JWT mal formado: falta sub (userId)');
+      throw new UnauthorizedException('JWT mal formado: falta sub (userId)');
     }
 
-    // Revalidación contra la base de datos cuando Prisma está disponible.
-    // Evita que tokens emitidos en el pasado mantengan permisos obsoletos
-    // (usuario desactivado/eliminado, institución desactivada, cambio de rol).
-    if (this.prisma && process.env.NODE_ENV !== 'test') {
-      const user = await this.prisma.user.findUnique({
-        where: { id: payload.sub },
-        select: { id: true, deletedAt: true, role: true, institutionId: true },
-      });
-      if (!user || user.deletedAt) {
-        throw new UnauthorizedException(
-          'Sesión inválida o usuario desactivado',
-        );
-      }
-      if (user.institutionId !== (payload.institutionId ?? null)) {
-        throw new UnauthorizedException('Contexto de institución obsoleto');
-      }
-      if (String(user.role) !== String(payload.role)) {
-        throw new UnauthorizedException(
-          'Rol obsoleto; vuelve a iniciar sesión',
-        );
-      }
-      // Verificar institución activa
-      if (user.institutionId) {
-        const inst = await this.prisma.institution.findUnique({
-          where: { id: user.institutionId },
-          select: { activa: true, authVersion: true },
-        });
-        if (!inst?.activa) {
-          throw new UnauthorizedException('Institución desactivada');
-        }
-        if (
-          !matchesInstitutionAuthVersion(
-            inst.authVersion,
-            payload.institutionAuthVersion,
-          )
-        ) {
-          throw new UnauthorizedException('Sesión institucional revocada');
-        }
-      }
+    const identity = {
+      userId: payload.sub,
+      role: payload.role,
+      institutionId: payload.institutionId ?? null,
+      institutionAuthVersion: payload.institutionAuthVersion,
+    };
+    // Keep historical fixture bypass isolated to Passport's test path.
+    // Socket middleware never uses that bypass.
+    if (process.env.NODE_ENV !== 'test') {
+      await this.identities.assertCurrent(identity);
     }
 
     return {
-      userId: payload.sub,
-      role: payload.role,
+      ...identity,
       email: payload.email,
-      institutionId: payload.institutionId ?? null,
-      institutionAuthVersion: payload.institutionAuthVersion,
     };
   }
 }

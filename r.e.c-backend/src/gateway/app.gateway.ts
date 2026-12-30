@@ -1,39 +1,22 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-argument */
 import {
   ConnectedSocket,
   MessageBody,
   OnGatewayConnection,
+  OnGatewayInit,
   OnGatewayDisconnect,
   SubscribeMessage,
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
 import { Inject, UsePipes, ValidationPipe, forwardRef } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
-import type { Server, Socket } from 'socket.io';
+import type { Namespace } from 'socket.io';
 import { RecoveryService } from '../recovery/recovery.service';
-import { UserRole } from '../users/dto/user-role.enum';
 import { AppGatewayService } from './app-gateway.service';
-import { getRecTokenFromHandshakeCookie } from '../common/ws-handshake.util';
-
-type JwtPayload = {
-  sub: number;
-  role: UserRole;
-  email: string;
-  institutionId?: number | null;
-};
-
-type WsUser = {
-  userId: number;
-  role: UserRole;
-  institutionId?: number | null;
-};
-
-type AppSocket = Socket & {
-  data: {
-    user?: WsUser;
-  };
-};
+import {
+  SocketAccessService,
+  type RecSocket,
+  type SocketActor,
+} from '../auth/socket-access.service';
 
 @WebSocketGateway({
   namespace: '/app',
@@ -56,73 +39,41 @@ type AppSocket = Socket & {
   }),
 )
 export class AppGateway
-  implements OnGatewayConnection<AppSocket>, OnGatewayDisconnect<AppSocket>
+  implements
+    OnGatewayInit,
+    OnGatewayConnection<RecSocket>,
+    OnGatewayDisconnect<RecSocket>
 {
   @WebSocketServer()
-  server!: Server;
+  server!: Namespace;
 
   constructor(
-    private readonly jwtService: JwtService,
+    private readonly access: SocketAccessService,
     @Inject(forwardRef(() => RecoveryService))
     private readonly recoveryService: RecoveryService,
     private readonly appGatewayService: AppGatewayService,
   ) {}
 
-  private getToken(client: AppSocket): string | null {
-    const authToken =
-      typeof client.handshake.auth?.token === 'string'
-        ? client.handshake.auth.token
-        : null;
-    if (authToken) return authToken;
-
-    const header = client.handshake.headers.authorization;
-    if (
-      typeof header === 'string' &&
-      header.toLowerCase().startsWith('bearer ')
-    ) {
-      return header.slice(7).trim();
-    }
-
-    const queryToken =
-      typeof client.handshake.query?.token === 'string'
-        ? client.handshake.query.token
-        : null;
-    if (queryToken) return queryToken;
-
-    return getRecTokenFromHandshakeCookie(client.handshake.headers.cookie);
+  afterInit(namespace: Namespace) {
+    this.access.register(namespace);
+    this.appGatewayService.setServer(namespace);
   }
 
-  private getRecoveryRoom(actor: WsUser, requestId: number) {
+  private getRecoveryRoom(actor: SocketActor, requestId: number) {
     return this.recoveryService.buildRecoveryRoom(
       actor.institutionId,
       requestId,
     );
   }
 
-  async handleConnection(client: AppSocket) {
-    try {
-      const token = this.getToken(client);
-      if (!token) {
-        client.disconnect(true);
-        return;
-      }
-
-      const payload = this.jwtService.verify<JwtPayload>(token, {
-        secret: process.env.JWT_SECRET,
-      });
-      const actor: WsUser = {
-        userId: payload.sub,
-        role: payload.role,
-        institutionId: payload.institutionId ?? null,
-      };
-
-      client.data.user = actor;
-      await client.join(`tenant-${actor.institutionId ?? 'global'}`);
-      await client.join(`user-${actor.userId}`);
-      this.appGatewayService.setServer(this.server);
-    } catch {
-      client.disconnect(true);
+  async handleConnection(client: RecSocket) {
+    const actor = client.data.user;
+    if (!actor) {
+      client.disconnect();
+      return;
     }
+    await client.join(`tenant-${actor.institutionId ?? 'global'}`);
+    await client.join(`user-${actor.userId}`);
   }
 
   handleDisconnect() {
@@ -131,7 +82,7 @@ export class AppGateway
 
   @SubscribeMessage('joinRecovery')
   async onJoinRecovery(
-    @ConnectedSocket() client: AppSocket,
+    @ConnectedSocket() client: RecSocket,
     @MessageBody() payload: { requestId: number },
   ) {
     const actor = client.data.user;
@@ -142,7 +93,7 @@ export class AppGateway
 
   @SubscribeMessage('leaveRecovery')
   async onLeaveRecovery(
-    @ConnectedSocket() client: AppSocket,
+    @ConnectedSocket() client: RecSocket,
     @MessageBody() payload: { requestId: number },
   ) {
     const actor = client.data.user;
@@ -152,7 +103,7 @@ export class AppGateway
 
   @SubscribeMessage('sendRecoveryMessage')
   async onSendRecoveryMessage(
-    @ConnectedSocket() client: AppSocket,
+    @ConnectedSocket() client: RecSocket,
     @MessageBody() payload: { requestId: number; body: string },
   ) {
     const actor = client.data.user;
@@ -167,7 +118,13 @@ export class AppGateway
       },
     );
     const room = this.getRecoveryRoom(actor, payload.requestId);
-    this.server.to(room).emit('recovery:newMessage', saved);
+    await this.access.deliver(
+      this.server,
+      room,
+      'recovery:newMessage',
+      saved,
+      payload.requestId,
+    );
     return saved;
   }
 }

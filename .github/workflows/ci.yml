@@ -223,6 +223,8 @@ jobs:
         run: pnpm --filter r.e.c-backend exec prisma migrate deploy
 
       - name: Run integration tests
+        env:
+          SOCKET_REDIS_TEST: "1"
         run: pnpm --filter r.e.c-backend run test:integration
 
       - name: Verify login counters on disposable Redis

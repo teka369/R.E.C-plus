@@ -121,8 +121,8 @@ function requestRenewal(initial: SessionState | undefined, force: boolean): Prom
 }
 
 /** Called only after the API rejects an authenticated request. */
-export function renewAfterUnauthorized(): Promise<Renewal> {
-  return requestRenewal(undefined, true);
+export function renewAfterUnauthorized(initial?: SessionState): Promise<Renewal> {
+  return requestRenewal(initial, true);
 }
 
 /** A read is non-mutating at the BFF; coordinate any necessary login renewal. */
