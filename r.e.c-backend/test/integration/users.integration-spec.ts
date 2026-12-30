@@ -138,6 +138,150 @@ describe('Users integration', () => {
     await app?.close();
   });
 
+  describe('P0 capacidad por colegio', () => {
+    const payload = (i: number) => ({
+      nombres: 'Estudiante',
+      apellidos: 'Cuota',
+      email: `quota-${i}@test.edu`,
+      password: TEST_PASSWORD,
+      role: 'ESTUDIANTE',
+    });
+    const count = (institutionId: number) =>
+      prisma.user.count({
+        where: { institutionId, role: { not: 'SECRETARIA' } },
+      });
+    const setLimit = (maxUsers: number) =>
+      prisma.institution.update({
+        where: { id: tenantA.institution.id },
+        data: { maxUsers },
+      });
+
+    it('P0 cuota: solicitudes simultáneas individuales con un cupo disponible', async () => {
+      await setLimit(3);
+      const results = await Promise.all(
+        Array.from({ length: 5 }, (_, i) =>
+          request(app.getHttpServer())
+            .post('/users')
+            .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+            .send(payload(i)),
+        ),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([
+        201, 400, 400, 400, 400,
+      ]);
+      expect(await count(tenantA.institution.id)).toBe(3);
+      expect(await count(tenantB.institution.id)).toBe(2);
+    });
+
+    it('P0 cuota: registro masivo respeta el límite y admite secretaría sin consumir cupo', async () => {
+      await setLimit(3);
+      const res = await request(app.getHttpServer())
+        .post('/users/bulk')
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+        .send([payload(1), payload(2), { ...payload(3), role: 'SECRETARIA' }]);
+      expect(res.status).toBe(201);
+      expect(res.body.created).toBe(2);
+      expect(res.body.failed).toBe(1);
+      expect(res.body.results[1].error).toContain('Límite de usuarios');
+      expect(await count(tenantA.institution.id)).toBe(3);
+      expect(await count(tenantB.institution.id)).toBe(2);
+    });
+
+    it('P0 cuota: cambio de rol y traslado a colegio lleno no eluden el límite', async () => {
+      await setLimit(2);
+      const secretary = await prisma.user.findUniqueOrThrow({
+        where: { id: tenantA.secretaria.id },
+      });
+      const roleChange = await request(app.getHttpServer())
+        .patch(`/users/${secretary.publicId}`)
+        .set('Authorization', `Bearer ${superAdminToken}`)
+        .send({ role: 'PROFESOR' });
+      expect(roleChange.status).toBe(400);
+      const transfer = await request(app.getHttpServer())
+        .patch(`/users/${tenantB.profesor.publicId}`)
+        .set('Authorization', `Bearer ${superAdminToken}`)
+        .send({ institutionId: tenantA.institution.id });
+      expect(transfer.status).toBe(400);
+      expect(await count(tenantA.institution.id)).toBe(2);
+      expect(await count(tenantB.institution.id)).toBe(2);
+      expect(
+        (await prisma.user.findUniqueOrThrow({ where: { id: secretary.id } }))
+          .role,
+      ).toBe('SECRETARIA');
+      const edit = await request(app.getHttpServer())
+        .patch(`/users/${tenantA.profesor.publicId}`)
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+        .send({ nombres: 'Actualizado' });
+      expect(edit.status).toBe(200);
+    });
+
+    it('P0 cuota: cambio de rol y traslado simultáneos comparten un cupo', async () => {
+      await setLimit(3);
+      const secretary = await prisma.user.findUniqueOrThrow({
+        where: { id: tenantA.secretaria.id },
+      });
+      const results = await Promise.all([
+        request(app.getHttpServer())
+          .patch(`/users/${secretary.publicId}`)
+          .set('Authorization', `Bearer ${superAdminToken}`)
+          .send({ role: 'PROFESOR' }),
+        request(app.getHttpServer())
+          .patch(`/users/${tenantB.profesor.publicId}`)
+          .set('Authorization', `Bearer ${superAdminToken}`)
+          .send({ institutionId: tenantA.institution.id }),
+      ]);
+      expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+      expect(await count(tenantA.institution.id)).toBe(3);
+      expect(await count(tenantB.institution.id)).toBe(
+        results[1].status === 200 ? 1 : 2,
+      );
+    });
+
+    it('P0 cuota: un alta fallida no consume cupo y liberar un cupo permite otro registro', async () => {
+      await setLimit(3);
+      const duplicate = await request(app.getHttpServer())
+        .post('/users')
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+        .send({ ...payload(1), email: tenantA.profesor.email });
+      expect(duplicate.status).toBeGreaterThanOrEqual(400);
+      expect(await count(tenantA.institution.id)).toBe(2);
+      const created = await request(app.getHttpServer())
+        .post('/users')
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+        .send(payload(2));
+      expect(created.status).toBe(201);
+      const freed = await request(app.getHttpServer())
+        .patch(`/users/${created.body.publicId}`)
+        .set('Authorization', `Bearer ${superAdminToken}`)
+        .send({ role: 'SECRETARIA' });
+      expect(freed.status).toBe(200);
+      const next = await request(app.getHttpServer())
+        .post('/users')
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+        .send(payload(3));
+      expect(next.status).toBe(201);
+      expect(await count(tenantA.institution.id)).toBe(3);
+    });
+
+    it('P0 cuota: creación individual y masiva concurrentes comparten un cupo', async () => {
+      await setLimit(3);
+      const [single, bulk] = await Promise.all([
+        request(app.getHttpServer())
+          .post('/users')
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+          .send(payload(1)),
+        request(app.getHttpServer())
+          .post('/users/bulk')
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+          .send([payload(2), payload(3)]),
+      ]);
+      expect(bulk.status).toBe(201);
+      expect([201, 400]).toContain(single.status);
+      expect((single.status === 201 ? 1 : 0) + bulk.body.created).toBe(1);
+      expect(await count(tenantA.institution.id)).toBe(3);
+    });
+  });
+
   // ─── GET /users/me ───────────────────────────────────────────────────────
 
   describe('GET /users/me', () => {

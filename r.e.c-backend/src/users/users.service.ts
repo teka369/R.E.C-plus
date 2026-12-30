@@ -1,5 +1,7 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { Prisma } from '@prisma/client';
+import { lockInstitution } from '../common/institution-lock';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { UserRole } from './dto/user-role.enum';
@@ -101,6 +103,48 @@ export class UsersService extends TenantScopedService {
     return 'Error desconocido';
   }
 
+  /**
+   * Count only after locking this school. Any operation that consumes a new
+   * seat must perform the final write in the same transaction.
+   */
+  private async assertAvailableSeat(
+    tx: Prisma.TransactionClient,
+    institutionId: number,
+  ) {
+    const institution = await lockInstitution(tx, institutionId);
+    const usersCount = await tx.user.count({
+      where: { institutionId, role: { not: 'SECRETARIA' } },
+    });
+    this.assertBelowLimit(usersCount, institution.maxUsers);
+  }
+
+  private assertBelowLimit(usersCount: number, maxUsers: number) {
+    if (usersCount >= maxUsers) {
+      throw new BadRequestException(
+        `Límite de usuarios alcanzado. Máximo: ${maxUsers}, Actuales: ${usersCount}. Contacte al administrador para aumentar.`,
+      );
+    }
+  }
+
+  // Fast rejection avoids expensive bcrypt work for a full school (especially
+  // large bulk imports). This snapshot is NOT the authorization to write:
+  // a successful precheck must still acquire the lock and recheck capacity.
+  private async precheckAvailableSeat(institutionId: number) {
+    const institution = await this.prisma.institution.findUnique({
+      where: { id: institutionId },
+      select: {
+        maxUsers: true,
+        _count: {
+          select: { users: { where: { role: { not: 'SECRETARIA' } } } },
+        },
+      },
+    });
+    if (!institution) {
+      throw new BadRequestException('Institución no encontrada');
+    }
+    this.assertBelowLimit(institution._count.users, institution.maxUsers);
+  }
+
   async create(actor: Actor, data: CreateUserDto) {
     const role = this.normalizeRole(data.role);
     if (actor.role !== UserRole.SUPER_ADMIN && role === UserRole.SUPER_ADMIN) {
@@ -110,28 +154,8 @@ export class UsersService extends TenantScopedService {
     }
 
     const institutionId = this.resolveTargetInstitution(actor, data);
-
-    // Validar límite de usuarios solo si NO es SECRETARIA
-    if (institutionId && role !== UserRole.SECRETARIA) {
-      const institution = await this.prisma.institution.findUnique({
-        where: { id: institutionId },
-        select: { maxUsers: true },
-      });
-
-      if (institution) {
-        const usersCount = await this.prisma.user.count({
-          where: {
-            institutionId,
-            role: { not: 'SECRETARIA' },
-          },
-        });
-
-        if (usersCount >= institution.maxUsers) {
-          throw new BadRequestException(
-            `Límite de usuarios alcanzado. Máximo: ${institution.maxUsers}, Actuales: ${usersCount}. Contacte al administrador para aumentar.`,
-          );
-        }
-      }
+    if (institutionId !== null && role !== UserRole.SECRETARIA) {
+      await this.precheckAvailableSeat(institutionId);
     }
 
     const codigo = createId();
@@ -144,31 +168,44 @@ export class UsersService extends TenantScopedService {
     }
     const hashedPassword = await bcrypt.hash(plainPassword, 12);
 
-    const created = await this.prisma.user.create({
-      data: {
-        institutionId,
-        nombres: data.nombres,
-        apellidos: data.apellidos,
-        email: this.normalizeEmail(data.email),
-        password: hashedPassword,
-        codigo,
-        role,
-        mustChangePassword: generatedPassword,
-      },
-      select: {
-        id: true,
-        publicId: true,
-        institutionId: true,
-        nombres: true,
-        apellidos: true,
-        email: true,
-        codigo: true,
-        role: true,
-        mustChangePassword: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    });
+    const createUser = (tx: Prisma.TransactionClient) =>
+      tx.user.create({
+        data: {
+          institutionId,
+          nombres: data.nombres,
+          apellidos: data.apellidos,
+          email: this.normalizeEmail(data.email),
+          password: hashedPassword,
+          codigo,
+          role,
+          mustChangePassword: generatedPassword,
+        },
+        select: {
+          id: true,
+          publicId: true,
+          institutionId: true,
+          nombres: true,
+          apellidos: true,
+          email: true,
+          codigo: true,
+          role: true,
+          mustChangePassword: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+
+    // Keep expensive password hashing outside the database lock.
+    const created =
+      institutionId !== null && role !== UserRole.SECRETARIA
+        ? await this.prisma.$transaction(
+            async (tx) => {
+              await this.assertAvailableSeat(tx, institutionId);
+              return createUser(tx);
+            },
+            { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+          )
+        : await createUser(this.prisma);
 
     if (!generatedPassword) return created;
     return { ...created, temporaryPassword: plainPassword };
@@ -267,8 +304,6 @@ export class UsersService extends TenantScopedService {
       throw new BadRequestException('ID de usuario inválido');
     }
 
-    await this.assertTenantVisibility(actor, id);
-
     if (
       actor.role !== UserRole.SUPER_ADMIN &&
       data.role === UserRole.SUPER_ADMIN
@@ -283,29 +318,67 @@ export class UsersService extends TenantScopedService {
         ? data.institutionId
         : this.getActorInstitutionId(actor);
 
-    return this.prisma.user.update({
-      where: { id },
-      data: {
-        institutionId:
-          updateInstitutionId !== undefined ? updateInstitutionId : undefined,
-        nombres: data.nombres ?? undefined,
-        apellidos: data.apellidos ?? undefined,
-        email: data.email ? this.normalizeEmail(data.email) : undefined,
-        role: data.role ? this.normalizeRole(data.role) : undefined,
+    return this.prisma.$transaction(
+      async (tx) => {
+        // Lock the target user first, so role changes/transfers cannot race
+        // with another update using stale membership or role information.
+        const [current] = await tx.$queryRaw<
+          { institutionId: number | null; role: UserRole }[]
+        >`SELECT "institutionId", role FROM "User" WHERE id = ${id} FOR NO KEY UPDATE`;
+        if (
+          !current ||
+          (actor.role !== UserRole.SUPER_ADMIN &&
+            current.institutionId !== this.getActorInstitutionId(actor))
+        ) {
+          throw new BadRequestException(
+            'Usuario fuera del alcance de su institucion',
+          );
+        }
+
+        const nextInstitutionId =
+          updateInstitutionId !== undefined
+            ? updateInstitutionId
+            : current.institutionId;
+        const nextRole = data.role
+          ? this.normalizeRole(data.role)
+          : current.role;
+        if (
+          nextInstitutionId !== null &&
+          nextRole !== UserRole.SECRETARIA &&
+          (current.institutionId !== nextInstitutionId ||
+            current.role === UserRole.SECRETARIA)
+        ) {
+          await this.assertAvailableSeat(tx, nextInstitutionId);
+        }
+
+        return tx.user.update({
+          where: { id },
+          data: {
+            institutionId:
+              updateInstitutionId !== undefined
+                ? updateInstitutionId
+                : undefined,
+            nombres: data.nombres ?? undefined,
+            apellidos: data.apellidos ?? undefined,
+            email: data.email ? this.normalizeEmail(data.email) : undefined,
+            role: data.role ? this.normalizeRole(data.role) : undefined,
+          },
+          select: {
+            id: true,
+            publicId: true,
+            institutionId: true,
+            nombres: true,
+            apellidos: true,
+            email: true,
+            codigo: true,
+            role: true,
+            createdAt: true,
+            updatedAt: true,
+          },
+        });
       },
-      select: {
-        id: true,
-        publicId: true,
-        institutionId: true,
-        nombres: true,
-        apellidos: true,
-        email: true,
-        codigo: true,
-        role: true,
-        createdAt: true,
-        updatedAt: true,
-      },
-    });
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
   }
 
   async updateByPublicId(actor: Actor, publicId: string, data: UpdateUserDto) {
@@ -324,7 +397,8 @@ export class UsersService extends TenantScopedService {
     return this.prisma.user.delete({ where: { id } });
   }
 
-  // Registro masivo de usuarios con transacción
+  // Preserve partial success per row; each row uses the same authorization,
+  // password and quota-safe transaction as an individual registration.
   async bulkCreate(actor: Actor, items: CreateUserDto[]) {
     const results: {
       index: number;
@@ -333,64 +407,20 @@ export class UsersService extends TenantScopedService {
       temporaryPassword?: string;
       error?: string;
     }[] = [];
-    const actorInstitutionId =
-      actor.role === UserRole.SUPER_ADMIN
-        ? null
-        : this.getActorInstitutionId(actor);
 
     for (let i = 0; i < items.length; i++) {
-      const dto = items[i];
       try {
-        const role = this.normalizeRole(dto.role);
-        if (
-          actor.role !== UserRole.SUPER_ADMIN &&
-          role === UserRole.SUPER_ADMIN
-        ) {
-          results.push({
-            index: i,
-            error: 'Solo SUPER_ADMIN puede crear usuarios SUPER_ADMIN',
-          });
-          continue;
-        }
-
-        const institutionId =
-          actor.role === UserRole.SUPER_ADMIN
-            ? (dto.institutionId ?? null)
-            : actorInstitutionId;
-
-        const codigo = createId();
-        const generatedPassword = !dto.password;
-        const plainPassword = dto.password || generateInitialPassword();
-        if (plainPassword === codigo) {
-          results.push({
-            index: i,
-            error: 'La contraseña no puede ser el código de usuario',
-          });
-          continue;
-        }
-        const hashedPassword = await bcrypt.hash(plainPassword, 12);
-
-        const created = await this.prisma.user.create({
-          data: {
-            institutionId,
-            nombres: dto.nombres,
-            apellidos: dto.apellidos,
-            email: this.normalizeEmail(dto.email),
-            password: hashedPassword,
-            codigo,
-            role,
-            mustChangePassword: generatedPassword,
-          },
-        });
+        const created = await this.create(actor, items[i]);
         results.push({
           index: i,
           id: created.id,
           codigo: created.codigo,
-          ...(generatedPassword ? { temporaryPassword: plainPassword } : {}),
+          ...('temporaryPassword' in created
+            ? { temporaryPassword: created.temporaryPassword }
+            : {}),
         });
       } catch (error: unknown) {
-        const msg = this.getErrorMessage(error);
-        results.push({ index: i, error: msg });
+        results.push({ index: i, error: this.getErrorMessage(error) });
       }
     }
     const created = results.filter((r) => r.id).length;

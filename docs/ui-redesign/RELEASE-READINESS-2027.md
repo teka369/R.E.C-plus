@@ -739,3 +739,110 @@ auditoría y UI superadmin. La eliminación actual incluye
 cascadas manuales y búsqueda de ofertas después de borrarlas;
 no ejecutar en datos reales. No declarar integración
 completa del rol todavía. PR #4 sigue borrador, NO-GO.
+
+## Ciclo 10 — 29 dic 2026, 21:23 COT — P0 capacidad de usuarios por colegio
+
+Base `5245b2a4651ca24a7963dc0c6a46921db4e56fd6`.
+[CI #110](https://github.com/teka369/R.E.C-plus/actions/runs/52654392458)
+de esa base confirmó 146 integración, 596 unitarias,
+2 Redis, 53 Playwright, 4 Nest E2E, ambos guards, lint
+backend y builds verdes. Único job rojo: lint frontend
+con los mismos 39 errores y 55 avisos de #109.
+
+### Reproducción y corrección
+
+La cuota maxUsers definida por el superadmin excluye
+SECRETARIA (regla existente, coherente con usersCount
+en InstitutionsService). No era un límite fiable:
+- 5 altas individuales concurrentes con 1 cupo: 2 HTTP
+  201, 3 HTTP 400. Se excedía el límite.
+- Alta masiva no consultaba la cuota en absoluto: 3/3
+  filas aceptadas, aunque sólo cabía una de las dos
+  contables (una secretaria está exenta).
+- Convertir una secretaria a docente con colegio lleno
+  devolvía 200: la edición tampoco validaba capacidad.
+- Alta individual contra lote concurrente: 3 nuevos
+  registros contables para 1 cupo.
+
+4/4 regresiones HTTP fallaron con la base. Unifiqué
+`bulkCreate` en `create`: elimina duplicación de generación
+de credencial, normalización, hash, roles y escritura;
+mantiene respuesta por fila, éxito parcial y clave
+temporal sólo cuando corresponde. Reutilizo bloqueo de
+fila de Institution del ciclo 9, extraído a
+`common/institution-lock.ts`, para serializar consumo de
+cupos. Conteo y alta/escritura se hacen dentro de una
+transacción Read Committed, con lock por colegio, no
+global. Una edición que pasa de exenta a contable o
+traslada usuario contable a otro colegio valida destino;
+bloqueo de fila User antes de leer rol/tenant evita
+editar sobre estado obsoleto. Edición de nombre/rol ya
+contable en el mismo colegio no consume cupo. El
+provisionamiento de secretarías conserva su exención.
+
+El hash bcrypt se hace fuera del lock. Para evitar CPU
+innecesaria al alcanzar cuota (lotes de hasta 200), se
+añade precheck de lectura de límite y conteo relacional
+antes del hash; el test unitario constata cero hashes
+ni transacciones cuando ya está lleno. Un precheck
+positivo jamás autoriza la escritura sin comprobación
+atómica. Coste: una lectura adicional en altas exitosas
+para permitir rechazo rápido y mantener locks breves.
+En fixture local de 3 filas una solicitud bulk tardó
+1097 ms antes (aceptaba 3 erróneamente), 1273 ms en la
+primera solución y 783 ms con precheck (2 aceptadas,
+1 rechazada); lote concurrente 1118/1111/632 ms.
+Muestras únicas/no comparables por trabajo diferente;
+no afirmar p95 ni mejora general. El mérito es integridad
+y evitar bcrypt innecesario, no acelerar hash.
+No se altera schema, niveles de permisos ni política
+de facturación; una reducción administrativa por debajo
+del uso existente no borra usuarios, sólo impide nuevas
+altas contables. Escrituras externas/directas no cubiertas.
+
+### Evidencia de verificación
+
+- Instalación frozen lock; guard E2E y 47 migraciones
+  desde cero en dos PostgreSQL 15.20 desechables,
+  sin acceder a datos reales.
+- Dirigidas finales: **6/6 HTTP** (16.036 s).
+  Cinco solicitudes individuales compiten por un cupo,
+  sólo una 201; alta masiva con exenta y error parcial;
+  cambio de rol/traslado a lleno rechazado; dos cambios
+  concurrentes disputan un cupo, sólo uno 200; alta
+  fallida por duplicado no consume cupo y liberar uno
+  permite alta; lote contra alta individual. Segundo
+  colegio permanece aislado o cambia sólo por traslado
+  autorizado explícito. No es prueba de dos instancias
+  separadas, aunque el lock se aplica en PostgreSQL.
+- Suite completa final: **152/152 integración, 10 suites**,
+  177.985 s, exit 0. La primera solución también pasó
+  la suite completa (152/152); se repitió desde cero
+  después del precheck para verificar la versión exacta.
+- **597/597 unitarias, 37 suites**, y 17/17 del spec
+  histórico users.service ejecutado aparte; lint y
+  build backend exit 0. No se modificó frontend.
+
+### Siguiente trabajo
+
+P0 superadmin: auditoría de suspensión/revocación;
+`InstitutionsService.update` cambia activa y revoca en
+pasos distintos. JwtStrategy sólo compara institución
+si user.institutionId truthy (hipótesis de token obsoleto
+al quedar null, probar comportamiento normal fuera de
+bypass de test); revisar rotación concurrente de refresh
+y sesiones anteriores tras reactivar. Mover cuentas con
+vínculos académicos puede dejar relaciones del colegio
+anterior: verificar y definir transición que no mezcle
+datos, no permitir purga automática. Revisar validación
+por fila del DTO en bulk y alcance de PATCH /users/me
+(orden ruta/roles), no asumir vulnerabilidades sin pruebas.
+P1 frontend: después de esta auditoría, enfocar los
+listados Materiales Docente/Estudiante: 10 de 39 errores,
+duplican inicialización URL/localStorage, persistencia,
+reset/clamp página y vista. Reproducir precedencia de URL
+vs almacenamiento y preservar filtro de grupo docente;
+refactor compartido específico, con pruebas de navegación.
+Fuentes técnicas para lock: PostgreSQL 15
+[explicit locking](https://www.postgresql.org/docs/15/explicit-locking.html)
+y [Read Committed](https://www.postgresql.org/docs/15/transaction-iso.html).

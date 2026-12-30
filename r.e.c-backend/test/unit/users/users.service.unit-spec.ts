@@ -20,6 +20,7 @@ describe('UsersService (unit)', () => {
       findMany: jest.fn(),
     },
     $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
   };
 
   let service: UsersService;
@@ -33,6 +34,13 @@ describe('UsersService (unit)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prisma.$transaction.mockImplementation((fn) => fn(prisma));
+    prisma.$queryRaw.mockResolvedValue([{ id: 1, maxUsers: 100 }]);
+    prisma.institution.findUnique.mockResolvedValue({
+      maxUsers: 100,
+      _count: { users: 0 },
+    });
+    prisma.user.count.mockResolvedValue(0);
     service = new UsersService(prisma as never);
   });
 
@@ -94,7 +102,7 @@ describe('UsersService (unit)', () => {
     });
 
     it('rechaza si se excede maxUsers de la institución', async () => {
-      prisma.institution.findUnique.mockResolvedValue({ maxUsers: 2 });
+      prisma.$queryRaw.mockResolvedValue([{ id: 1, maxUsers: 2 }]);
       prisma.user.count.mockResolvedValue(2);
 
       await expect(
@@ -105,6 +113,23 @@ describe('UsersService (unit)', () => {
           role: UserRole.ESTUDIANTE,
         }),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('evita bcrypt si el colegio ya está lleno antes de iniciar una escritura', async () => {
+      prisma.institution.findUnique.mockResolvedValue({
+        maxUsers: 2,
+        _count: { users: 2 },
+      });
+      await expect(
+        service.create(secretaria, {
+          nombres: 'Nuevo',
+          apellidos: 'User',
+          email: 'lleno@test.co',
+          role: UserRole.ESTUDIANTE,
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(bcrypt.hash).not.toHaveBeenCalled();
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
     it('SUPER_ADMIN puede crear otro SUPER_ADMIN', async () => {
@@ -208,7 +233,9 @@ describe('UsersService (unit)', () => {
   // =========================================
   describe('update', () => {
     it('actualiza usuario del mismo tenant', async () => {
-      prisma.user.findUnique.mockResolvedValue({ institutionId: 1 });
+      prisma.$queryRaw.mockResolvedValue([
+        { institutionId: 1, role: UserRole.ESTUDIANTE },
+      ]);
       prisma.user.update.mockResolvedValue({
         id: 5,
         nombres: 'Actualizado',

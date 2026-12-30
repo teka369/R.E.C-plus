@@ -19,6 +19,7 @@ function makePrisma() {
       findUnique: jest.fn(),
     },
     $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
   };
 }
 
@@ -39,6 +40,7 @@ describe('UsersService', () => {
 
   beforeEach(async () => {
     prisma = makePrisma();
+    prisma.$transaction.mockImplementation((fn) => fn(prisma));
     const module: TestingModule = await Test.createTestingModule({
       providers: [UsersService, { provide: PrismaService, useValue: prisma }],
     }).compile();
@@ -52,7 +54,11 @@ describe('UsersService', () => {
   // ─── create ─────────────────────────────────────────────────────────────────
   describe('create', () => {
     beforeEach(() => {
-      prisma.institution.findUnique.mockResolvedValue({ maxUsers: 100 });
+      prisma.$queryRaw.mockResolvedValue([{ id: 10, maxUsers: 100 }]);
+      prisma.institution.findUnique.mockResolvedValue({
+        maxUsers: 100,
+        _count: { users: 5 },
+      });
       prisma.user.count.mockResolvedValue(5);
       prisma.user.create.mockResolvedValue({
         id: 20,
@@ -113,7 +119,7 @@ describe('UsersService', () => {
     });
 
     it('lanza BadRequestException si se alcanza el límite de usuarios', async () => {
-      prisma.institution.findUnique.mockResolvedValue({ maxUsers: 5 });
+      prisma.$queryRaw.mockResolvedValue([{ id: 10, maxUsers: 5 }]);
       prisma.user.count.mockResolvedValue(5);
       await expect(
         service.create(secretariaActor, {
@@ -158,7 +164,9 @@ describe('UsersService', () => {
   // ─── update ─────────────────────────────────────────────────────────────────
   describe('update', () => {
     beforeEach(() => {
-      prisma.user.findUnique.mockResolvedValue({ id: 5, institutionId: 10 });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 5, institutionId: 10, role: UserRole.ESTUDIANTE },
+      ]);
       prisma.user.update.mockResolvedValue({
         id: 5,
         institutionId: 10,
@@ -176,7 +184,9 @@ describe('UsersService', () => {
     });
 
     it('lanza BadRequestException si el usuario está en otra institución', async () => {
-      prisma.user.findUnique.mockResolvedValue({ id: 5, institutionId: 99 });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 5, institutionId: 99, role: UserRole.ESTUDIANTE },
+      ]);
       await expect(service.update(secretariaActor, 5, {})).rejects.toThrow(
         BadRequestException,
       );
@@ -189,7 +199,9 @@ describe('UsersService', () => {
     });
 
     it('SUPER_ADMIN puede actualizar sin restricción de institución', async () => {
-      prisma.user.findUnique.mockResolvedValue({ id: 5, institutionId: 999 });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 5, institutionId: 999, role: UserRole.ESTUDIANTE },
+      ]);
       const r = await service.update(superAdminActor, 5, { nombres: 'Nuevo' });
       expect(r).toBeTruthy();
     });

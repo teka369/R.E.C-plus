@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { AcademicPeriodStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { lockInstitution } from './institution-lock';
 
 /**
  * Serialize active-period transitions for one school across API instances.
@@ -15,12 +16,7 @@ export async function withInstitutionPeriodLock<T>(
 ): Promise<T> {
   return prisma.$transaction(
     async (tx) => {
-      const institutions = await tx.$queryRaw<{ id: number }[]>`
-        SELECT id FROM "Institution" WHERE id = ${institutionId} FOR NO KEY UPDATE
-      `;
-      if (institutions.length === 0) {
-        throw new NotFoundException('Institución no encontrada');
-      }
+      await lockInstitution(tx, institutionId);
       return operation(tx);
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
