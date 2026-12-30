@@ -8,6 +8,8 @@ test.describe('Ingreso de notas (PROFESOR)', () => {
     test.setTimeout(60_000);
     const fixture = loadE2eFixture();
     const student = displayName(fixture.users.nota);
+    let offeringGets=0;
+    page.on('request',req=>{if(req.method()==='GET'&&/academic\/groups\/\d+\/offerings/.test(req.url())) offeringGets++;});
 
     await page.goto('/docente/gestion-academica');
     await dismissWelcomeIfPresent(page);
@@ -48,6 +50,7 @@ test.describe('Ingreso de notas (PROFESOR)', () => {
       'Quiz E2E',
     );
     await expect(page.getByPlaceholder('Nota')).toHaveValue('4.2');
+    expect(offeringGets).toBe(0);
   });
 
   test.describe('sin sesión de docente', () => {
@@ -147,4 +150,162 @@ test('P0: docente conserva borrador de nota al cambiar el filtro de período', a
     page.getByPlaceholder('Título de la evaluación').last(),
   ).toHaveValue('Borrador local QA');
   await expect(page.getByPlaceholder('Nota').last()).toHaveValue('4.25');
+});
+
+test('P0: una nota individual no cambia la evaluación compartida de otro estudiante', async ({page})=>{
+  test.setTimeout(60000);
+  const fixture=loadE2eFixture();
+  await page.goto('/docente/gestion-academica');
+  await dismissWelcomeIfPresent(page);
+  const group=page.getByLabel('Grupo activo');
+  await expect(group).toContainText(fixture.teacherGroupLabel,{timeout:20000});
+  const groupId=Number(await group.inputValue());
+  const overviewResponse=await page.request.get(`/api/rec/performance/groups/${groupId}/students-academic?v=2`);
+  expect(overviewResponse.ok()).toBeTruthy();
+  const overview=await overviewResponse.json();
+  const studentId=(email:string)=>overview.students.find((entry:{student:{email:string}})=>entry.student.email===email).student.id as number;
+  const first=studentId(fixture.users.nota.email),second=studentId(fixture.users.asistencia.email);
+  const subjectId=overview.subjects.find((subject:{nombre:string})=>subject.nombre===fixture.subject).id as number;
+  const offerings=await page.request.get(`/api/rec/academic/groups/${groupId}/offerings?periodId=${overview.academicPeriod.id}`);
+  expect(offerings.ok()).toBeTruthy();
+  const offering=(await offerings.json()).find((row:{subjectId:number})=>row.subjectId===subjectId);
+  const created=await page.request.post(`/api/rec/academic/offerings/${offering.id}/evaluations`,{data:{titulo:'Compartida QA',porcentaje:50}});
+  expect(created.status()).toBe(201);
+  const evaluation=await created.json();
+  const post=(id:number,grade:number|null)=>page.request.post(`/api/rec/performance/groups/${groupId}/students/${id}/subjects/${subjectId}/academic`,{
+    data:{expectedOfferingId:offering.id,evaluations:[{evaluationId:evaluation.id,title:evaluation.titulo,updateMetadata:false,grade}]},
+  });
+  try{
+    expect((await post(first,4)).status()).toBe(201);
+    expect((await post(second,3)).status()).toBe(201);
+    const open=async()=>{
+      await page.reload();
+      await expect(group).toContainText(fixture.teacherGroupLabel,{timeout:20000});
+      await page.getByRole('button',{name:displayName(fixture.users.nota)}).click();
+      await page.getByRole('button',{name:fixture.subject,exact:true}).click();
+      const titles=page.getByPlaceholder('Título de la evaluación');
+      await expect(titles.first()).toBeVisible();
+      const values=await titles.evaluateAll(nodes=>nodes.map(node=>(node as HTMLInputElement).value));
+      const index=values.indexOf('Compartida QA');
+      expect(index).toBeGreaterThanOrEqual(0);
+      return {title:titles.nth(index),grade:page.getByPlaceholder('Nota').nth(index)};
+    };
+    let row=await open();
+    await row.title.fill('Cambio que afecta a todos');
+    const rejected=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes('/performance/groups/')&&r.url().endsWith('/academic'));
+    await page.getByRole('button',{name:'Guardar cambios'}).click();
+    expect((await rejected).status()).toBe(409);
+    await expect(page.getByText(/esta evaluación tiene notas de otros estudiantes/i)).toBeVisible();
+    await expect(row.title).toHaveValue('Cambio que afecta a todos');
+    row=await open();
+    await row.grade.fill('4.6');
+    const saved=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes('/performance/groups/')&&r.url().endsWith('/academic'));
+    await page.getByRole('button',{name:'Guardar cambios'}).click();
+    const result=await saved;
+    expect(result.status()).toBe(201);
+    const payload=result.request().postDataJSON();
+    expect(payload.evaluations.find((entry:{evaluationId:number})=>entry.evaluationId===evaluation.id).updateMetadata).toBe(false);
+    await expect(page.getByText('Gestión académica actualizada correctamente')).toBeVisible();
+    const other=await page.request.get(`/api/rec/performance/groups/${groupId}/students-academic?v=2`);
+    expect(other.ok()).toBeTruthy();
+    const otherGrade=(await other.json()).students.find((entry:{student:{id:number}})=>entry.student.id===second).records.find((rec:{subjectId:number})=>rec.subjectId===subjectId).evaluaciones.find((ev:{evaluationId:number})=>ev.evaluationId===evaluation.id);
+    expect(otherGrade).toMatchObject({titulo:'Compartida QA',porcentaje:50,nota:3});
+  }finally{
+    expect((await post(first,null)).status()).toBe(201);
+    expect((await post(second,null)).status()).toBe(201);
+    expect((await page.request.delete(`/api/rec/academic/evaluations/${evaluation.id}`)).status()).toBe(200);
+  }
+});
+
+test('P0: competencias guarda solo la celda modificada y conserva borradores de otras filas', async ({page,browser,baseURL})=>{
+  test.setTimeout(90000);
+  const fixture=loadE2eFixture();
+  const secretaria=await browser.newContext({storageState:'e2e/.auth/secretaria-storage.json',baseURL});
+  const previous=await secretaria.request.get('/api/rec/academic/grading-policy');
+  expect(previous.ok()).toBeTruthy();
+  const prior=await previous.json();
+  const policy=await secretaria.request.put('/api/rec/academic/grading-policy',{data:{gradingMode:'COMPETENCY',competencyWeights:prior.competencyWeights}});
+  expect(policy.ok()).toBeTruthy();
+  const created:Array<{id:number;title:string}>=[];
+  let groupId=0,offeringId=0,subjectId=0;
+  let firstId=0,secondId=0;
+  let releaseFirst:()=>void=()=>{};
+  try{
+    await page.goto('/docente/gestion-academica');
+    await dismissWelcomeIfPresent(page);
+    const group=page.getByLabel('Grupo activo');
+    await expect(group).toContainText(fixture.teacherGroupLabel,{timeout:20000});
+    groupId=Number(await group.inputValue());
+    const overview=await (await page.request.get(`/api/rec/performance/groups/${groupId}/students-academic?v=2`)).json();
+    expect(overview.gradingMode).toBe('COMPETENCY');
+    subjectId=overview.subjects.find((s:{nombre:string})=>s.nombre===fixture.subject).id;
+    firstId=overview.students.find((s:{student:{email:string}})=>s.student.email===fixture.users.nota.email).student.id;
+    secondId=overview.students.find((s:{student:{email:string}})=>s.student.email===fixture.users.asistencia.email).student.id;
+    const rows=await (await page.request.get(`/api/rec/academic/groups/${groupId}/offerings?periodId=${overview.academicPeriod.id}`)).json();
+    offeringId=rows.find((o:{subjectId:number})=>o.subjectId===subjectId).id;
+    await page.getByRole('button',{name:displayName(fixture.users.nota)}).click();
+    await expect(page.getByText(/Modo competencias/).first()).toBeVisible({timeout:20000});
+    for(const title of ['Competencia QA A','Competencia QA B']){
+      await page.getByPlaceholder('Título',{exact:true}).fill(title);
+      const result=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes(`/offerings/${offeringId}/evaluations`));
+      await page.getByRole('button',{name:'Agregar evaluación'}).click();
+      const response=await result;
+      expect(response.status()).toBe(201);
+      const ev=await response.json();
+      created.push({id:ev.id,title});
+      await expect(page.getByLabel(`Nota de ${displayName(fixture.users.nota)} · ${title}`,{exact:true})).toBeVisible();
+    }
+    const first=page.getByLabel(`Nota de ${displayName(fixture.users.nota)} · Competencia QA A`,{exact:true});
+    const second=page.getByLabel(`Nota de ${displayName(fixture.users.asistencia)} · Competencia QA B`,{exact:true});
+    let held=false;
+    const gate=new Promise<void>(resolve=>{releaseFirst=resolve});
+    await page.route('**/api/rec/performance/groups/**/academic',async route=>{
+      if(!held&&route.request().method()==='POST'&&route.request().url().includes(`/students/${firstId}/`)){
+        held=true;
+        const response=await route.fetch();
+        await gate;
+        await route.fulfill({response});
+      }else await route.continue();
+    });
+    await first.fill('4.2');
+    const firstRequest=page.waitForRequest(r=>r.method()==='POST'&&r.url().includes(`/students/${firstId}/subjects/`));
+    const firstResponse=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes(`/students/${firstId}/subjects/`));
+    await second.click();
+    const payload=(await firstRequest).postDataJSON();
+    expect(payload.evaluations).toEqual([{evaluationId:created[0].id,title:created[0].title,updateMetadata:false,grade:4.2}]);
+    expect(payload.inasistenciasJustificadas).toBeUndefined();
+    await second.fill('3.6');
+    // Allow the first refresh only after the other row has an uncommitted draft.
+    const refreshed=page.waitForResponse(r=>r.request().method()==='GET'&&r.url().includes(`/groups/${groupId}/students-academic`));
+    releaseFirst();
+    expect((await firstResponse).status()).toBe(201);
+    await refreshed;
+    await expect(first).toBeEnabled();
+    await expect(second).toHaveValue('3.6');
+    const secondResponse=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes(`/students/${secondId}/subjects/`));
+    await page.getByText('Resumen por categoría (grupo)').click();
+    const saved=await secondResponse;
+    expect(saved.status()).toBe(201);
+    expect(saved.request().postDataJSON().evaluations).toEqual([{evaluationId:created[1].id,title:created[1].title,updateMetadata:false,grade:3.6}]);
+    await expect(second).toBeEnabled();
+    await page.reload();
+    await page.getByRole('button',{name:displayName(fixture.users.nota)}).click();
+    await expect(first).toHaveValue('4.2');
+    await expect(second).toHaveValue('3.6');
+  }finally{
+    releaseFirst();
+    await page.unrouteAll({behavior:'wait'});
+    // Restore policy first so recomputation during fixture cleanup uses the original mode.
+    expect((await secretaria.request.put('/api/rec/academic/grading-policy',{data:prior})).ok()).toBeTruthy();
+    if(groupId&&offeringId&&subjectId&&firstId&&secondId&&created.length){
+      for(const id of [firstId,secondId]){
+        const cleanup=await page.request.post(`/api/rec/performance/groups/${groupId}/students/${id}/subjects/${subjectId}/academic`,{
+          data:{expectedOfferingId:offeringId,evaluations:created.map(ev=>({evaluationId:ev.id,title:ev.title,updateMetadata:false,grade:null}))},
+        });
+        expect(cleanup.status()).toBe(201);
+      }
+      for(const ev of created) expect((await page.request.delete(`/api/rec/academic/evaluations/${ev.id}`)).status()).toBe(200);
+    }
+    await secretaria.close();
+  }
 });

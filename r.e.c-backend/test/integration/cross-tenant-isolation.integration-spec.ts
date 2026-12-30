@@ -664,6 +664,541 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
     });
   });
 
+  describe('Evaluaciones: autorización, metadatos compartidos y conservación', () => {
+    async function setup() {
+      const own = await prisma.academicOffering.findFirstOrThrow({
+        where: { groupId: tenantA.group.id, subjectId: tenantA.subject.id },
+      });
+      await prisma.groupSubject.create({
+        data: { groupId: tenantA.group.id, subjectId: tenantA.subject.id },
+      });
+      const otherSubject = await prisma.subject.create({
+        data: {
+          institutionId: tenantA.institution.id,
+          nombre: 'Materia sin asignación',
+        },
+      });
+      await prisma.groupSubject.create({
+        data: { groupId: tenantA.group.id, subjectId: otherSubject.id },
+      });
+      const other = await prisma.academicOffering.create({
+        data: {
+          groupId: tenantA.group.id,
+          subjectId: otherSubject.id,
+          academicPeriodId: tenantA.period.id,
+        },
+      });
+      const create = (
+        id: number,
+        payload: object,
+        token = tenantA.profesorToken,
+      ) =>
+        request(app.getHttpServer())
+          .post(`/academic/offerings/${id}/evaluations`)
+          .set('Authorization', `Bearer ${token}`)
+          .send(payload);
+      const update = (
+        id: number,
+        payload: object,
+        token = tenantA.profesorToken,
+      ) =>
+        request(app.getHttpServer())
+          .put(`/academic/evaluations/${id}`)
+          .set('Authorization', `Bearer ${token}`)
+          .send(payload);
+      const remove = (id: number, token = tenantA.profesorToken) =>
+        request(app.getHttpServer())
+          .delete(`/academic/evaluations/${id}`)
+          .set('Authorization', `Bearer ${token}`);
+      const grade = (
+        studentId: number,
+        subjectId: number,
+        payload: object,
+        token = tenantA.secretariaToken,
+      ) =>
+        request(app.getHttpServer())
+          .post(
+            `/performance/groups/${tenantA.group.id}/students/${studentId}/subjects/${subjectId}/academic`,
+          )
+          .set('Authorization', `Bearer ${token}`)
+          .send(payload);
+      return { own, other, otherSubject, create, update, remove, grade };
+    }
+    it('no deja que el profesor modifique evaluaciones de otra materia del mismo grupo', async () => {
+      const f = await setup();
+      const foreign = await prisma.academicEvaluation.create({
+        data: { academicOfferingId: f.other.id, titulo: 'Privada', orden: 1 },
+      });
+      expect(
+        (await f.create(f.other.id, { titulo: 'No asignada', orden: 2 }))
+          .status,
+      ).toBe(403);
+      expect(
+        (await f.update(foreign.id, { titulo: 'Cambio no autorizado' })).status,
+      ).toBe(403);
+      expect((await f.remove(foreign.id)).status).toBe(403);
+      expect(
+        await prisma.academicEvaluation.findUnique({
+          where: { id: foreign.id },
+        }),
+      ).toEqual(foreign);
+      expect(
+        (await f.create(f.own.id, { titulo: 'Autorizada', orden: 1 })).status,
+      ).toBe(201);
+      const remote = await prisma.academicOffering.findFirstOrThrow({
+        where: { groupId: tenantB.group.id },
+      });
+      expect(
+        (await f.create(remote.id, { titulo: 'Otro colegio', orden: 1 }))
+          .status,
+      ).toBe(404);
+    });
+    it('rechaza escrituras sobre período cerrado y oferta desactivada', async () => {
+      const f = await setup();
+      const ev = await prisma.academicEvaluation.create({
+        data: { academicOfferingId: f.own.id, titulo: 'Cerrada', orden: 1 },
+      });
+      await prisma.academicPeriod.update({
+        where: { id: tenantA.period.id },
+        data: { estado: 'CLOSED' },
+      });
+      expect(
+        (
+          await f.create(
+            f.own.id,
+            { titulo: 'No', orden: 2 },
+            tenantA.secretariaToken,
+          )
+        ).status,
+      ).toBe(409);
+      expect(
+        (await f.update(ev.id, { titulo: 'No' }, tenantA.secretariaToken))
+          .status,
+      ).toBe(409);
+      expect((await f.remove(ev.id, tenantA.secretariaToken)).status).toBe(409);
+      expect(
+        await prisma.academicEvaluation.findUnique({ where: { id: ev.id } }),
+      ).toEqual(ev);
+      await prisma.academicPeriod.update({
+        where: { id: tenantA.period.id },
+        data: { estado: 'ACTIVE' },
+      });
+      await prisma.academicOffering.update({
+        where: { id: f.own.id },
+        data: { isActive: false },
+      });
+      expect(
+        (
+          await f.create(
+            f.own.id,
+            { titulo: 'No', orden: 2 },
+            tenantA.secretariaToken,
+          )
+        ).status,
+      ).toBe(400);
+    });
+    it('protege las notas guardadas contra borrado de plantilla y cambio de ponderación', async () => {
+      const f = await setup();
+      const added = await f.create(f.own.id, {
+        titulo: 'Quiz',
+        orden: 1,
+        porcentaje: 50,
+      });
+      expect(added.status).toBe(201);
+      const evId = added.body.id;
+      expect(
+        (
+          await f.grade(tenantA.estudiante.id, tenantA.subject.id, {
+            evaluations: [
+              { evaluationId: evId, title: 'Quiz', grade: 4, weight: 50 },
+            ],
+          })
+        ).status,
+      ).toBe(201);
+      const original = await prisma.evaluationGrade.findFirstOrThrow({
+        where: { academicEvaluationId: evId },
+      });
+      const previous = await prisma.studentAcademicRecord.findFirstOrThrow({
+        where: { academicOfferingId: f.own.id },
+      });
+      expect((await f.remove(evId)).status).toBe(409);
+      expect((await f.update(evId, { porcentaje: 20 })).status).toBe(409);
+      expect(
+        await prisma.evaluationGrade.findUnique({ where: { id: original.id } }),
+      ).toEqual(original);
+      expect(
+        await prisma.studentAcademicRecord.findUnique({
+          where: { id: previous.id },
+        }),
+      ).toEqual(previous);
+      expect((await f.update(evId, { titulo: 'Quiz corregido' })).status).toBe(
+        200,
+      );
+      const blank = await f.create(f.own.id, { titulo: 'Sin notas', orden: 2 });
+      expect((await f.remove(blank.body.id)).status).toBe(200);
+    });
+    it('impide que la edición de un alumno cambie la plantilla de otros alumnos', async () => {
+      const f = await setup();
+      const second = await prisma.user.create({
+        data: {
+          institutionId: tenantA.institution.id,
+          nombres: 'Segundo',
+          apellidos: 'Alumno',
+          email: 'second-eval@test.edu',
+          password: HASHED_PASSWORD,
+          role: 'ESTUDIANTE',
+        },
+      });
+      await prisma.studentGroup.create({
+        data: {
+          studentId: second.id,
+          groupId: tenantA.group.id,
+          academicPeriodId: tenantA.period.id,
+        },
+      });
+      const added = await f.create(f.own.id, {
+        titulo: 'Común',
+        porcentaje: 50,
+        orden: 1,
+      });
+      expect(added.status).toBe(201);
+      const evId = added.body.id;
+      expect(
+        (
+          await f.grade(tenantA.estudiante.id, tenantA.subject.id, {
+            evaluations: [
+              { evaluationId: evId, title: 'Común', weight: 50, grade: 4 },
+            ],
+          })
+        ).status,
+      ).toBe(201);
+      const prior = await prisma.studentAcademicRecord.findFirstOrThrow({
+        where: {
+          studentId: tenantA.estudiante.id,
+          academicOfferingId: f.own.id,
+        },
+      });
+      expect(
+        (
+          await f.grade(second.id, tenantA.subject.id, {
+            evaluations: [
+              { evaluationId: evId, title: 'Común', weight: 20, grade: 2 },
+            ],
+          })
+        ).status,
+      ).toBe(409);
+      expect(
+        await prisma.studentAcademicRecord.findUnique({
+          where: { id: prior.id },
+        }),
+      ).toEqual(prior);
+      expect(
+        (
+          await prisma.academicEvaluation.findUniqueOrThrow({
+            where: { id: evId },
+          })
+        ).porcentaje,
+      ).toBe(50);
+      expect(
+        (
+          await f.grade(second.id, tenantA.subject.id, {
+            evaluations: [
+              { evaluationId: evId, title: 'Común', weight: 50, grade: 2 },
+            ],
+          })
+        ).status,
+      ).toBe(201);
+      expect(
+        await prisma.evaluationGrade.count({
+          where: { academicEvaluationId: evId },
+        }),
+      ).toBe(2);
+    });
+    it('limita la consulta de notas a materias asignadas, salvo dirección de grupo', async () => {
+      const f = await setup();
+      const ownRecord = await prisma.studentAcademicRecord.create({
+        data: {
+          studentId: tenantA.estudiante.id,
+          groupId: tenantA.group.id,
+          subjectId: tenantA.subject.id,
+          academicOfferingId: f.own.id,
+          notaFinal: 4,
+        },
+      });
+      const otherRecord = await prisma.studentAcademicRecord.create({
+        data: {
+          studentId: tenantA.estudiante.id,
+          groupId: tenantA.group.id,
+          subjectId: f.otherSubject.id,
+          academicOfferingId: f.other.id,
+          notaFinal: 1,
+        },
+      });
+      const read = (path: string, token = tenantA.profesorToken) =>
+        request(app.getHttpServer())
+          .get(path)
+          .set('Authorization', `Bearer ${token}`);
+      const own = await read(
+        `/performance/students/${tenantA.estudiante.id}/academic?v=2`,
+      );
+      expect(own.status).toBe(200);
+      expect(own.body.records.map((r) => r.id)).toEqual([ownRecord.publicId]);
+      expect(own.body.summary.promedioGeneral).toBe(4);
+      const roster = await read(
+        `/performance/groups/${tenantA.group.id}/students-academic?v=2`,
+      );
+      expect(roster.status).toBe(200);
+      expect(roster.body.students[0].records.map((r) => r.id)).toEqual([
+        ownRecord.publicId,
+      ]);
+      expect(roster.body.subjects.map((s) => s.id)).toEqual([
+        tenantA.subject.id,
+      ]);
+      const offerings = await read(
+        `/academic/groups/${tenantA.group.id}/offerings`,
+      );
+      expect(offerings.status).toBe(200);
+      expect(offerings.body.map((o) => o.id)).toEqual([f.own.id]);
+      expect(
+        (await read(`/academic/offerings/${f.other.id}/evaluations`)).status,
+      ).toBe(403);
+      await prisma.group.update({
+        where: { id: tenantA.group.id },
+        data: { directorId: tenantA.profesor.id },
+      });
+      const director = await read(
+        `/performance/students/${tenantA.estudiante.id}/academic?v=2`,
+      );
+      expect(new Set(director.body.records.map((r) => r.id))).toEqual(
+        new Set([ownRecord.publicId, otherRecord.publicId]),
+      );
+      const student = await read(
+        `/performance/students/${tenantA.estudiante.id}/academic?v=2`,
+        tenantA.estudianteToken,
+      );
+      expect(student.body.records).toHaveLength(2);
+    });
+    it('serializa creación sin orden y borrado contra guardado de notas', async () => {
+      const f = await setup();
+      const results = await Promise.all([
+        f.create(f.own.id, { titulo: 'Primera' }, tenantA.profesorToken),
+        f.create(f.own.id, { titulo: 'Segunda' }, tenantA.secretariaToken),
+      ]);
+      expect(results.map((r) => r.status)).toEqual([201, 201]);
+      expect(new Set(results.map((r) => r.body.orden)).size).toBe(2);
+      const ev = results[0].body;
+      const [saved, deleted] = await Promise.all([
+        f.grade(tenantA.estudiante.id, tenantA.subject.id, {
+          evaluations: [
+            {
+              evaluationId: ev.id,
+              title: ev.titulo,
+              updateMetadata: false,
+              grade: 4,
+            },
+          ],
+        }),
+        f.remove(ev.id, tenantA.profesorToken),
+      ]);
+      if (saved.status === 201) {
+        expect(deleted.status).toBe(409);
+        expect(
+          await prisma.evaluationGrade.count({
+            where: { academicEvaluationId: ev.id },
+          }),
+        ).toBe(1);
+      } else {
+        expect(saved.status).toBe(404);
+        expect(deleted.status).toBe(200);
+        expect(
+          await prisma.evaluationGrade.count({
+            where: { academicEvaluationId: ev.id },
+          }),
+        ).toBe(0);
+        expect(
+          await prisma.studentAcademicRecord.count({
+            where: { academicOfferingId: f.own.id },
+          }),
+        ).toBe(0);
+      }
+    });
+    it('el guardado de una nota no restaura metadatos obsoletos y audita plantillas', async () => {
+      const f = await setup();
+      const auditStart =
+        (await prisma.auditLog.aggregate({ _max: { id: true } }))._max.id ?? 0;
+      const response = await f.create(f.own.id, {
+        titulo: 'Original',
+        orden: 1,
+        porcentaje: 50,
+      });
+      expect(response.status).toBe(201);
+      const ev = response.body;
+      expect(
+        (
+          await f.grade(tenantA.estudiante.id, tenantA.subject.id, {
+            evaluations: [
+              { evaluationId: ev.id, title: 'Original', weight: 50, grade: 4 },
+            ],
+          })
+        ).status,
+      ).toBe(201);
+      expect(
+        (await f.update(ev.id, { titulo: 'Nombre actualizado' })).status,
+      ).toBe(200);
+      expect(
+        (
+          await f.grade(tenantA.estudiante.id, tenantA.subject.id, {
+            evaluations: [
+              {
+                evaluationId: ev.id,
+                title: 'Original',
+                weight: 50,
+                grade: 3.5,
+                updateMetadata: false,
+              },
+            ],
+          })
+        ).status,
+      ).toBe(201);
+      expect(
+        (
+          await prisma.academicEvaluation.findUniqueOrThrow({
+            where: { id: ev.id },
+          })
+        ).titulo,
+      ).toBe('Nombre actualizado');
+      const stale = await f.grade(tenantA.estudiante.id, tenantA.subject.id, {
+        evaluations: [
+          {
+            evaluationId: ev.id,
+            title: 'Otro',
+            weight: 25,
+            grade: 1,
+            updateMetadata: true,
+            expectedTemplateUpdatedAt: '2000-01-01T00:00:00.000Z',
+          },
+        ],
+      });
+      expect(stale.status).toBe(409);
+      expect(
+        (
+          await prisma.evaluationGrade.findFirstOrThrow({
+            where: { academicEvaluationId: ev.id },
+          })
+        ).nota,
+      ).toBe(3.5);
+      const blank = await f.grade(tenantA.estudiante.id, tenantA.subject.id, {
+        evaluations: [{ title: 'Nombre actualizado', grade: null }],
+      });
+      expect(blank.status).toBe(201);
+      expect(
+        (
+          await prisma.evaluationGrade.findFirstOrThrow({
+            where: { academicEvaluationId: ev.id },
+          })
+        ).nota,
+      ).toBe(3.5);
+      const audits = await prisma.auditLog.findMany({
+        where: {
+          tableName: 'AcademicEvaluation',
+          recordId: String(ev.id),
+          id: { gt: auditStart },
+        },
+        orderBy: { id: 'asc' },
+      });
+      expect(audits.map((a) => a.action)).toEqual(['CREATE', 'UPDATE']);
+      expect(audits[1].newValues).toMatchObject({
+        titulo: 'Nombre actualizado',
+      });
+    });
+    it('conserva la nota definitiva manual y las ausencias cuando se editan celdas sueltas', async () => {
+      const f = await setup();
+      await prisma.institutionGradingPolicy.upsert({
+        where: { institutionId: tenantA.institution.id },
+        update: { allowFinalOverride: true },
+        create: {
+          institutionId: tenantA.institution.id,
+          allowFinalOverride: true,
+        },
+      });
+      const first = await f.grade(tenantA.estudiante.id, tenantA.subject.id, {
+        parcial1: 3.8,
+        finalOverride: 4.6,
+        inasistenciasJustificadas: 2,
+      });
+      expect(first.status).toBe(201);
+      expect(first.body.final).toMatchObject({
+        value: 4.6,
+        source: 'OVERRIDE',
+        override: 4.6,
+      });
+      const later = await f.grade(tenantA.estudiante.id, tenantA.subject.id, {
+        parcial1: 4.0,
+      });
+      expect(later.status).toBe(201);
+      expect(later.body.final).toMatchObject({
+        value: 4.6,
+        source: 'OVERRIDE',
+        override: 4.6,
+      });
+      expect(later.body.record.inasistenciasJustificadas).toBe(2);
+      const cleared = await f.grade(tenantA.estudiante.id, tenantA.subject.id, {
+        finalOverride: null,
+      });
+      expect(cleared.status).toBe(201);
+      expect(cleared.body.final).toMatchObject({
+        value: 4,
+        source: 'COMPUTED',
+        override: null,
+      });
+      expect(cleared.body.record.inasistenciasJustificadas).toBe(2);
+    });
+    it('el superadministrador de plataforma no modifica evaluaciones ni consulta notas individuales', async () => {
+      const f = await setup();
+      const admin = await prisma.user.create({
+        data: {
+          role: 'SUPER_ADMIN',
+          nombres: 'Plataforma',
+          apellidos: 'Sintético',
+          email: 'platform-eval@test.edu',
+          password: HASHED_PASSWORD,
+        },
+      });
+      const login = await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email: admin.email, password: TEST_PASSWORD });
+      expect(login.status).toBe(201);
+      const token = login.body.access_token;
+      expect(
+        (await f.create(f.own.id, { titulo: 'No autorizado' }, token)).status,
+      ).toBe(403);
+      expect(
+        (
+          await request(app.getHttpServer())
+            .get(`/performance/students/${tenantA.estudiante.id}/academic?v=2`)
+            .set('Authorization', `Bearer ${token}`)
+        ).status,
+      ).toBe(403);
+    });
+    it('valida el DTO de evaluaciones antes de escribir', async () => {
+      const f = await setup();
+      const payloads = [
+        { titulo: '', orden: 1 },
+        { titulo: 'Peso', porcentaje: 120, orden: 1 },
+        { titulo: 'Tipo', tipo: 'NO_VALIDO', orden: 1 },
+        { titulo: 'Orden', orden: -1 },
+        { titulo: 'Inyección', orden: 1, academicOfferingId: f.other.id },
+      ];
+      for (const payload of payloads)
+        expect((await f.create(f.own.id, payload)).status).toBe(400);
+      expect(
+        await prisma.academicEvaluation.count({
+          where: { academicOfferingId: f.own.id },
+        }),
+      ).toBe(0);
+    });
+  });
+
   // ─── USERS ────────────────────────────────────────────────────────
   describe('Users: Secretaria A no ve usuarios de B', () => {
     it('GET /users no devuelve usuarios de B', async () => {

@@ -1,4 +1,8 @@
 import {
+  CreateAcademicEvaluationDto,
+  UpdateAcademicEvaluationDto,
+} from './dto/academic-evaluation.dto';
+import {
   Body,
   Controller,
   Delete,
@@ -510,42 +514,29 @@ export class AcademicController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.PROFESOR, UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.PROFESOR, UserRole.SECRETARIA)
   @Post('offerings/:offeringId/evaluations')
   createEvaluation(
     @Param('offeringId', ParseIntPipe) offeringId: number,
-    @Body()
-    dto: {
-      titulo: string;
-      tipo?: string;
-      porcentaje?: number;
-      orden?: number;
-      competencyCategory?: string;
-    },
+    @Body() dto: CreateAcademicEvaluationDto,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.academic.createEvaluation(req.user, offeringId, dto);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.PROFESOR, UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.PROFESOR, UserRole.SECRETARIA)
   @Put('evaluations/:evalId')
   updateEvaluation(
     @Param('evalId', ParseIntPipe) evalId: number,
-    @Body()
-    dto: {
-      titulo?: string;
-      tipo?: string;
-      porcentaje?: number;
-      orden?: number;
-    },
+    @Body() dto: UpdateAcademicEvaluationDto,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.academic.updateEvaluation(req.user, evalId, dto);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.PROFESOR, UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.PROFESOR, UserRole.SECRETARIA)
   @Delete('evaluations/:evalId')
   deleteEvaluation(
     @Param('evalId', ParseIntPipe) evalId: number,

@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import { FiCheck, FiLoader, FiPlus, FiXCircle } from "react-icons/fi";
+import { getErrorMessage } from "@/lib/errors";
 import { academicApi } from "@/lib/academicApi";
 import { performanceApi, type UpsertStudentAcademicInput } from "@/lib/performanceApi";
 import type { StudentAcademicRecord } from "@/lib/performanceApi";
@@ -30,6 +31,13 @@ function evaluationIdFromEval(ev: unknown): number | undefined {
   return undefined;
 }
 
+const parseGrade = (s: string): number | null => {
+    const t=s.trim();
+    if(t==="")return null;
+    const n=Number(t);
+    return Number.isFinite(n)&&n>=0&&n<=5?n:null;
+  };
+
 export interface CompetencyGradeViewProps {
   offeringId: number;
   groupId: number;
@@ -53,7 +61,7 @@ export interface CompetencyGradeViewProps {
   }>;
   /** Deshabilita edición (sin asignación o período cerrado). */
   disabled?: boolean;
-  onSaved?: () => void;
+  onSaved?: (refreshTemplates?:boolean) => void | Promise<void>;
 }
 
 export default function CompetencyGradeView({
@@ -72,65 +80,36 @@ export default function CompetencyGradeView({
   const [activeCat, setActiveCat] = useState<string>(COMPETENCY_ORDER[0]);
   const [draftTitle, setDraftTitle] = useState("");
   const [adding, setAdding] = useState(false);
-  const [evals, setEvals] = useState(existingEvaluations);
-  const [grades, setGrades] = useState<Record<string, string>>({});
+  const [evaluationError,setEvaluationError] = useState<string|null>(null);
+  const [localEvaluations,setLocalEvaluations]=useState<typeof existingEvaluations>([]);
+  const evals=useMemo(()=>[...existingEvaluations,...localEvaluations.filter(ev=>!existingEvaluations.some(server=>server.id===ev.id))],[existingEvaluations,localEvaluations]);
+  const [drafts,setDrafts]=useState<Record<string,string>>({});
+  const draftRef=useRef<Record<string,string>>({});
+  const dirtyRef=useRef(new Set<string>());
+  const savingRows=useRef(new Set<number>());
   const [rowStatus, setRowStatus] = useState<
     Record<number, "idle" | "saving" | "ok" | "error">
   >({});
 
-  const gradesRef = useRef(grades);
-  useEffect(() => {
-    gradesRef.current = grades;
-  }, [grades]);
-
-  const recordByStudentId = useMemo(() => {
-    const m: Record<number, StudentAcademicRecord | undefined> = {};
-    for (const row of studentRecords ?? []) {
-      m[row.studentId] = row.record;
-    }
-    return m;
-  }, [studentRecords]);
-
-  useEffect(() => {
-    setEvals(existingEvaluations);
-  }, [existingEvaluations]);
-
-  const hydrateKey = useMemo(
-    () =>
-      `${offeringId}|${existingEvaluations.map((e) => e.id).join(",")}|${students.map((s) => s.id).join(",")}`,
-    [offeringId, existingEvaluations, students],
-  );
-
-  useEffect(() => {
-    const next: Record<string, string> = {};
-    const byStudent =
-      initialGradesByStudent ??
-      (() => {
-        const m: Record<number, Record<number, number>> = {};
-        if (!studentRecords?.length) return m;
-        for (const row of studentRecords) {
-          const rec = row.record;
-          if (!rec?.evaluaciones?.length) continue;
-          const inner: Record<number, number> = {};
-          for (const ev of rec.evaluaciones) {
-            const id = evaluationIdFromEval(ev);
-            const g = gradeFromEval(ev);
-            if (id != null && g != null) inner[id] = g;
-          }
-          m[row.studentId] = inner;
-        }
-        return m;
-      })();
-
-    for (const s of students) {
-      const byEv = byStudent[s.id] ?? {};
-      for (const ev of existingEvaluations) {
-        const g = byEv[ev.id];
-        if (g != null) next[`${s.id}:${ev.id}`] = String(g);
+  // Server snapshots never discard a local unsaved cell. Only changed cells
+  // are sent, so another teacher's grades and absences are not replayed.
+  const serverGrades=useMemo(()=>{
+    const byStudent=initialGradesByStudent??Object.fromEntries((studentRecords??[]).map(row=>[
+      row.studentId,Object.fromEntries((row.record?.evaluaciones??[]).flatMap(ev=>{
+        const id=evaluationIdFromEval(ev),grade=gradeFromEval(ev);
+        return id!=null&&grade!=null?[[id,grade]]:[];
+      }))
+    ]));
+    const next:Record<string,string>={};
+    for(const student of students){
+      for(const ev of existingEvaluations){
+        const grade=byStudent[student.id]?.[ev.id];
+        if(grade!=null) next[`${student.id}:${ev.id}`]=String(grade);
       }
     }
-    setGrades(next);
-  }, [hydrateKey, initialGradesByStudent, studentRecords, students, existingEvaluations]);
+    return next;
+  },[initialGradesByStudent,studentRecords,students,existingEvaluations]);
+  const grades=useMemo(()=>({...serverGrades,...drafts}),[serverGrades,drafts]);
 
   const evalsByCat = useMemo(() => {
     const m: Record<string, typeof evals> = {};
@@ -147,55 +126,59 @@ export default function CompetencyGradeView({
 
   const setCell = (studentId: number, evalId: number, raw: string) => {
     const k = `${studentId}:${evalId}`;
-    setGrades((prev) => ({ ...prev, [k]: raw }));
+    dirtyRef.current.add(k);
+    draftRef.current={...draftRef.current,[k]:raw};
+    setDrafts(draftRef.current);
   };
-
-  const parseGrade = (s: string): number | null => {
-    const t = s.trim();
-    if (t === "") return null;
-    const n = Number(t);
-    if (Number.isNaN(n)) return null;
-    return Math.min(5, Math.max(0, Math.round(n * 10) / 10));
-  };
-
-  function buildPayloadForStudent(
-    studentId: number,
-    g: Record<string, string>,
-  ): UpsertStudentAcademicInput {
-    const evaluations = evals.map((ev) => ({
-      evaluationId: ev.id,
-      title: ev.titulo,
-      type: "PARCIAL",
-      grade: parseGrade(g[`${studentId}:${ev.id}`] ?? ""),
-    }));
-    const rec = recordByStudentId[studentId];
-    return {
-      expectedOfferingId: offeringId,
-      evaluations,
-      inasistenciasJustificadas: rec?.inasistenciasJustificadas ?? 0,
-      inasistenciasInjustificadas: rec?.inasistenciasInjustificadas ?? 0,
-      observaciones: rec?.observaciones ?? undefined,
-      progresoMateria: rec?.progresoMateria ?? undefined,
-    };
-  }
 
   const saveStudentRow = async (studentId: number) => {
-    if (disabled) return;
-    setRowStatus((s) => ({ ...s, [studentId]: "saving" }));
+    if (disabled || savingRows.current.has(studentId)) return;
+    const prefix=`${studentId}:`;
+    const cells=evals.flatMap(ev=>{
+      const key=prefix+ev.id;
+      return dirtyRef.current.has(key)?[{ev,key,raw:draftRef.current[key]??""}]:[];
+    });
+    if(!cells.length) return;
+    if(cells.some(cell=>cell.raw.trim()!==""&&parseGrade(cell.raw)==null)){
+      setEvaluationError("Ingresa una nota válida entre 0 y 5.");
+      setRowStatus(s=>({...s,[studentId]:"error"}));
+      return;
+    }
+    savingRows.current.add(studentId);
+    setRowStatus(s=>({...s,[studentId]:"saving"}));
+    setEvaluationError(null);
+    const payload:UpsertStudentAcademicInput={
+      expectedOfferingId:offeringId,
+      evaluations:cells.map(({ev,raw})=>({
+        evaluationId:ev.id,title:ev.titulo,updateMetadata:false,grade:parseGrade(raw),
+      })),
+    };
     try {
-      await performanceApi.upsertStudentAcademic(
-        groupId,
-        studentId,
-        subjectId,
-        buildPayloadForStudent(studentId, gradesRef.current),
-      );
-      setRowStatus((s) => ({ ...s, [studentId]: "ok" }));
-      onSaved?.();
-      setTimeout(() => {
-        setRowStatus((s) => ({ ...s, [studentId]: "idle" }));
-      }, 2000);
-    } catch {
-      setRowStatus((s) => ({ ...s, [studentId]: "error" }));
+      await performanceApi.upsertStudentAcademic(groupId,studentId,subjectId,payload);
+    } catch(cause) {
+      setEvaluationError(getErrorMessage(cause,"No se pudieron guardar las notas. Revisa los datos y vuelve a intentar."));
+      setRowStatus(s=>({...s,[studentId]:"error"}));
+      savingRows.current.delete(studentId);
+      return;
+    }
+    // The write succeeded. Never re-send it merely because reloading failed.
+    for(const {key,raw} of cells){
+      if(draftRef.current[key]===raw) dirtyRef.current.delete(key);
+    }
+    try{
+      if(onSaved) {
+        await onSaved(false);
+        const next={...draftRef.current};
+        for(const {key} of cells) if(!dirtyRef.current.has(key)) delete next[key];
+        draftRef.current=next;
+        setDrafts(next);
+      }
+    }catch{
+      setEvaluationError("Las notas se guardaron, pero no pudimos actualizar la vista. Recarga el grupo para ver los datos confirmados.");
+    }finally{
+      savingRows.current.delete(studentId);
+      setRowStatus(s=>({...s,[studentId]:"ok"}));
+      setTimeout(()=>setRowStatus(s=>s[studentId]==="ok"?{...s,[studentId]:"idle"}:s),2000);
     }
   };
 
@@ -207,7 +190,7 @@ export default function CompetencyGradeView({
       for (const ev of evals) {
         const cat = ev.competencyCategory;
         if (!cat) continue;
-        const g = parseGrade(getCell(s.id, ev.id));
+        const g = parseGrade(grades[`${s.id}:${ev.id}`] ?? "");
         if (g != null) {
           if (!byCat[cat]) byCat[cat] = [];
           byCat[cat].push(g);
@@ -228,7 +211,7 @@ export default function CompetencyGradeView({
     for (const s of students) {
       const parts: Array<{ nota: number; competencyCategory: string | null }> = [];
       for (const ev of evals) {
-        const g = parseGrade(getCell(s.id, ev.id));
+        const g = parseGrade(grades[`${s.id}:${ev.id}`] ?? "");
         if (g != null) parts.push({ nota: g, competencyCategory: ev.competencyCategory });
       }
       out[s.id] = computeCompetencyFinal(parts, competencyWeights);
@@ -255,16 +238,15 @@ export default function CompetencyGradeView({
     if (disabled) return;
     const title = draftTitle.trim();
     if (!title) return;
-    const maxOrden = evals.length ? Math.max(...evals.map((e) => e.orden)) : 0;
     setAdding(true);
+    setEvaluationError(null);
     try {
       const created = await academicApi.createEvaluation(offeringId, {
         titulo: title,
         tipo: "PARCIAL",
-        orden: maxOrden + 1,
         competencyCategory: category,
       });
-      setEvals((prev) => [
+      setLocalEvaluations((prev) => [
         ...prev,
         {
           id: created.id,
@@ -275,7 +257,16 @@ export default function CompetencyGradeView({
         },
       ]);
       setDraftTitle("");
-      onSaved?.();
+      try{
+        if(onSaved){
+          await onSaved(true);
+          setLocalEvaluations(prev=>prev.filter(ev=>ev.id!==created.id));
+        }
+      }catch{
+        setEvaluationError("La evaluación se creó, pero no pudimos actualizar la vista. Recarga el grupo.");
+      }
+    } catch(cause) {
+      setEvaluationError(getErrorMessage(cause,"No se pudo crear la evaluación."));
     } finally {
       setAdding(false);
     }
@@ -374,6 +365,7 @@ export default function CompetencyGradeView({
         </div>
       </div>
 
+      {evaluationError && <p role="alert" className="text-sm text-rec-danger-text">{evaluationError}</p>}
       {/* SECCIÓN C */}
       <div>
         <p className="text-sm font-medium text-rec-text-primary mb-2">Resumen por categoría (grupo)</p>
@@ -511,7 +503,8 @@ export default function CompetencyGradeView({
                               value={getCell(s.id, ev.id)}
                               onChange={(e) => setCell(s.id, ev.id, e.target.value)}
                               onBlur={() => void saveStudentRow(s.id)}
-                              disabled={disabled}
+                              disabled={disabled || rowStatus[s.id]==="saving"}
+                              aria-label={`Nota de ${s.name} · ${ev.titulo}`}
                               className="w-16 rounded border border-rec-border-default bg-rec-bg-elevated px-1 py-1 text-center text-sm text-rec-text-primary disabled:opacity-60"
                             />
                           </td>
@@ -529,7 +522,8 @@ export default function CompetencyGradeView({
                       <span className="font-bold text-rec-text-primary tabular-nums">
                         {studentFinals[s.id] != null ? studentFinals[s.id]!.toFixed(2) : "—"}
                       </span>
-                      <span className="inline-flex h-4 items-center justify-center">
+                      <span className="inline-flex h-4 items-center justify-center" aria-live="polite">
+                        <span className="sr-only">{rowStatus[s.id]==="saving"?"Guardando":rowStatus[s.id]==="ok"?"Guardado":rowStatus[s.id]==="error"?"Error al guardar":""}</span>
                         {rowStatus[s.id] === "saving" && (
                           <FiLoader className="h-3.5 w-3.5 animate-spin text-rec-text-muted" />
                         )}
@@ -548,7 +542,7 @@ export default function CompetencyGradeView({
           </table>
         </div>
         <p className="text-xs text-rec-text-muted mt-2">
-          Escala 0–5. Las notas se guardan al salir de cada fila (después de editar una celda).
+          Escala 0–5. Solo se guardan las celdas que modificas al salir de ellas.
         </p>
       </div>
     </div>

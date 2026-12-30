@@ -26,7 +26,7 @@ describe('PerformanceService', () => {
     academicEvaluation: {
       findFirst: jest.Mock;
       create: jest.Mock;
-      upsert: jest.Mock;
+      findUnique: jest.Mock;
     };
     subject: { findUnique: jest.Mock };
     gradePerformance: { upsert: jest.Mock };
@@ -37,7 +37,7 @@ describe('PerformanceService', () => {
       findUnique: jest.Mock;
     };
     institutionGradingPolicy: { findUnique: jest.Mock };
-    auditLog: { createMany: jest.Mock };
+    auditLog: { createMany: jest.Mock; create: jest.Mock };
     evaluationGrade: { upsert: jest.Mock; findMany: jest.Mock };
     $executeRaw: jest.Mock;
     $queryRaw: jest.Mock;
@@ -55,7 +55,7 @@ describe('PerformanceService', () => {
       academicEvaluation: {
         findFirst: jest.fn(),
         create: jest.fn(),
-        upsert: jest.fn(),
+        findUnique: jest.fn(),
       },
       subject: { findUnique: jest.fn() },
       gradePerformance: { upsert: jest.fn() },
@@ -68,7 +68,7 @@ describe('PerformanceService', () => {
       institutionGradingPolicy: {
         findUnique: jest.fn().mockResolvedValue(null),
       },
-      auditLog: { createMany: jest.fn() },
+      auditLog: { createMany: jest.fn(), create: jest.fn() },
       evaluationGrade: { upsert: jest.fn(), findMany: jest.fn() },
       $executeRaw: jest.fn(),
       $queryRaw: jest.fn(),
@@ -267,14 +267,22 @@ describe('PerformanceService', () => {
       updatedAt: fixedUpdatedAt,
     });
 
-    prisma.academicEvaluation.findFirst
+    prisma.academicEvaluation.findUnique
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(null)
-      .mockResolvedValue({ id: 9101 });
-
-    prisma.academicEvaluation.upsert
-      .mockResolvedValueOnce({ id: 9101 })
-      .mockResolvedValueOnce({ id: 9102 })
+      .mockResolvedValueOnce({
+        id: 9101,
+        tipo: 'PARCIAL',
+        termSlot: 1,
+        titulo: 'Parcial 1',
+      })
+      .mockResolvedValueOnce({
+        id: 9102,
+        tipo: 'PARCIAL',
+        termSlot: 2,
+        titulo: 'Parcial 2',
+      });
+    prisma.academicEvaluation.create
       .mockResolvedValueOnce({ id: 9101 })
       .mockResolvedValueOnce({ id: 9102 });
 
@@ -312,7 +320,7 @@ describe('PerformanceService', () => {
       payload,
     );
     const templateCallsAfterFirstRun =
-      prisma.academicEvaluation.upsert.mock.calls.length;
+      prisma.academicEvaluation.create.mock.calls.length;
 
     const second = await service.upsertStudentAcademic(
       actor,
@@ -328,8 +336,8 @@ describe('PerformanceService', () => {
     expect(prisma.evaluationGrade.upsert).toHaveBeenCalledTimes(4);
 
     expect(templateCallsAfterFirstRun).toBe(2);
-    expect(prisma.academicEvaluation.upsert).toHaveBeenCalledTimes(4);
-    expect(prisma.academicEvaluation.create).not.toHaveBeenCalled();
+    expect(prisma.academicEvaluation.findUnique).toHaveBeenCalledTimes(4);
+    expect(prisma.academicEvaluation.create).toHaveBeenCalledTimes(2);
 
     const [firstUpsertCall, secondUpsertCall] = prisma.studentAcademicRecord
       .upsert.mock.calls as [

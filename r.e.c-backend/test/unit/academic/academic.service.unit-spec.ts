@@ -81,6 +81,7 @@ describe('AcademicService (unit)', () => {
       findFirst: jest.fn(),
       findUnique: jest.fn(),
     },
+    evaluationGrade: { findFirst: jest.fn() },
     academicEvaluation: {
       create: jest.fn(),
       findMany: jest.fn(),
@@ -160,6 +161,45 @@ describe('AcademicService (unit)', () => {
     );
     prisma.studentGroup.findMany.mockResolvedValue([]);
     prisma.studentGroup.findFirst.mockResolvedValue(null);
+    prisma.auditLog.create.mockResolvedValue({});
+  }
+
+  function mockEvaluationTransaction() {
+    prisma.$transaction.mockImplementation((fn) => fn(prisma));
+    prisma.$queryRaw.mockReset();
+    prisma.$queryRaw.mockImplementation((strings: TemplateStringsArray) => {
+      const sql = strings.join('');
+      if (sql.includes('"User"'))
+        return Promise.resolve([
+          {
+            id: 1,
+            role: UserRole.SECRETARIA,
+            institutionId: 100,
+            authVersion: 0,
+            deletedAt: null,
+          },
+        ]);
+      if (sql.includes('"Institution"'))
+        return Promise.resolve([
+          { id: 100, activa: true, authVersion: 0, deletedAt: null },
+        ]);
+      if (sql.includes('"Group"'))
+        return Promise.resolve([{ id: 10, directorId: null }]);
+      if (sql.includes('"AcademicPeriod"')) return Promise.resolve([{ id: 5 }]);
+      if (sql.includes('"GroupSubject"')) return Promise.resolve([{ id: 50 }]);
+      if (sql.includes('"AcademicOffering"'))
+        return Promise.resolve([{ id: 100 }]);
+      throw new Error('Unexpected transaction query');
+    });
+    prisma.academicOffering.findFirst.mockReset().mockResolvedValue({
+      id: 100,
+      groupId: 10,
+      subjectId: 1,
+      academicPeriodId: 5,
+    });
+    prisma.academicEvaluation.findFirst.mockReset().mockResolvedValue(null);
+    prisma.evaluationGrade.findFirst.mockReset().mockResolvedValue(null);
+    prisma.academicEvaluation.findUnique.mockReset();
     prisma.auditLog.create.mockResolvedValue({});
   }
 
@@ -1056,8 +1096,14 @@ describe('AcademicService (unit)', () => {
   // ─── Evaluaciones ─────────────────────────────────────────────────────
 
   describe('createEvaluation', () => {
+    beforeEach(mockEvaluationTransaction);
     it('crea una evaluación para una oferta válida', async () => {
-      prisma.academicOffering.findFirst.mockResolvedValue({ id: 100 });
+      prisma.academicOffering.findFirst.mockResolvedValue({
+        id: 100,
+        groupId: 10,
+        subjectId: 1,
+        academicPeriodId: 5,
+      });
       prisma.academicEvaluation.findFirst.mockResolvedValue(null);
       prisma.academicEvaluation.create.mockResolvedValue({
         id: 1,
@@ -1084,7 +1130,12 @@ describe('AcademicService (unit)', () => {
     });
 
     it('rechaza orden duplicado', async () => {
-      prisma.academicOffering.findFirst.mockResolvedValue({ id: 100 });
+      prisma.academicOffering.findFirst.mockResolvedValue({
+        id: 100,
+        groupId: 10,
+        subjectId: 1,
+        academicPeriodId: 5,
+      });
       prisma.academicEvaluation.findFirst.mockResolvedValue({
         id: 5,
         orden: 1,
@@ -1100,10 +1151,14 @@ describe('AcademicService (unit)', () => {
   });
 
   describe('deleteEvaluation', () => {
+    beforeEach(mockEvaluationTransaction);
     it('elimina la evaluación', async () => {
+      prisma.academicEvaluation.findFirst.mockResolvedValueOnce({
+        academicOfferingId: 100,
+      });
       prisma.academicEvaluation.findUnique.mockResolvedValue({
         id: 1,
-        academicOffering: { group: { institutionId: 100 } },
+        academicOfferingId: 100,
       });
       prisma.academicEvaluation.delete.mockResolvedValue({ id: 1 });
 
@@ -1121,14 +1176,11 @@ describe('AcademicService (unit)', () => {
     });
 
     it('rechaza evaluación de otra institución', async () => {
-      prisma.academicEvaluation.findUnique.mockResolvedValue({
-        id: 1,
-        academicOffering: { group: { institutionId: 200 } },
-      });
+      prisma.academicEvaluation.findFirst.mockResolvedValueOnce(null);
 
       await expect(
         service.deleteEvaluation(secretariaActor, 1),
-      ).rejects.toThrow(BadRequestException);
+      ).rejects.toThrow(NotFoundException);
     });
   });
 
@@ -1295,7 +1347,11 @@ describe('AcademicService (unit)', () => {
   // ─── updateEvaluation ─────────────────────────────────────────────────
 
   describe('updateEvaluation', () => {
+    beforeEach(mockEvaluationTransaction);
     it('actualiza una evaluación', async () => {
+      prisma.academicEvaluation.findFirst.mockResolvedValueOnce({
+        academicOfferingId: 100,
+      });
       prisma.academicEvaluation.findUnique.mockResolvedValue({
         id: 1,
         orden: 1,
@@ -1323,6 +1379,9 @@ describe('AcademicService (unit)', () => {
     });
 
     it('rechaza conflicto de orden', async () => {
+      prisma.academicEvaluation.findFirst.mockResolvedValueOnce({
+        academicOfferingId: 100,
+      });
       prisma.academicEvaluation.findUnique.mockResolvedValue({
         id: 1,
         orden: 1,

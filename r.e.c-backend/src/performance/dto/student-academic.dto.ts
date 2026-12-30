@@ -1,6 +1,8 @@
 import { EvaluacionTipo } from '@prisma/client';
 import {
   IsArray,
+  IsBoolean,
+  IsDateString,
   ArrayMaxSize,
   IsEnum,
   IsNotEmpty,
@@ -13,7 +15,7 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 
 export type GradeEntryJson = { label: string; value: number };
 
@@ -23,6 +25,17 @@ export class UpsertStudentAcademicEvaluationDto {
   @Min(1)
   evaluationId?: number;
 
+  @IsOptional()
+  @IsBoolean()
+  updateMetadata?: boolean;
+
+  @IsOptional()
+  @IsDateString()
+  expectedTemplateUpdatedAt?: string;
+
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
   @MaxLength(200)
   @IsNotEmpty()

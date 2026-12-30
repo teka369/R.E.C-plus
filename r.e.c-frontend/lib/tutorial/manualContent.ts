@@ -130,7 +130,9 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
         items: [
           "Selecciona el **grupo activo**, luego un estudiante y abre la tarjeta de la materia.",
           "Verifica el período académico activo y selecciona el corte. Si cambió el período, actualiza la página antes de volver a guardar.",
-          "Pulsa **Guardar cambios** y espera la confirmación. Los registros anteriores sin período confirmado se consultan por separado, no se editan como notas actuales.",
+          "En el modo de notas estándar, pulsa **Guardar cambios** y espera la confirmación. En el modo competencias, las celdas modificadas se guardan al salir de ellas.",
+          "El título, el corte y el peso pertenecen a la evaluación del grupo. Si otros estudiantes ya tienen notas, no puedes cambiar esos datos desde la ficha de un solo alumno.",
+          "Los registros anteriores sin período confirmado se consultan por separado; no se editan como notas actuales.",
         ],
       },
       {

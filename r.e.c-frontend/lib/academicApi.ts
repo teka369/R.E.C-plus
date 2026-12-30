@@ -234,9 +234,10 @@ export const academicApi = {
     await api.put("/academic/grading-policy", payload);
   },
 
-  async listGroupOfferings(groupId: number, periodId?: number): Promise<GroupOfferingRow[]> {
+  async listGroupOfferings(groupId: number, periodId?: number, signal?:AbortSignal): Promise<GroupOfferingRow[]> {
     const res = await api.get<GroupOfferingRow[]>(`/academic/groups/${groupId}/offerings`, {
       params: periodId != null ? { periodId } : undefined,
+      signal,
     });
     return res.data;
   },

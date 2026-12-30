@@ -11,6 +11,7 @@ export type GradeEntry = {
 };
 
 export type AcademicEvaluationGrade = {
+  templateUpdatedAt?: string;
   /** id de AcademicEvaluation en backend (overview v2 / estudiante v2) */
   evaluationId?: number;
   titulo: string;
@@ -138,10 +139,12 @@ export type StudentAcademicRecord = {
 };
 
 export type UpsertStudentAcademicEvaluationPayload = {
+  updateMetadata?: boolean;
+  expectedTemplateUpdatedAt?: string;
   evaluationId?: number;
   title: string;
   type?: string;
-  termSlot?: number;
+  termSlot?: number | null;
   weight?: number | null;
   grade?: number | null;
 };

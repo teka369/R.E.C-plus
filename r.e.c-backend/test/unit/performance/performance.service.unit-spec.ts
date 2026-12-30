@@ -7,14 +7,17 @@ describe('PerformanceService (unit)', () => {
   const prisma = {
     $transaction: jest.fn(),
     $queryRaw: jest.fn(),
-    auditLog: { createMany: jest.fn() },
+    auditLog: { createMany: jest.fn(), create: jest.fn() },
     group: {
       findFirst: jest.fn(),
       findUnique: jest.fn(),
       findMany: jest.fn(),
     },
     user: { findFirst: jest.fn(), findUnique: jest.fn() },
-    teacherAssignment: { findFirst: jest.fn() },
+    teacherAssignment: {
+      findFirst: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
     studentGroup: {
       findFirst: jest.fn(),
       findMany: jest.fn(),
@@ -725,7 +728,7 @@ describe('PerformanceService (unit)', () => {
         nombre: 'Matemáticas',
       });
       (prisma as any).academicEvaluation = {
-        upsert: jest.fn().mockResolvedValue({ id: 300, porcentaje: null }),
+        findUnique: jest.fn().mockResolvedValue(null),
         findFirst: jest.fn().mockResolvedValue(null),
         create: jest.fn().mockResolvedValue({ id: 300, porcentaje: null }),
       };

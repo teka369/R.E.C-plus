@@ -2,7 +2,7 @@
 
 import { getErrorMessage } from "@/lib/errors";
 import { LegacyAcademicRecords } from "@/components/LegacyAcademicRecords";
-import { type FormEvent, useEffect, useId, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import dynamic from "next/dynamic";
@@ -52,6 +52,8 @@ const PERIOD_NUMBERS = [1, 2, 3, 4] as const;
 type EvaluationEditorRow = {
   clientId: string;
   evaluationId?: number;
+  templateUpdatedAt?: string;
+  metadataEdited?: boolean;
   title: string;
   termSlot: number | null;
   weight: string;
@@ -149,6 +151,7 @@ function fromRecord(record: StudentAcademicRecord | undefined): SubjectFormState
     return {
       clientId: newClientId(),
       evaluationId: v.evaluationId,
+      templateUpdatedAt: v.templateUpdatedAt,
       title: v.titulo,
       termSlot:
         typeof v.termSlot === "number" && v.termSlot >= 1 && v.termSlot <= 4 ? v.termSlot : null,
@@ -311,6 +314,8 @@ export default function DocenteGestionAcademicaPage() {
   const { user } = useAuth();
   const [assignments, setAssignments] = useState<TeacherAssignment[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string>("");
+  const selectedGroupRef=useRef("");
+  useEffect(()=>{selectedGroupRef.current=selectedGroupId;},[selectedGroupId]);
   const [selectedStudentId, setSelectedStudentId] = useState<string>("");
   const [overview, setOverview] = useState<GroupAcademicOverview | null>(null);
   const [loadingAssignments, setLoadingAssignments] = useState(true);
@@ -320,6 +325,8 @@ export default function DocenteGestionAcademicaPage() {
   const [savingSubjectId, setSavingSubjectId] = useState<number | null>(null);
   const [termSlotFilter, setTermSlotFilter] = useState<string>("all");
   const [groupOfferings, setGroupOfferings] = useState<GroupOfferingRow[] | null>(null);
+  const [offeringsError,setOfferingsError]=useState<string|null>(null);
+  const [offeringsRetry,setOfferingsRetry]=useState(0);
 
   const groups = useMemo(() => {
     const map = new Map<number, { id: number; label: string }>();
@@ -463,22 +470,23 @@ export default function DocenteGestionAcademicaPage() {
     return () => { cancelled = true; };
   }, [selectedGroupId]);
 
+  const overviewGroupId=overview?.group.id;
+  const overviewPeriodId=overview?.academicPeriod?.id;
   useEffect(() => {
     const groupId = Number(selectedGroupId);
-    if (!groupId || !overview || overview.group.id !== groupId) return;
-    let cancelled = false;
+    if (!groupId || overviewGroupId !== groupId || !isCompetencyMode) return;
+    const controller = new AbortController();
     void (async () => {
       try {
-        const rows = await academicApi.listGroupOfferings(groupId, overview.academicPeriod?.id);
-        if (!cancelled) setGroupOfferings(rows);
-      } catch {
-        if (!cancelled) setGroupOfferings([]);
+        setOfferingsError(null);
+        const rows = await academicApi.listGroupOfferings(groupId, overviewPeriodId,controller.signal);
+        if (!controller.signal.aborted) setGroupOfferings(rows);
+      } catch (cause) {
+        if (!controller.signal.aborted) setOfferingsError(getErrorMessage(cause,"No se pudieron cargar las evaluaciones del grupo."));
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedGroupId, overview]);
+    return () => controller.abort();
+  }, [selectedGroupId, overviewGroupId, overviewPeriodId, isCompetencyMode, offeringsRetry]);
 
   const saveSubject = async (subjectId: number, form: SubjectFormState, event: FormEvent) => {
     event.preventDefault();
@@ -501,15 +509,17 @@ export default function DocenteGestionAcademicaPage() {
       ...form.evaluations.map((ev) => ({
         evaluationId: ev.evaluationId,
         title: ev.title.trim() || "Evaluación",
-        type: "PARCIAL",
-        termSlot: ev.termSlot ?? undefined,
+        type: ev.evaluationId == null ? "PARCIAL" : undefined,
+        termSlot: ev.termSlot,
+        updateMetadata: ev.evaluationId == null || Boolean(ev.metadataEdited),
+        expectedTemplateUpdatedAt: ev.templateUpdatedAt,
         weight: toNum(ev.weight),
         grade: toNum(ev.grade) ?? null,
       })),
       ...form.removedPersisted.map((r) => ({
         evaluationId: r.evaluationId,
         title: r.title.trim() || "Evaluación",
-        type: "PARCIAL",
+        updateMetadata: false,
         grade: null as null,
       })),
     ];
@@ -603,7 +613,7 @@ export default function DocenteGestionAcademicaPage() {
                   style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)" }}
                   value={selectedGroupId}
                   disabled={savingSubjectId !== null}
-                  onChange={(e) => setSelectedGroupId(e.target.value)}
+                  onChange={(e) => {selectedGroupRef.current=e.target.value;setSelectedGroupId(e.target.value);}}
                 >
                   {groups.map((g) => (
                     <option key={g.id} value={g.id}>
@@ -763,6 +773,11 @@ export default function DocenteGestionAcademicaPage() {
                         <div className="rounded-xl border border-rec-border-default bg-rec-bg-base px-4 py-3 text-sm text-rec-text-muted">
                           No tienes materias asignadas para este grupo en tus asignaciones docentes.
                         </div>
+                      ) : isCompetencyMode && offeringsError ? (
+                        <div role="alert" className="rounded-xl border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text">
+                          <p>{offeringsError}</p>
+                          <button type="button" className="mt-2 font-semibold underline" onClick={()=>setOfferingsRetry(n=>n+1)}>Reintentar</button>
+                        </div>
                       ) : isCompetencyMode && groupOfferings === null ? (
                         <div className="rounded-xl border border-rec-border-default bg-rec-bg-base px-4 py-3 text-sm text-rec-text-muted">
                           Cargando ofertas académicas del grupo…
@@ -810,20 +825,16 @@ export default function DocenteGestionAcademicaPage() {
                                   record: s.records.find((r) => r.subjectId === subject.id),
                                 }))}
                                 disabled={!editable || !!cannotSaveGradesReason}
-                                onSaved={async () => {
+                                onSaved={async (refreshTemplates) => {
                                   const gid = Number(selectedGroupId);
                                   if (!gid) return;
-                                  try {
-                                    const data = await performanceApi.getGroupAcademicOverview(gid);
-                                    setOverview(data);
-                                    const rows = await academicApi.listGroupOfferings(
-                                      gid,
-                                      data.academicPeriod?.id,
-                                    );
-                                    setGroupOfferings(rows);
-                                  } catch {
-                                    /* noop */
-                                  }
+                                  const data=await performanceApi.getGroupAcademicOverview(gid);
+                                  const rows=refreshTemplates
+                                    ? await academicApi.listGroupOfferings(gid,data.academicPeriod?.id)
+                                    : undefined;
+                                  if(Number(selectedGroupRef.current)!==gid) return;
+                                  setOverview(current=>current?.group.id===gid?data:current);
+                                  if(rows) setGroupOfferings(rows);
                                 }}
                               />
                             );
@@ -1063,7 +1074,10 @@ function SubjectEditor({
   const updateEvaluation = (clientId: string, patch: Partial<EvaluationEditorRow>) => {
     setForm((prev) => ({
       ...prev,
-      evaluations: prev.evaluations.map((e) => (e.clientId === clientId ? { ...e, ...patch } : e)),
+      evaluations: prev.evaluations.map((e) => e.clientId === clientId ? {
+        ...e, ...patch,
+        metadataEdited: Boolean(e.metadataEdited || patch.title !== undefined || patch.termSlot !== undefined || patch.weight !== undefined),
+      } : e),
     }));
   };
 
@@ -1247,6 +1261,7 @@ function SubjectEditor({
                     type="text"
                     className="flex-1 min-w-[120px] rounded-xl border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)] disabled:opacity-60"
                     style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)" }}
+                    title="El título, corte y peso pertenecen a la evaluación compartida por el grupo."
                     placeholder="Título de la evaluación"
                     value={ev.title}
                     onChange={(e) => updateEvaluation(ev.clientId, { title: e.target.value })}
