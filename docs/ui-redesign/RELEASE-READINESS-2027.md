@@ -548,3 +548,105 @@ flujos, tutoriales y arquitectura.
 - Build Prisma + Nest exit 0; lint backend exit 0 tras ajustar formato.
   No se repitió Playwright local; se verificará en CI. NO-GO para
   producción hasta resolver los demás bloques; no merge/despliegue.
+
+## Ciclo 8 — 29 dic 2026, 19:23 COT — P0 frontend / catálogos
+
+Base `66bd5193a84f71d4fa0bedd7004585a0f0e713fa`. [CI #108](https://github.com/teka369/R.E.C-plus/actions/runs/52637218162):
+596/596 unit, 141/141 integración, 2/2 Redis, 4/4 Nest E2E,
+43/43 Playwright; guards, lint/build backend y build frontend
+verdes; lint frontend sigue rojo.
+
+### Defecto visible y corrección
+
+La API ya paginaba correctamente, pero las tres funciones
+`listGrades/listGroups/listSubjects` devolvían sólo `data` de
+la página por defecto (20), sin leer meta. Antes del cambio:
+una institución sintética separada de fixtures anteriores con
+105 grupos y 105 materias, en navegador Chromium real y
+PostgreSQL/Nest/BFF reales, mostraba **1 grado, 20 grupos,
+20 materias**. La prueba falló esperando 105, con error-context
+y captura. El colegio no podía seleccionar los 85 restantes.
+
+Nueva función compartida `collectCatalogPages` y adaptador
+`listCatalog`, reutilizados en los tres métodos. Conserva
+contrato de array para todos los consumidores (no duplicar
+la lógica en 20+ llamadas de pantalla), pide hasta 100 filas
+por solicitud (máximo API), secuencialmente y acotado al
+total de páginas inicial, valida metadatos/longitud/IDs
+duplicados, interrumpe ante fallo o cambio de total; no
+entrega datos parciales. No se aumentan límites de API ni
+permisos. Paginación offset no es snapshot, y cambios
+concurrentes con igual conteo podrían no ser detectables:
+considerar búsqueda/paginación de servidor para catálogos
+muy grandes. En Secretaría/Grupos y estructura se espera el
+resultado completo, se muestra carga, error y reintento
+en vez de una estructura vacía/parcial. AbortController
+cancela peticiones previas cuando se desmonta o se reintenta.
+El método de usuarios acepta signal sin modificar todavía
+su paginación. Gramática de contadores en singular.
+
+Medición de peticiones: 105 filas se recuperan en **2**
+peticiones por catálogo (100 + 5, verificadas en navegador
+para grupos/materias); de usar páginas de 20 serían 6.
+Antes sólo una petición incompleta; no comparar su coste
+como si entregara igual funcionalidad. Para 0, 20, 21, 100
+filas, una solicitud; pruebas incluyen 105, duplicados,
+cambios concurrentes de conteo, fallo de próxima página y
+cancelación. No afirmar mejora de latencia/LCP aún.
+En prueba real se selecciona grupo y materia #105,
+se verifica habilitación de asignación e inexistencia de
+nombres de otra institución; a 390 px sin overflow horizontal.
+Otra prueba falla página 2 HTTP 503, comprueba que no
+se renderiza formulario parcial y reintenta con éxito.
+10/10 pruebas nuevas (2 browser reales y 8 recolector,
+sin mockear caso principal). Seed aparte, guard E2E
+y PostgreSQL desechable recedu_e2e; nunca datos reales.
+Chromium local alternativo 158.0.1, config temporal sólo
+ejecutable y vídeo desactivado por herramientas no
+disponibles; CI mantiene configuración oficial.
+
+### Inventario inicial de actualización razonada (P0)
+
+Consultado 29 dic por `npm view <paquete> dist-tags.latest`
+(registro npm oficial), lock congelado actual y
+[índice oficial de Node](https://nodejs.org/dist/index.json).
+No aplicar versiones sólo por número mayor:
+| Herramienta | Actual instalado/lock | Latest observado / decisión inicial |
+|---|---|---|
+| Node | 26.15.1 Lithium LTS | latest 27.0.0-alpha.0.5.0; mantener LTS (es último LTS en índice) |
+| npm | 11.21.3 incluido en Node LTS | 12.2.3, no cambiar a ciegas: proyecto usa pnpm |
+| pnpm | 12.25.1 | 12.31.0, candidato con validación de lock/CI |
+| Prisma CLI/client/adapter-pg | 7.10.1 los tres | CLI 8.0.1; client/adapter latest 7.10.1 y solicitar 8.0.1 devuelve E404; mantener alineados 7.10.1 |
+| pg | 8.23.1 | 8.23.1, mantener |
+| Next | 16.4.6 | 16.5.3, candidato junto a eslint-config-next |
+| React/React DOM | 19.3.1 | 19.3.1, mantener |
+| Nest common/core | 12.6.3 | 12.8.0, evaluar familia de paquetes y peers |
+| TypeScript | 6.0.3 | 7.1.2; parser/typescript-eslint lock exige <6.1.0; no actualizar sin compatibilidad |
+| ioredis | 6.1.0 | 6.2.0, evaluar integración Redis |
+| axios | 1.21.1 | 1.23.0, candidato: revisar changelog/advisories y BFF/auth |
+
+Esto es inventario, no auditoría de CVEs completa. npm
+registry muestra versiones disparejas Prisma; no inferir
+compatibilidad ni migrar CLI sola. Next 16.5.3 declara Node
+>=20.9 y peer React 19 compatible; revisar notas de release,
+otros peers, vulnerabilidades y baseline antes de actualizar.
+No se modificaron dependencias en este ciclo. Próxima
+unidad razonable: revisar advisories, pin/update un grupo
+compatible (pnpm/axios/Next/etc), sin mezclar refactors y
+upgrades mayores.
+
+Hallazgo relacionado aún pendiente: `usersApi.list` también
+descarta meta; afecta conteos de dashboard, estudiantes,
+docentes y registro masivo. Evaluar paginación real y listas
+de selección/búsqueda, orden estable de backend; evitar
+descargar todos los usuarios para contar. Continuar lint
+frontend, arquitectura, Redis y prioridades acumuladas.
+
+Verificación local: instalación frozen lock exit 0; guard,
+Prisma generate, 47 migrations, seed y build backend exit 0;
+10/10 Playwright/regresiones en 26.6s, TypeScript frontend
+exit 0, lint de archivos tocados (API, helper, page, usuarios,
+fixture y test) exit 0, build frontend exit 0. Lint completo
+frontend sigue **39 errores / 55 avisos**, sin errores nuevos
+en archivos modificados. El CI de la nueva revisión verificará
+los restantes E2E/roles. NO-GO; sin merge ni despliegue.

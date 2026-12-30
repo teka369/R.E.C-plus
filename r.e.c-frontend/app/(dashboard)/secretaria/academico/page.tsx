@@ -34,6 +34,8 @@ function AcademicoContent() {
   const [groups, setGroups] = useState<(Group & { grade?: Grade })[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [teachers, setTeachers] = useState<UserDTO[]>([]);
+  const [catalogStatus, setCatalogStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
 
   const [gradeName, setGradeName] = useState("");
   const [groupName, setGroupName] = useState("");
@@ -82,11 +84,27 @@ function AcademicoContent() {
   }
 
   useEffect(() => {
-    academicApi.listGrades().then((gs) => setGrades(gs.map((g) => ({ id: g.id, nombre: g.nombre }))));
-    academicApi.listGroups().then((gs) => setGroups(gs));
-    academicApi.listSubjects().then(setSubjects);
-    usersApi.list("PROFESOR").then(setTeachers);
-  }, []);
+    const controller = new AbortController();
+    const { signal } = controller;
+    Promise.all([
+      academicApi.listGrades(signal),
+      academicApi.listGroups(signal),
+      academicApi.listSubjects(signal),
+      usersApi.list("PROFESOR", signal),
+    ]).then(([loadedGrades, loadedGroups, loadedSubjects, loadedTeachers]) => {
+      if (signal.aborted) return;
+      setGrades(loadedGrades.map((g) => ({ id: g.id, nombre: g.nombre })));
+      setGroups(loadedGroups);
+      setSubjects(loadedSubjects);
+      setTeachers(loadedTeachers);
+      setCatalogStatus("ready");
+    }).catch(() => {
+      if (signal.aborted) return;
+      controller.abort();
+      setCatalogStatus("error");
+    });
+    return () => controller.abort();
+  }, [catalogAttempt]);
 
   async function loadGroupSubjects(groupId: number): Promise<void> {
     const cached = groupSubjectsByGroup[groupId];
@@ -269,6 +287,25 @@ function AcademicoContent() {
     setAssignSubjectId("");
   }
 
+  if (catalogStatus !== "ready") {
+    return (
+      <section className="sec-page space-y-4" aria-busy={catalogStatus === "loading"}>
+        <h1 className="sec-title">Grupos y estructura</h1>
+        {catalogStatus === "loading" ? (
+          <p role="status" className="sec-muted">Cargando la estructura académica…</p>
+        ) : (
+          <div role="alert" className="sec-card p-4 space-y-3">
+            <p className="text-sm text-rec-text-primary">No pudimos cargar la estructura completa. Inténtalo de nuevo.</p>
+            <Button onClick={() => {
+              setCatalogStatus("loading");
+              setCatalogAttempt((attempt) => attempt + 1);
+            }}>Reintentar</Button>
+          </div>
+        )}
+      </section>
+    );
+  }
+
   return (
     <section className="sec-page space-y-6">
       <header className="flex flex-col gap-4 border-b border-rec-border-default pb-5 sm:flex-row sm:items-end sm:justify-between">
@@ -276,7 +313,7 @@ function AcademicoContent() {
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
           <h1 className="sec-title mt-1">Grupos y estructura</h1>
           <p className="sec-subtitle max-w-2xl">
-            {grades.length} grados · {groups.length} grupos · {subjects.length} materias. Crea el grupo en Estructura y consúltalo en Resumen.
+            {grades.length} {grades.length === 1 ? "grado" : "grados"} · {groups.length} {groups.length === 1 ? "grupo" : "grupos"} · {subjects.length} {subjects.length === 1 ? "materia" : "materias"}. Crea el grupo en Estructura y consúltalo en Resumen.
           </p>
         </div>
         <button

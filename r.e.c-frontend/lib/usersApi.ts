@@ -51,8 +51,8 @@ export const usersApi = {
     if (!res.data) throw new Error("User not found");
     return res.data;
   },
-  async list(role?: UserRole): Promise<UserDTO[]> {
-    const res = await api.get<PaginatedResult<UserDTO>>("/users", { params: role ? { role } : undefined });
+  async list(role?: UserRole, signal?: AbortSignal): Promise<UserDTO[]> {
+    const res = await api.get<PaginatedResult<UserDTO>>("/users", { params: role ? { role } : undefined, signal });
     return res.data.data;
   },
   async listPaginated(page = 1, limit = 20, role?: UserRole): Promise<PaginatedResult<UserDTO>> {
