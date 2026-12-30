@@ -383,9 +383,10 @@ model StudentAcademicRecord {
   group                  Group             @relation(fields: [groupId], references: [id], onDelete: Cascade)
   subject                Subject           @relation(fields: [subjectId], references: [id], onDelete: Cascade)
   updatedByTeacher       User?             @relation("AcademicRecordTeacher", fields: [updatedByTeacherId], references: [id], onDelete: SetNull)
-  academicOffering       AcademicOffering? @relation(fields: [academicOfferingId], references: [id], onDelete: SetNull)
+  academicOffering       AcademicOffering? @relation(fields: [academicOfferingId, groupId, subjectId], references: [id, groupId, subjectId], onDelete: Restrict, onUpdate: Restrict, map: "StudentAcademicRecord_academicOfferingId_fkey")
 
-  @@unique([studentId, groupId, subjectId])
+  @@unique([studentId, academicOfferingId])
+  // Unlinked legacy rows retain a partial unique index (see SQL migration).
   @@index([studentId])
   @@index([groupId])
   @@index([subjectId])
@@ -456,6 +457,8 @@ model AcademicOffering {
   academicEvaluations    AcademicEvaluation[]
 
   @@unique([groupId, subjectId, academicPeriodId])
+  // Composite target for record provenance: group and subject must match the offering.
+  @@unique([id, groupId, subjectId])
   @@index([groupSubjectId])
   @@index([groupId, academicPeriodId, isActive])
   @@index([deletedAt])

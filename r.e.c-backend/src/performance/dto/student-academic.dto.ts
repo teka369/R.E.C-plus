@@ -1,5 +1,9 @@
+import { EvaluacionTipo } from '@prisma/client';
 import {
   IsArray,
+  ArrayMaxSize,
+  IsEnum,
+  IsNotEmpty,
   IsInt,
   IsNumber,
   IsOptional,
@@ -16,15 +20,16 @@ export type GradeEntryJson = { label: string; value: number };
 export class UpsertStudentAcademicEvaluationDto {
   @IsOptional()
   @IsInt()
+  @Min(1)
   evaluationId?: number;
 
   @IsString()
   @MaxLength(200)
+  @IsNotEmpty()
   title: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(50)
+  @IsEnum(EvaluacionTipo)
   type?: string;
 
   @IsOptional()
@@ -35,6 +40,8 @@ export class UpsertStudentAcademicEvaluationDto {
 
   @IsOptional()
   @IsNumber()
+  @Min(0)
+  @Max(100)
   weight?: number | null;
 
   @IsOptional()
@@ -45,6 +52,17 @@ export class UpsertStudentAcademicEvaluationDto {
 }
 
 export class UpsertStudentAcademicDto {
+  // Prevent a stale form from writing into a newly opened period/offering.
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  expectedAcademicPeriodId?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  expectedOfferingId?: number;
+
   @IsOptional()
   @IsNumber()
   @Min(0)
@@ -100,6 +118,7 @@ export class UpsertStudentAcademicDto {
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(100)
   @ValidateNested({ each: true })
   @Type(() => UpsertStudentAcademicEvaluationDto)
   evaluations?: UpsertStudentAcademicEvaluationDto[];

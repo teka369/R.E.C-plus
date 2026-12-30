@@ -22,6 +22,23 @@ test.describe('Reporte académico del estudiante', () => {
   });
 });
 
+test('P0: notas sin período permanecen consultables sin contaminar las notas actuales', async ({page}) => {
+  const fixture = loadE2eFixture();
+  await page.goto('/estudiante/gestion-academica');
+  await dismissWelcomeIfPresent(page);
+  const current = page.getByRole('button',{name:fixture.subject,exact:true});
+  await expect(current).toHaveAccessibleDescription(/3\.70/);
+  const legacy = page.locator('details').filter({hasText:'Registros anteriores sin período confirmado'});
+  await expect(legacy).toBeVisible();
+  await legacy.locator('summary').click();
+  await expect(legacy).toContainText('Nota final: 1.25');
+  await expect(legacy).toContainText('Inasistencias: 9');
+  await expect(page.locator('#tour-est-ges-kpis')).not.toContainText('9 inasistencias');
+  for (const width of [320,390,768,1024,1440]) {
+    await page.setViewportSize({width,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1)).toBe(true);
+  }
+});
 test('P0: la tarjeta académica no anida controles ni causa errores de hidratación', async ({
   page,
 }) => {
@@ -38,7 +55,7 @@ test('P0: la tarjeta académica no anida controles ni causa errores de hidrataci
   });
   await page.goto('/estudiante/gestion-academica');
   await dismissWelcomeIfPresent(page);
-  await expect(page.getByText(fixture.subject, { exact: true })).toBeVisible({
+  await expect(page.getByRole('button', { name: fixture.subject, exact: true })).toBeVisible({
     timeout: 20_000,
   });
   expect({

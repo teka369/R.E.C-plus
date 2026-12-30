@@ -1,5 +1,7 @@
 "use client";
 
+import { getErrorMessage } from "@/lib/errors";
+import { LegacyAcademicRecords } from "@/components/LegacyAcademicRecords";
 import { type FormEvent, useEffect, useId, useMemo, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
@@ -436,36 +438,34 @@ export default function DocenteGestionAcademicaPage() {
   }, [user?.id]);
 
   useEffect(() => {
+    let cancelled = false;
     const run = async () => {
       const groupId = Number(selectedGroupId);
-      if (!groupId) {
-        setOverview(null);
-        setSelectedStudentId("");
-        setGroupOfferings(null);
-        return;
-      }
+      setOverview(null);
+      setSelectedStudentId("");
+      setGroupOfferings(null);
+      if (!groupId) return;
       try {
         setLoadingOverview(true);
         setError(null);
         const data = await performanceApi.getGroupAcademicOverview(groupId);
+        if (cancelled) return;
         setOverview(data);
         const first = data.students[0]?.student;
         setSelectedStudentId(first ? String(first.id) : "");
       } catch {
-        setError("No se pudo cargar la gestión académica del grupo");
+        if (!cancelled) setError("No se pudo cargar la gestión académica del grupo");
       } finally {
-        setLoadingOverview(false);
+        if (!cancelled) setLoadingOverview(false);
       }
     };
     void run();
+    return () => { cancelled = true; };
   }, [selectedGroupId]);
 
   useEffect(() => {
     const groupId = Number(selectedGroupId);
-    if (!groupId || !overview) {
-      setGroupOfferings(null);
-      return;
-    }
+    if (!groupId || !overview || overview.group.id !== groupId) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -484,7 +484,11 @@ export default function DocenteGestionAcademicaPage() {
     event.preventDefault();
     const groupId = Number(selectedGroupId);
     const studentId = Number(selectedStudentId);
-    if (!groupId || !studentId) return;
+    if (!groupId || !studentId || overview?.group.id !== groupId ||
+        !overview.students.some(entry => entry.student.id === studentId)) {
+      setError("Actualiza la gestión académica del grupo antes de guardar.");
+      return;
+    }
 
     const block = resolveCannotSaveGradesReason(overview);
     if (block) {
@@ -511,6 +515,7 @@ export default function DocenteGestionAcademicaPage() {
     ];
 
     const payload: UpsertStudentAcademicInput = {
+      expectedAcademicPeriodId: overview?.academicPeriod?.id,
       evaluations: evaluationPayload,
       inasistenciasJustificadas: totals.justificadas,
       inasistenciasInjustificadas: totals.injustificadas,
@@ -526,8 +531,8 @@ export default function DocenteGestionAcademicaPage() {
       setOverview(refreshed);
       setMessage("Gestión académica actualizada correctamente");
       setTimeout(() => setMessage(null), 3500);
-    } catch {
-      setError("No se pudo guardar la gestión académica para esa materia");
+    } catch (cause) {
+      setError(getErrorMessage(cause, "No se pudo guardar la gestión académica para esa materia"));
     } finally {
       setSavingSubjectId(null);
     }
@@ -597,6 +602,7 @@ export default function DocenteGestionAcademicaPage() {
                   className="w-full rounded-xl border px-4 py-2.5 text-sm font-medium text-rec-text-primary focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
                   style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)" }}
                   value={selectedGroupId}
+                  disabled={savingSubjectId !== null}
                   onChange={(e) => setSelectedGroupId(e.target.value)}
                 >
                   {groups.map((g) => (
@@ -748,6 +754,10 @@ export default function DocenteGestionAcademicaPage() {
                       termSlotFilter={termSlotFilter}
                       passingThreshold={passingThreshold}
                     />
+                    <LegacyAcademicRecords records={filterRecordsForTeacher(
+                      selectedStudent.legacyRecords ?? [],
+                      subjectIdsAssignedToTeacher,
+                    )} />
                     <div className="space-y-3">
                       {subjectsForTeacher.length === 0 ? (
                         <div className="rounded-xl border border-rec-border-default bg-rec-bg-base px-4 py-3 text-sm text-rec-text-muted">

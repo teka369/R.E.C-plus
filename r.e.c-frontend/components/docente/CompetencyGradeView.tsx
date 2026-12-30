@@ -170,6 +170,7 @@ export default function CompetencyGradeView({
     }));
     const rec = recordByStudentId[studentId];
     return {
+      expectedOfferingId: offeringId,
       evaluations,
       inasistenciasJustificadas: rec?.inasistenciasJustificadas ?? 0,
       inasistenciasInjustificadas: rec?.inasistenciasInjustificadas ?? 0,

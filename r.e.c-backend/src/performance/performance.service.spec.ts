@@ -5,10 +5,9 @@ import { UserRole } from '../users/dto/user-role.enum';
 
 type StudentAcademicUpsertArgs = {
   where: {
-    studentId_groupId_subjectId: {
+    studentId_academicOfferingId: {
       studentId: number;
-      groupId: number;
-      subjectId: number;
+      academicOfferingId: number;
     };
   };
   update: Record<string, unknown>;
@@ -24,11 +23,21 @@ describe('PerformanceService', () => {
     groupSubject: { findFirst: jest.Mock };
     academicPeriod: { findFirst: jest.Mock };
     academicOffering: { findUnique: jest.Mock };
-    academicEvaluation: { findFirst: jest.Mock; create: jest.Mock };
+    academicEvaluation: {
+      findFirst: jest.Mock;
+      create: jest.Mock;
+      upsert: jest.Mock;
+    };
     subject: { findUnique: jest.Mock };
     gradePerformance: { upsert: jest.Mock };
     performanceTopStudent: { deleteMany: jest.Mock; createMany: jest.Mock };
-    studentAcademicRecord: { upsert: jest.Mock; update: jest.Mock };
+    studentAcademicRecord: {
+      upsert: jest.Mock;
+      update: jest.Mock;
+      findUnique: jest.Mock;
+    };
+    institutionGradingPolicy: { findUnique: jest.Mock };
+    auditLog: { createMany: jest.Mock };
     evaluationGrade: { upsert: jest.Mock; findMany: jest.Mock };
     $executeRaw: jest.Mock;
     $queryRaw: jest.Mock;
@@ -43,11 +52,23 @@ describe('PerformanceService', () => {
       groupSubject: { findFirst: jest.fn() },
       academicPeriod: { findFirst: jest.fn() },
       academicOffering: { findUnique: jest.fn() },
-      academicEvaluation: { findFirst: jest.fn(), create: jest.fn() },
+      academicEvaluation: {
+        findFirst: jest.fn(),
+        create: jest.fn(),
+        upsert: jest.fn(),
+      },
       subject: { findUnique: jest.fn() },
       gradePerformance: { upsert: jest.fn() },
       performanceTopStudent: { deleteMany: jest.fn(), createMany: jest.fn() },
-      studentAcademicRecord: { upsert: jest.fn(), update: jest.fn() },
+      studentAcademicRecord: {
+        upsert: jest.fn(),
+        update: jest.fn(),
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
+      institutionGradingPolicy: {
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
+      auditLog: { createMany: jest.fn() },
       evaluationGrade: { upsert: jest.fn(), findMany: jest.fn() },
       $executeRaw: jest.fn(),
       $queryRaw: jest.fn(),
@@ -198,8 +219,36 @@ describe('PerformanceService', () => {
       observaciones: 'Seguimiento estable',
     };
 
+    prisma.$transaction.mockImplementation((operation) => operation(prisma));
+    for (let i = 0; i < 2; i++) {
+      prisma.$queryRaw
+        .mockResolvedValueOnce([
+          {
+            id: 11,
+            role: UserRole.SECRETARIA,
+            institutionId: 10,
+            authVersion: 0,
+          },
+          {
+            id: 31,
+            role: UserRole.ESTUDIANTE,
+            institutionId: 10,
+            authVersion: 0,
+          },
+        ])
+        .mockResolvedValueOnce([
+          { id: 10, activa: true, authVersion: 0, deletedAt: null },
+        ])
+        .mockResolvedValueOnce([{ id: 1, directorId: null }])
+        .mockResolvedValueOnce([{ id: 90 }])
+        .mockResolvedValueOnce([{ id: 501 }])
+        .mockResolvedValueOnce([{ id: 600 }]);
+    }
     prisma.group.findFirst.mockResolvedValue({ id: 1 });
-    prisma.studentGroup.findFirst.mockResolvedValue({ id: 701 });
+    prisma.studentGroup.findFirst.mockResolvedValue({
+      id: 701,
+      academicPeriodId: 90,
+    });
     prisma.groupSubject.findFirst.mockResolvedValue({ id: 501 });
     prisma.academicPeriod.findFirst.mockResolvedValue({ id: 90 });
     prisma.academicOffering.findUnique.mockResolvedValue({ id: 600 });
@@ -223,7 +272,9 @@ describe('PerformanceService', () => {
       .mockResolvedValueOnce(null)
       .mockResolvedValue({ id: 9101 });
 
-    prisma.academicEvaluation.create
+    prisma.academicEvaluation.upsert
+      .mockResolvedValueOnce({ id: 9101 })
+      .mockResolvedValueOnce({ id: 9102 })
       .mockResolvedValueOnce({ id: 9101 })
       .mockResolvedValueOnce({ id: 9102 });
 
@@ -260,8 +311,8 @@ describe('PerformanceService', () => {
       21,
       payload,
     );
-    const createCallsAfterFirstRun =
-      prisma.academicEvaluation.create.mock.calls.length;
+    const templateCallsAfterFirstRun =
+      prisma.academicEvaluation.upsert.mock.calls.length;
 
     const second = await service.upsertStudentAcademic(
       actor,
@@ -276,8 +327,9 @@ describe('PerformanceService', () => {
     expect(prisma.studentAcademicRecord.upsert).toHaveBeenCalledTimes(2);
     expect(prisma.evaluationGrade.upsert).toHaveBeenCalledTimes(4);
 
-    expect(createCallsAfterFirstRun).toBe(2);
-    expect(prisma.academicEvaluation.create).toHaveBeenCalledTimes(2);
+    expect(templateCallsAfterFirstRun).toBe(2);
+    expect(prisma.academicEvaluation.upsert).toHaveBeenCalledTimes(4);
+    expect(prisma.academicEvaluation.create).not.toHaveBeenCalled();
 
     const [firstUpsertCall, secondUpsertCall] = prisma.studentAcademicRecord
       .upsert.mock.calls as [
@@ -286,9 +338,12 @@ describe('PerformanceService', () => {
     ];
     const [firstUpsertArg] = firstUpsertCall;
     const [secondUpsertArg] = secondUpsertCall;
-    expect(secondUpsertArg).toEqual(firstUpsertArg);
+    expect(firstUpsertArg.where).toEqual({
+      studentId_academicOfferingId: { studentId: 31, academicOfferingId: 600 },
+    });
+    expect(secondUpsertArg.where).toEqual(firstUpsertArg.where);
 
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.$transaction).toHaveBeenCalledTimes(2);
     expect(prisma.$executeRaw).not.toHaveBeenCalled();
     expect(prisma.gradePerformance.upsert).not.toHaveBeenCalled();
     expect(prisma.performanceTopStudent.deleteMany).not.toHaveBeenCalled();

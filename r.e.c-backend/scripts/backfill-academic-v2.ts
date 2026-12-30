@@ -64,68 +64,25 @@ async function resolveEvaluationGradesForRecord(record: {
   subjectId: number;
   academicOfferingId: number | null;
 }) {
-  // Parte 2 (lookup): buscar EvaluationGrade asociadas
-  // Regla: si hay academicOfferingId, preferir esa ruta.
-  if (record.academicOfferingId) {
-    const offering = await prisma.academicOffering.findUnique({
-      where: { id: record.academicOfferingId },
-      select: { id: true, academicPeriodId: true },
-    });
-
-    // Resolver StudentGroup del estudiante en el grupo; preferir mismo academicPeriodId si es posible.
-    const studentGroup =
-      (offering
-        ? await prisma.studentGroup.findFirst({
-            where: {
-              studentId: record.studentId,
-              groupId: record.groupId,
-              academicPeriodId: offering.academicPeriodId,
-              deletedAt: null,
-            },
-            select: { id: true },
-          })
-        : null) ??
-      (await prisma.studentGroup.findFirst({
-        where: {
-          studentId: record.studentId,
-          groupId: record.groupId,
-          deletedAt: null,
-        },
-        select: { id: true },
-      }));
-
-    if (!studentGroup) return [];
-
-    return prisma.evaluationGrade.findMany({
-      where: {
-        studentGroupId: studentGroup.id,
-        academicEvaluation: { academicOfferingId: record.academicOfferingId },
-      },
-      select: { nota: true },
-    });
-  }
-
-  // Fallback: por studentId + groupId + subjectId
-  const studentGroups = await prisma.studentGroup.findMany({
-    where: {
-      studentId: record.studentId,
-      groupId: record.groupId,
-      deletedAt: null,
-    },
+  // Unknown-period records cannot safely be compared with grades from another
+  // enrollment. Keep them untouched until provenance can be established.
+  if (record.academicOfferingId == null) return [];
+  const offering = await prisma.academicOffering.findUnique({
+    where: { id: record.academicOfferingId },
+    select: { id: true, academicPeriodId: true, groupId: true, subjectId: true },
+  });
+  if (!offering || offering.groupId !== record.groupId || offering.subjectId !== record.subjectId) return [];
+  const studentGroup = await prisma.studentGroup.findUnique({
+    where: { studentId_groupId_academicPeriodId: {
+      studentId: record.studentId, groupId: record.groupId, academicPeriodId: offering.academicPeriodId,
+    } },
     select: { id: true },
   });
-  if (studentGroups.length === 0) return [];
-
-  const offeringIds = await prisma.academicOffering.findMany({
-    where: { groupId: record.groupId, subjectId: record.subjectId },
-    select: { id: true },
-  });
-  if (offeringIds.length === 0) return [];
-
+  if (!studentGroup) return [];
   return prisma.evaluationGrade.findMany({
     where: {
-      studentGroupId: { in: studentGroups.map((sg) => sg.id) },
-      academicEvaluation: { academicOfferingId: { in: offeringIds.map((o) => o.id) } },
+      studentGroupId: studentGroup.id,
+      academicEvaluation: { academicOfferingId: offering.id },
     },
     select: { nota: true },
   });
@@ -164,7 +121,7 @@ async function backfillFinalSource() {
       cursorId = r.id;
 
       // Si notaFinal es null: dejar default (NONE) y no tocar.
-      if (r.notaFinal == null) continue;
+      if (r.notaFinal == null || r.academicOfferingId == null) continue;
 
       const grades = await resolveEvaluationGradesForRecord({
         studentId: r.studentId,

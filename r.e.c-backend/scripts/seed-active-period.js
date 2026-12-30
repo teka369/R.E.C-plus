@@ -170,26 +170,9 @@ async function main() {
     }).catch(() => {});
   }
 
-  // Vincular StudentAcademicRecord al offering correspondiente.
-  const offerings = await prisma.academicOffering.findMany({
-    where: { academicPeriodId: period.id, group: { institutionId } },
-    select: { id: true, groupId: true, subjectId: true },
-  });
-
-  let sarLinked = 0;
-  for (const offering of offerings) {
-    const result = await prisma.studentAcademicRecord.updateMany({
-      where: {
-        groupId: offering.groupId,
-        subjectId: offering.subjectId,
-        academicOfferingId: null,
-        group: { institutionId },
-      },
-      data: { academicOfferingId: offering.id },
-    });
-    sarLinked += result.count;
-  }
-  console.log(`  StudentAcademicRecord vinculados al offering: ${sarLinked}`);
+  // Legacy records without an offering have unknown period provenance.
+  // Do not link them automatically to whichever period is active today.
+  console.log('  Registros académicos históricos sin período: conservados sin reasignar.');
 }
 
 main()

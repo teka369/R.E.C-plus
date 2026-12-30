@@ -20,11 +20,19 @@ test.describe('Ingreso de notas (PROFESOR)', () => {
     ).toHaveCount(0);
 
     await page.getByRole('button', { name: student }).click();
+    const legacy = page.locator('details').filter({hasText:'Registros anteriores sin período confirmado'});
+    await expect(legacy).toBeVisible();
+    await legacy.locator('summary').click();
+    await expect(legacy).toContainText('Nota final: 1.25');
     await page.getByRole('button', { name: fixture.subject, exact: true }).click();
+    // A legacy grade must not populate the current period editor.
+    await expect(page.getByPlaceholder('Nota')).toHaveCount(0);
     await page.getByRole('button', { name: 'Nueva evaluación' }).click();
     await page.getByPlaceholder('Título de la evaluación').fill('Quiz E2E');
     await page.getByPlaceholder('Nota').fill('4.2');
+    const save = page.waitForRequest(req => req.method()==='POST' && req.url().includes('/performance/groups/') && req.url().endsWith('/academic'));
     await page.getByRole('button', { name: 'Guardar cambios' }).click();
+    expect((await save).postDataJSON().expectedAcademicPeriodId).toBeGreaterThan(0);
     await expect(
       page.getByText('Gestión académica actualizada correctamente'),
     ).toBeVisible();

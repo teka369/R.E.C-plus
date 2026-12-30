@@ -1,5 +1,6 @@
 "use client";
 
+import { LegacyAcademicRecords } from "@/components/LegacyAcademicRecords";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
@@ -479,6 +480,7 @@ export default function EstudianteGestionAcademicaPage() {
               ))
             )}
           </div>
+          <LegacyAcademicRecords records={data.legacyRecords} />
         </>
       )}
     </section>

@@ -128,9 +128,9 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
       {
         type: "list",
         items: [
-          "Selecciona **grupo** y **materia** antes de abrir la tabla de estudiantes.",
-          "Respeta los **cortes** o periodos que secretaría haya configurado.",
-          "Guarda cambios de forma incremental para no perder trabajo en sesiones largas.",
+          "Selecciona el **grupo activo**, luego un estudiante y abre la tarjeta de la materia.",
+          "Verifica el período académico activo y selecciona el corte. Si cambió el período, actualiza la página antes de volver a guardar.",
+          "Pulsa **Guardar cambios** y espera la confirmación. Los registros anteriores sin período confirmado se consultan por separado, no se editan como notas actuales.",
         ],
       },
       {
@@ -514,7 +514,8 @@ export const ESTUDIANTE_MANUAL: ManualChapter[] = [
       {
         type: "list",
         items: [
-          "Cambia el **corte** para ver el promedio y la cobertura de ese periodo.",
+          "Cambia el **corte** para ver el promedio y la cobertura del período mostrado.",
+          "Los registros anteriores sin período confirmado aparecen al final, en una sección de consulta. No cuentan en tus promedios ni inasistencias actuales.",
           "Si aparece alerta académica, habla con tu **director de grupo** o tutor.",
         ],
       },

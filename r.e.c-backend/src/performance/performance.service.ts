@@ -4,8 +4,14 @@ import {
   NotFoundException,
   BadRequestException,
   ConflictException,
+  UnauthorizedException,
 } from '@nestjs/common';
-import { EvaluacionTipo, GradingMode, SyllabusStatus } from '@prisma/client';
+import {
+  EvaluacionTipo,
+  GradingMode,
+  Prisma,
+  SyllabusStatus,
+} from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { UserRole } from '../users/dto/user-role.enum';
 import { UpsertGradePerformanceDto } from './dto/performance.dto';
@@ -77,6 +83,9 @@ type RecomputedGradePerformance = GradePerformanceRow & {
 import { Actor } from '../common/tenant';
 import { TenantScopedService } from '../common/tenant-scoped.service';
 import { currentEnrollment } from '../common/current-enrollment';
+import { lockUserSecurity } from '../auth/user-security-lock';
+import { lockInstitution } from '../common/institution-lock';
+import { matchesAuthVersion } from '../auth/institution-auth-version';
 
 @Injectable()
 export class PerformanceService extends TenantScopedService {
@@ -367,15 +376,10 @@ export class PerformanceService extends TenantScopedService {
     const records = await this.prisma.studentAcademicRecord.findMany({
       where: {
         groupId,
-        OR: [
-          { academicOfferingId: null },
-          {
-            academicOffering: {
-              academicPeriodId: activePeriod.id,
-              deletedAt: null,
-            },
-          },
-        ],
+        academicOffering: {
+          academicPeriodId: activePeriod.id,
+          deletedAt: null,
+        },
         student: {
           studentGroups: {
             some: {
@@ -783,8 +787,11 @@ export class PerformanceService extends TenantScopedService {
   }
 
   /** Misma lógica de fallback que en upsertStudentAcademic (findUnique + defaults). */
-  private async getInstitutionGradingPolicyWithWeights(institutionId: number) {
-    const policy = (await this.prisma.institutionGradingPolicy.findUnique({
+  private async getInstitutionGradingPolicyWithWeights(
+    institutionId: number,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
+    const policy = (await db.institutionGradingPolicy.findUnique({
       where: { institutionId },
     })) ?? {
       allowClosedPeriodEdits: false,
@@ -900,44 +907,6 @@ export class PerformanceService extends TenantScopedService {
     });
     if (!assignment)
       throw new ForbiddenException('No autorizado para este grupo');
-  }
-
-  private async ensureCanUpdateSubject(
-    actor: Actor,
-    groupId: number,
-    subjectId: number,
-  ) {
-    if (
-      actor.role === UserRole.SECRETARIA ||
-      actor.role === UserRole.SUPER_ADMIN
-    )
-      return;
-
-    const isDirector = await this.prisma.group.findFirst({
-      where: {
-        id: groupId,
-        directorId: actor.userId,
-        ...this.scopeToInstitution(actor),
-      },
-      select: { id: true },
-    });
-    if (isDirector) return;
-
-    const assignment = await this.prisma.teacherAssignment.findFirst({
-      where: {
-        groupId,
-        subjectId,
-        teacherId: actor.userId,
-        group: this.scopeToInstitution(actor),
-      },
-      select: { id: true },
-    });
-
-    if (!assignment) {
-      throw new ForbiddenException(
-        'No autorizado para editar esta materia en el grupo',
-      );
-    }
   }
 
   async getByGrade(actor: Actor, grade: string) {
@@ -1170,7 +1139,7 @@ export class PerformanceService extends TenantScopedService {
       evalByOfferingForStudent.set(oid, list);
     });
 
-    const normalized = records.map((record) => {
+    const normalize = (record: (typeof records)[number]) => {
       const evaluaciones =
         record.academicOfferingId != null
           ? (evalByOfferingForStudent.get(record.academicOfferingId) ?? [])
@@ -1199,7 +1168,13 @@ export class PerformanceService extends TenantScopedService {
         finalSource: record.finalSource,
         finalOverride: record.finalOverride,
       };
-    });
+    };
+    const normalized = records
+      .filter((r) => r.academicOfferingId != null)
+      .map(normalize);
+    const legacyRecords = records
+      .filter((r) => r.academicOfferingId == null)
+      .map(normalize);
 
     const promedioGeneral = this.average(
       normalized.map((item) =>
@@ -1260,6 +1235,7 @@ export class PerformanceService extends TenantScopedService {
         totalInasistencias: totalJustificadas + totalInjustificadas,
       },
       records: normalized,
+      legacyRecords,
       ...(version === 2 && gradingPolicyV2
         ? {
             academicPeriod: activeAcademicPeriodV2,
@@ -1394,7 +1370,7 @@ export class PerformanceService extends TenantScopedService {
     const normalizedStudents = students.map((item) => {
       const studentRecords = byStudent.get(item.student.id) ?? [];
 
-      const normalizedRecords = studentRecords.map((record) => {
+      const normalize = (record: (typeof records)[number]) => {
         const evaluaciones =
           record.academicOfferingId != null
             ? (groupEvalIndex.get(`${item.id}_${record.academicOfferingId}`) ??
@@ -1418,7 +1394,13 @@ export class PerformanceService extends TenantScopedService {
           finalSource: record.finalSource,
           finalOverride: record.finalOverride,
         };
-      });
+      };
+      const normalizedRecords = studentRecords
+        .filter((r) => r.academicOfferingId != null)
+        .map(normalize);
+      const legacyRecords = studentRecords
+        .filter((r) => r.academicOfferingId == null)
+        .map(normalize);
 
       const promedioGeneral = this.average(
         normalizedRecords.map((record) =>
@@ -1430,6 +1412,7 @@ export class PerformanceService extends TenantScopedService {
         student: item.student,
         promedioGeneral,
         records: normalizedRecords,
+        legacyRecords,
       };
     });
 
@@ -1549,433 +1532,546 @@ export class PerformanceService extends TenantScopedService {
     subjectId: number,
     dto: UpsertStudentAcademicDto,
   ) {
-    await this.ensureCanManageGroupAcademic(actor, groupId);
-    await this.ensureCanUpdateSubject(actor, groupId, subjectId);
-
-    const studentGroup = await this.prisma.studentGroup.findFirst({
-      where: {
-        studentId,
-        groupId,
-        ...currentEnrollment(this.getActorInstitutionId(actor)),
-      },
-      select: { id: true },
-    });
-    if (!studentGroup) {
-      throw new NotFoundException('El estudiante no pertenece a ese grupo');
-    }
-
-    const groupSubject = await this.prisma.groupSubject.findFirst({
-      where: { groupId, subjectId },
-      select: { id: true, group: { select: { institutionId: true } } },
-    });
-    if (!groupSubject) {
-      throw new NotFoundException('La materia no está asignada a ese grupo');
-    }
-
-    // Resolver policy institucional (defaults si falta por alguna razón)
-    const institutionId =
-      actor.role === UserRole.SUPER_ADMIN
-        ? groupSubject.group.institutionId
-        : this.getActorInstitutionId(actor);
-    const { policy, competencyWeightsRecord } =
-      await this.getInstitutionGradingPolicyWithWeights(institutionId);
-
-    // Lookup del período activo y offering para vincular EvaluationGrade
-    const activePeriod = await this.prisma.academicPeriod.findFirst({
-      where: {
-        estado: 'ACTIVE',
-        institutionId,
-      },
-      select: { id: true },
-    });
-    const offering = activePeriod
-      ? await this.prisma.academicOffering.findUnique({
-          where: {
-            groupId_subjectId_academicPeriodId: {
-              groupId,
-              subjectId,
-              academicPeriodId: activePeriod.id,
+    if (actor.role !== UserRole.SECRETARIA && actor.role !== UserRole.PROFESOR)
+      throw new ForbiddenException('No autorizado para editar notas');
+    const institutionId = this.getActorInstitutionId(actor);
+    return this.prisma.$transaction(
+      async (tx) => {
+        const locked = await lockUserSecurity(tx, [actor.userId, studentId]);
+        const staff = locked.find((u) => u.id === actor.userId);
+        const student = locked.find((u) => u.id === studentId);
+        if (
+          !staff ||
+          staff.deletedAt ||
+          staff.role !== actor.role ||
+          staff.institutionId !== institutionId ||
+          !matchesAuthVersion(staff.authVersion, actor.userAuthVersion)
+        )
+          throw new UnauthorizedException(
+            'La cuenta cambió; vuelve a iniciar sesión',
+          );
+        if (
+          !student ||
+          student.deletedAt ||
+          student.role !== UserRole.ESTUDIANTE ||
+          student.institutionId !== institutionId
+        )
+          throw new NotFoundException('El estudiante no pertenece a ese grupo');
+        const institution = await lockInstitution(tx, institutionId, 'shared');
+        if (
+          !institution.activa ||
+          !matchesAuthVersion(
+            institution.authVersion,
+            actor.institutionAuthVersion,
+          )
+        )
+          throw new UnauthorizedException(
+            'La institución cambió; vuelve a iniciar sesión',
+          );
+        if (
+          actor.sessionFamilyId &&
+          !(await tx.authSession.findFirst({
+            where: {
+              userId: actor.userId,
+              familyId: actor.sessionFamilyId,
+              revokedAt: null,
+              expiresAt: { gt: new Date() },
             },
+            select: { id: true },
+          }))
+        )
+          throw new UnauthorizedException('Sesión revocada');
+
+        // Lock the authorization rows too: removal of an assignment or director
+        // cannot race past authorization while the grade is being saved.
+        const [group] = await tx.$queryRaw<
+          { id: number; directorId: number | null }[]
+        >`
+        SELECT id, "directorId" FROM "Group"
+        WHERE id = ${groupId} AND "institutionId" = ${institutionId} FOR SHARE`;
+        if (!group)
+          throw new ForbiddenException('No autorizado para este grupo');
+        if (
+          actor.role === UserRole.PROFESOR &&
+          group.directorId !== actor.userId
+        ) {
+          const assignments = await tx.$queryRaw<{ id: number }[]>`
+          SELECT id FROM "TeacherAssignment" WHERE "teacherId" = ${actor.userId}
+            AND "groupId" = ${groupId} AND "subjectId" = ${subjectId} FOR SHARE`;
+          if (!assignments.length)
+            throw new ForbiddenException(
+              'No autorizado para editar esta materia en el grupo',
+            );
+        }
+        const studentGroup = await tx.studentGroup.findFirst({
+          where: { studentId, groupId, ...currentEnrollment(institutionId) },
+          select: { id: true, academicPeriodId: true },
+        });
+        if (!studentGroup)
+          throw new NotFoundException('El estudiante no pertenece a ese grupo');
+        // The period close endpoint may update the period row directly. Hold
+        // a shared row lock and re-check ACTIVE after waiting for that writer.
+        const [period] = await tx.$queryRaw<{ id: number }[]>`
+          SELECT id FROM "AcademicPeriod" WHERE id = ${studentGroup.academicPeriodId}
+            AND "institutionId" = ${institutionId} AND estado = 'ACTIVE' FOR SHARE`;
+        if (!period)
+          throw new ConflictException(
+            'El período se cerró. Actualiza la gestión académica.',
+          );
+        if (
+          dto.expectedAcademicPeriodId != null &&
+          dto.expectedAcademicPeriodId !== studentGroup.academicPeriodId
+        )
+          throw new ConflictException(
+            'El período cambió. Actualiza la gestión académica antes de guardar.',
+          );
+        const groupSubject = await tx.$queryRaw<{ id: number }[]>`
+        SELECT gs.id FROM "GroupSubject" gs JOIN "Subject" s ON s.id = gs."subjectId"
+        WHERE gs."groupId" = ${groupId} AND gs."subjectId" = ${subjectId}
+          AND s."institutionId" = ${institutionId} AND s."deletedAt" IS NULL AND gs."isActive" = true
+        FOR SHARE OF gs, s`;
+        if (!groupSubject.length)
+          throw new NotFoundException(
+            'La materia no está asignada a ese grupo',
+          );
+
+        // Serialize template allocation for this offering (including different
+        // students). The shared school lock prevents a period rollover.
+        const [offering] = await tx.$queryRaw<{ id: number }[]>`
+        SELECT id FROM "AcademicOffering"
+        WHERE "groupId" = ${groupId} AND "subjectId" = ${subjectId}
+          AND "academicPeriodId" = ${studentGroup.academicPeriodId}
+          AND "isActive" = true AND "deletedAt" IS NULL
+        FOR NO KEY UPDATE`;
+        if (!offering)
+          throw new BadRequestException(
+            'No hay oferta activa para esta materia',
+          );
+        if (
+          dto.expectedOfferingId != null &&
+          dto.expectedOfferingId !== offering.id
+        )
+          throw new ConflictException(
+            'La oferta cambió. Actualiza la gestión académica antes de guardar.',
+          );
+        const { policy, competencyWeightsRecord } =
+          await this.getInstitutionGradingPolicyWithWeights(institutionId, tx);
+        const recordKey = {
+          studentId_academicOfferingId: {
+            studentId,
+            academicOfferingId: offering.id,
+          },
+        };
+        const previousRecord = await tx.studentAcademicRecord.findUnique({
+          where: recordKey,
+        });
+        if (
+          previousRecord &&
+          (previousRecord.groupId !== groupId ||
+            previousRecord.subjectId !== subjectId)
+        )
+          throw new ConflictException(
+            'El registro académico tiene un contexto inconsistente',
+          );
+        const previousGrades = await tx.evaluationGrade.findMany({
+          where: {
+            studentGroupId: studentGroup.id,
+            academicEvaluation: { academicOfferingId: offering.id },
           },
           select: {
             id: true,
-            academicPeriod: { select: { id: true, estado: true } },
+            nota: true,
+            academicEvaluationId: true,
+            updatedByTeacherId: true,
           },
-        })
-      : null;
-
-    if (!offering)
-      throw new BadRequestException(
-        'No hay período académico activo u offering asociado',
-      );
-    const previousRecord = await this.prisma.studentAcademicRecord.findUnique({
-      where: { studentId_groupId_subjectId: { studentId, groupId, subjectId } },
-      select: { academicOfferingId: true },
-    });
-    if (
-      previousRecord?.academicOfferingId != null &&
-      previousRecord.academicOfferingId !== offering.id
-    )
-      throw new ConflictException(
-        'Existe un registro de otro período. Se conserva el historial; contacta a Secretaría.',
-      );
-    if (
-      offering?.academicPeriod?.estado === 'CLOSED' &&
-      !policy.allowClosedPeriodEdits
-    ) {
-      throw new ForbiddenException(
-        'El período académico está cerrado. Contacta a Secretaría.',
-      );
-    }
-
-    const isV2 =
-      Array.isArray((dto as { evaluations?: unknown }).evaluations) &&
-      (dto as { evaluations?: unknown[] }).evaluations!.length >= 0;
-
-    // Helpers: upsert template + grade
-    const ensureParcialTemplate = async (orden: number) => {
-      if (!offering) {
-        throw new BadRequestException(
-          'No hay offering activo para esta materia',
-        );
-      }
-      return this.prisma.academicEvaluation.upsert({
-        where: {
-          academicOfferingId_orden: { academicOfferingId: offering.id, orden },
-        },
-        update: {
-          titulo: `Parcial ${orden}`,
-          tipo: EvaluacionTipo.PARCIAL,
-          termSlot: orden,
-        },
-        create: {
-          academicOfferingId: offering.id,
-          titulo: `Parcial ${orden}`,
-          tipo: EvaluacionTipo.PARCIAL,
-          orden,
-          termSlot: orden,
-        },
-        select: { id: true, porcentaje: true },
-      });
-    };
-
-    const ensureV2Template = async (
-      input: UpsertStudentAcademicEvaluationDto,
-    ) => {
-      if (!offering) {
-        throw new BadRequestException(
-          'No hay offering activo para esta materia',
-        );
-      }
-      if (input.evaluationId) {
-        const existing = await this.prisma.academicEvaluation.findUnique({
-          where: { id: input.evaluationId },
-          select: { id: true, academicOfferingId: true, porcentaje: true },
         });
-        if (!existing || existing.academicOfferingId !== offering.id) {
-          throw new NotFoundException(
-            'Evaluación no encontrada para esta oferta',
+        const isV2 = Array.isArray(dto.evaluations);
+
+        // Helpers: upsert template + grade
+        const ensureParcialTemplate = async (orden: number) => {
+          return tx.academicEvaluation.upsert({
+            where: {
+              academicOfferingId_orden: {
+                academicOfferingId: offering.id,
+                orden,
+              },
+            },
+            update: {
+              titulo: `Parcial ${orden}`,
+              tipo: EvaluacionTipo.PARCIAL,
+              termSlot: orden,
+            },
+            create: {
+              academicOfferingId: offering.id,
+              titulo: `Parcial ${orden}`,
+              tipo: EvaluacionTipo.PARCIAL,
+              orden,
+              termSlot: orden,
+            },
+            select: { id: true, porcentaje: true },
+          });
+        };
+
+        const ensureV2Template = async (
+          input: UpsertStudentAcademicEvaluationDto,
+        ) => {
+          if (input.evaluationId) {
+            const existing = await tx.academicEvaluation.findUnique({
+              where: { id: input.evaluationId },
+              select: { id: true, academicOfferingId: true, porcentaje: true },
+            });
+            if (!existing || existing.academicOfferingId !== offering.id) {
+              throw new NotFoundException(
+                'Evaluación no encontrada para esta oferta',
+              );
+            }
+            const updated = await tx.academicEvaluation.update({
+              where: { id: existing.id },
+              data: {
+                titulo: input.title,
+                tipo: (input.type as EvaluacionTipo | undefined) ?? undefined,
+                porcentaje: input.weight ?? undefined,
+                termSlot: input.termSlot ?? undefined,
+              },
+              select: { id: true, porcentaje: true },
+            });
+            return updated;
+          }
+
+          // Evitar duplicados: intentar encontrar por (titulo exacto + termSlot) dentro del offering.
+          const found = await tx.academicEvaluation.findFirst({
+            where: {
+              academicOfferingId: offering.id,
+              titulo: input.title,
+              ...(input.termSlot === undefined
+                ? {}
+                : { termSlot: input.termSlot }),
+            },
+            select: { id: true, porcentaje: true },
+          });
+          if (found) {
+            // Actualizar metadatos (tipo/peso) si se suministran
+            const updated = await tx.academicEvaluation.update({
+              where: { id: found.id },
+              data: {
+                ...(input.type !== undefined
+                  ? { tipo: input.type as EvaluacionTipo }
+                  : {}),
+                ...(input.weight !== undefined
+                  ? { porcentaje: input.weight }
+                  : {}),
+              },
+              select: { id: true, porcentaje: true },
+            });
+            return updated;
+          }
+
+          const last = await tx.academicEvaluation.findFirst({
+            where: { academicOfferingId: offering.id },
+            orderBy: { orden: 'desc' },
+            select: { orden: true },
+          });
+          const nextOrden = (last?.orden ?? 0) + 1;
+          return tx.academicEvaluation.create({
+            data: {
+              academicOfferingId: offering.id,
+              titulo: input.title,
+              tipo:
+                (input.type as EvaluacionTipo | undefined) ??
+                EvaluacionTipo.PARCIAL,
+              porcentaje: input.weight ?? null,
+              orden: nextOrden,
+              termSlot: input.termSlot ?? null,
+            },
+            select: { id: true, porcentaje: true },
+          });
+        };
+
+        // ── Guardado de evaluaciones ───────────────────────────────────────────────
+        if (isV2 && Array.isArray(dto.evaluations)) {
+          // v2 tiene prioridad
+          const seen = new Set<number>();
+          for (const evInput of dto.evaluations) {
+            const template = await ensureV2Template(evInput);
+            if (seen.has(template.id))
+              throw new BadRequestException('Evaluación repetida');
+            seen.add(template.id);
+            if (evInput.grade == null) {
+              await tx.evaluationGrade.deleteMany({
+                where: {
+                  academicEvaluationId: template.id,
+                  studentGroupId: studentGroup.id,
+                },
+              });
+              continue;
+            }
+            await tx.evaluationGrade.upsert({
+              where: {
+                academicEvaluationId_studentGroupId: {
+                  academicEvaluationId: template.id,
+                  studentGroupId: studentGroup.id,
+                },
+              },
+              update: { nota: evInput.grade, updatedByTeacherId: actor.userId },
+              create: {
+                academicEvaluationId: template.id,
+                studentGroupId: studentGroup.id,
+                nota: evInput.grade,
+                updatedByTeacherId: actor.userId,
+              },
+            });
+          }
+        } else {
+          // v1 compat: parciales 1..4 → evaluaciones canónicas
+          const parciales = [
+            { orden: 1, nota: dto.parcial1 },
+            { orden: 2, nota: dto.parcial2 },
+            { orden: 3, nota: dto.parcial3 },
+            { orden: 4, nota: dto.parcial4 },
+          ];
+          for (const p of parciales) {
+            if (p.nota == null) continue;
+            const template = await ensureParcialTemplate(p.orden);
+            await tx.evaluationGrade.upsert({
+              where: {
+                academicEvaluationId_studentGroupId: {
+                  academicEvaluationId: template.id,
+                  studentGroupId: studentGroup.id,
+                },
+              },
+              update: { nota: p.nota, updatedByTeacherId: actor.userId },
+              create: {
+                academicEvaluationId: template.id,
+                studentGroupId: studentGroup.id,
+                nota: p.nota,
+                updatedByTeacherId: actor.userId,
+              },
+            });
+          }
+        }
+
+        const subject = await tx.subject.findUnique({
+          where: { id: subjectId, deletedAt: null, institutionId },
+          select: { id: true, nombre: true },
+        });
+        if (!subject) {
+          throw new NotFoundException('Materia no encontrada');
+        }
+
+        const evalGradesResult = await tx.evaluationGrade.findMany({
+          where: {
+            studentGroupId: studentGroup.id,
+            academicEvaluation: { academicOfferingId: offering.id },
+          },
+          include: {
+            academicEvaluation: {
+              select: {
+                id: true,
+                titulo: true,
+                tipo: true,
+                orden: true,
+                termSlot: true,
+                porcentaje: true,
+                competencyCategory: true,
+              },
+            },
+          },
+          orderBy: { academicEvaluation: { orden: 'asc' } },
+        });
+
+        const evaluaciones = evalGradesResult.map((g) => ({
+          id: g.academicEvaluation.id,
+          title: g.academicEvaluation.titulo,
+          type: g.academicEvaluation.tipo,
+          orden: g.academicEvaluation.orden,
+          termSlot: g.academicEvaluation.termSlot,
+          weight: g.academicEvaluation.porcentaje,
+          grade: g.nota,
+          updatedAt: g.updatedAt,
+          updatedByTeacherId: g.updatedByTeacherId,
+        }));
+
+        let computedFinal: number | null;
+        if (policy.gradingMode === GradingMode.COMPETENCY) {
+          computedFinal = this.computeCompetencyFinal(
+            evalGradesResult.map((g) => ({
+              nota: g.nota,
+              competencyCategory:
+                g.academicEvaluation.competencyCategory ?? null,
+            })),
+            competencyWeightsRecord,
+          );
+        } else {
+          computedFinal = this.computeWeightedPromedio(
+            evalGradesResult.map((g) => ({
+              nota: g.nota,
+              porcentaje: g.academicEvaluation.porcentaje,
+            })),
           );
         }
-        const updated = await this.prisma.academicEvaluation.update({
-          where: { id: existing.id },
-          data: {
-            titulo: input.title,
-            tipo: (input.type as EvaluacionTipo | undefined) ?? undefined,
-            porcentaje: input.weight ?? undefined,
-            termSlot: input.termSlot ?? undefined,
+
+        const wantsOverride = dto.finalOverride != null;
+        const canOverride = Boolean(policy.allowFinalOverride);
+        const finalValue =
+          wantsOverride && canOverride ? dto.finalOverride : computedFinal;
+        const finalSource =
+          wantsOverride && canOverride
+            ? 'OVERRIDE'
+            : finalValue != null
+              ? 'COMPUTED'
+              : 'NONE';
+
+        const changes = {
+          notaFinal: finalValue,
+          finalSource,
+          finalOverride:
+            wantsOverride && canOverride ? dto.finalOverride : null,
+          finalUpdatedAt: new Date(),
+          progresoMateria: dto.progresoMateria,
+          inasistenciasJustificadas: dto.inasistenciasJustificadas,
+          inasistenciasInjustificadas: dto.inasistenciasInjustificadas,
+          observaciones: dto.observaciones,
+          updatedByTeacherId: actor.userId,
+        };
+        const updatedRecord = await tx.studentAcademicRecord.upsert({
+          where: recordKey,
+          update: changes,
+          create: {
+            studentId,
+            groupId,
+            subjectId,
+            academicOfferingId: offering.id,
+            ...changes,
+            inasistenciasJustificadas: dto.inasistenciasJustificadas ?? 0,
+            inasistenciasInjustificadas: dto.inasistenciasInjustificadas ?? 0,
           },
-          select: { id: true, porcentaje: true },
-        });
-        return updated;
-      }
-
-      // Evitar duplicados: intentar encontrar por (titulo exacto + termSlot) dentro del offering.
-      const found = await this.prisma.academicEvaluation.findFirst({
-        where: {
-          academicOfferingId: offering.id,
-          titulo: input.title,
-          ...(input.termSlot === undefined ? {} : { termSlot: input.termSlot }),
-        },
-        select: { id: true, porcentaje: true },
-      });
-      if (found) {
-        // Actualizar metadatos (tipo/peso) si se suministran
-        const updated = await this.prisma.academicEvaluation.update({
-          where: { id: found.id },
-          data: {
-            ...(input.type !== undefined
-              ? { tipo: input.type as EvaluacionTipo }
-              : {}),
-            ...(input.weight !== undefined ? { porcentaje: input.weight } : {}),
+          select: {
+            id: true,
+            publicId: true,
+            studentId: true,
+            groupId: true,
+            subjectId: true,
+            notaFinal: true,
+            finalSource: true,
+            finalOverride: true,
+            finalUpdatedAt: true,
+            progresoMateria: true,
+            inasistenciasJustificadas: true,
+            inasistenciasInjustificadas: true,
+            observaciones: true,
+            updatedAt: true,
+            academicOfferingId: true,
           },
-          select: { id: true, porcentaje: true },
         });
-        return updated;
-      }
 
-      const last = await this.prisma.academicEvaluation.findFirst({
-        where: { academicOfferingId: offering.id },
-        orderBy: { orden: 'desc' },
-        select: { orden: true },
-      });
-      const nextOrden = (last?.orden ?? 0) + 1;
-      return this.prisma.academicEvaluation.create({
-        data: {
+        const snapshot = (row: {
+          notaFinal: number | null;
+          finalSource: string;
+          finalOverride: number | null;
+          progresoMateria: number | null;
+          inasistenciasJustificadas: number;
+          inasistenciasInjustificadas: number;
+          observaciones: string | null;
+        }): Prisma.InputJsonObject => ({
           academicOfferingId: offering.id,
-          titulo: input.title,
-          tipo:
-            (input.type as EvaluacionTipo | undefined) ??
-            EvaluacionTipo.PARCIAL,
-          porcentaje: input.weight ?? null,
-          orden: nextOrden,
-          termSlot: input.termSlot ?? null,
-        },
-        select: { id: true, porcentaje: true },
-      });
-    };
-
-    const result = await this.prisma.studentAcademicRecord.upsert({
-      where: {
-        studentId_groupId_subjectId: {
           studentId,
           groupId,
           subjectId,
-        },
-      },
-      update: {
-        notaFinal: dto.notaFinal,
-        finalOverride: null,
-        finalSource: 'NONE',
-        finalUpdatedAt: null,
-        progresoMateria: dto.progresoMateria,
-        inasistenciasJustificadas: dto.inasistenciasJustificadas ?? 0,
-        inasistenciasInjustificadas: dto.inasistenciasInjustificadas ?? 0,
-        observaciones: dto.observaciones,
-        updatedByTeacherId: actor.userId,
-        ...(offering ? { academicOfferingId: offering.id } : {}),
-      },
-      create: {
-        studentId,
-        groupId,
-        subjectId,
-        notaFinal: dto.notaFinal,
-        finalOverride: null,
-        finalSource: 'NONE',
-        finalUpdatedAt: null,
-        progresoMateria: dto.progresoMateria,
-        inasistenciasJustificadas: dto.inasistenciasJustificadas ?? 0,
-        inasistenciasInjustificadas: dto.inasistenciasInjustificadas ?? 0,
-        observaciones: dto.observaciones,
-        updatedByTeacherId: actor.userId,
-        ...(offering ? { academicOfferingId: offering.id } : {}),
-      },
-    });
-
-    // ── Guardado de evaluaciones ───────────────────────────────────────────────
-    if (isV2 && Array.isArray(dto.evaluations)) {
-      // v2 tiene prioridad
-      for (const evInput of dto.evaluations) {
-        const template = await ensureV2Template(evInput);
-        if (evInput.grade == null) {
-          await this.prisma.evaluationGrade.deleteMany({
-            where: {
-              academicEvaluationId: template.id,
+          notaFinal: row.notaFinal,
+          finalSource: row.finalSource,
+          finalOverride: row.finalOverride,
+          progresoMateria: row.progresoMateria,
+          inasistenciasJustificadas: row.inasistenciasJustificadas,
+          inasistenciasInjustificadas: row.inasistenciasInjustificadas,
+          observaciones: row.observaciones,
+        });
+        const audits: Prisma.AuditLogCreateManyInput[] = [
+          {
+            userId: actor.userId,
+            institutionId,
+            tableName: 'StudentAcademicRecord',
+            action: previousRecord ? 'UPDATE' : 'CREATE',
+            recordId: String(updatedRecord.id),
+            oldValues: previousRecord
+              ? snapshot(previousRecord)
+              : Prisma.DbNull,
+            newValues: snapshot(updatedRecord),
+          },
+        ];
+        const beforeById = new Map(previousGrades.map((g) => [g.id, g]));
+        for (const grade of evalGradesResult) {
+          const before = beforeById.get(grade.id);
+          beforeById.delete(grade.id);
+          if (
+            before?.nota === grade.nota &&
+            before.updatedByTeacherId === grade.updatedByTeacherId
+          )
+            continue;
+          audits.push({
+            userId: actor.userId,
+            institutionId,
+            tableName: 'EvaluationGrade',
+            action: before ? 'UPDATE' : 'CREATE',
+            recordId: String(grade.id),
+            oldValues: before ? { ...before } : Prisma.DbNull,
+            newValues: {
+              academicEvaluationId: grade.academicEvaluationId,
               studentGroupId: studentGroup.id,
+              nota: grade.nota,
+              updatedByTeacherId: grade.updatedByTeacherId,
             },
           });
-          continue;
         }
-        await this.prisma.evaluationGrade.upsert({
-          where: {
-            academicEvaluationId_studentGroupId: {
-              academicEvaluationId: template.id,
-              studentGroupId: studentGroup.id,
-            },
+        for (const before of beforeById.values())
+          audits.push({
+            userId: actor.userId,
+            institutionId,
+            tableName: 'EvaluationGrade',
+            action: 'DELETE',
+            recordId: String(before.id),
+            oldValues: { ...before },
+            newValues: Prisma.DbNull,
+          });
+        await tx.auditLog.createMany({ data: audits });
+
+        return {
+          record: {
+            id: updatedRecord.publicId,
+            studentId: updatedRecord.studentId,
+            groupId: updatedRecord.groupId,
+            subjectId: updatedRecord.subjectId,
+            subject,
+            evaluaciones: evalGradesResult.map((g) => ({
+              titulo: g.academicEvaluation.titulo,
+              tipo: g.academicEvaluation.tipo,
+              orden: g.academicEvaluation.orden,
+              porcentaje: g.academicEvaluation.porcentaje,
+              nota: g.nota,
+            })),
+            notaFinal: updatedRecord.notaFinal,
+            promedioMateria: computedFinal,
+            progresoMateria: updatedRecord.progresoMateria,
+            inasistenciasJustificadas: updatedRecord.inasistenciasJustificadas,
+            inasistenciasInjustificadas:
+              updatedRecord.inasistenciasInjustificadas,
+            observaciones: updatedRecord.observaciones,
+            updatedAt: updatedRecord.updatedAt,
+            finalSource: updatedRecord.finalSource,
+            finalOverride: updatedRecord.finalOverride,
+            finalUpdatedAt: updatedRecord.finalUpdatedAt,
           },
-          update: { nota: evInput.grade, updatedByTeacherId: actor.userId },
-          create: {
-            academicEvaluationId: template.id,
-            studentGroupId: studentGroup.id,
-            nota: evInput.grade,
-            updatedByTeacherId: actor.userId,
+          evaluaciones,
+          final: {
+            value: finalValue,
+            source: finalSource,
+            override: wantsOverride && canOverride ? dto.finalOverride : null,
           },
-        });
-      }
-    } else {
-      // v1 compat: parciales 1..4 → evaluaciones canónicas
-      const parciales = [
-        { orden: 1, nota: dto.parcial1 },
-        { orden: 2, nota: dto.parcial2 },
-        { orden: 3, nota: dto.parcial3 },
-        { orden: 4, nota: dto.parcial4 },
-      ];
-      for (const p of parciales) {
-        if (p.nota == null) continue;
-        const template = await ensureParcialTemplate(p.orden);
-        await this.prisma.evaluationGrade.upsert({
-          where: {
-            academicEvaluationId_studentGroupId: {
-              academicEvaluationId: template.id,
-              studentGroupId: studentGroup.id,
-            },
-          },
-          update: { nota: p.nota, updatedByTeacherId: actor.userId },
-          create: {
-            academicEvaluationId: template.id,
-            studentGroupId: studentGroup.id,
-            nota: p.nota,
-            updatedByTeacherId: actor.userId,
-          },
-        });
-      }
-    }
-
-    const subject = await this.prisma.subject.findUnique({
-      where: { id: result.subjectId },
-      select: { id: true, nombre: true },
-    });
-    if (!subject) {
-      throw new NotFoundException('Materia no encontrada');
-    }
-
-    const evalGradesResult = await this.prisma.evaluationGrade.findMany({
-      where: {
-        studentGroupId: studentGroup.id,
-        academicEvaluation: { academicOfferingId: offering.id },
+        };
       },
-      include: {
-        academicEvaluation: {
-          select: {
-            id: true,
-            titulo: true,
-            tipo: true,
-            orden: true,
-            termSlot: true,
-            porcentaje: true,
-            competencyCategory: true,
-          },
-        },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+        timeout: 15000,
       },
-      orderBy: { academicEvaluation: { orden: 'asc' } },
-    });
-
-    const evaluaciones = evalGradesResult.map((g) => ({
-      id: g.academicEvaluation.id,
-      title: g.academicEvaluation.titulo,
-      type: g.academicEvaluation.tipo,
-      orden: g.academicEvaluation.orden,
-      termSlot: g.academicEvaluation.termSlot,
-      weight: g.academicEvaluation.porcentaje,
-      grade: g.nota,
-      updatedAt: g.updatedAt,
-      updatedByTeacherId: g.updatedByTeacherId,
-    }));
-
-    let computedFinal: number | null;
-    if (policy.gradingMode === GradingMode.COMPETENCY) {
-      computedFinal = this.computeCompetencyFinal(
-        evalGradesResult.map((g) => ({
-          nota: g.nota,
-          competencyCategory: g.academicEvaluation.competencyCategory ?? null,
-        })),
-        competencyWeightsRecord,
-      );
-    } else {
-      computedFinal = this.computeWeightedPromedio(
-        evalGradesResult.map((g) => ({
-          nota: g.nota,
-          porcentaje: g.academicEvaluation.porcentaje,
-        })),
-      );
-    }
-
-    const wantsOverride = dto.finalOverride != null;
-    const canOverride = Boolean(policy.allowFinalOverride);
-    const finalValue =
-      wantsOverride && canOverride ? dto.finalOverride : computedFinal;
-    const finalSource =
-      wantsOverride && canOverride
-        ? 'OVERRIDE'
-        : finalValue != null
-          ? 'COMPUTED'
-          : 'NONE';
-
-    const updatedRecord = await this.prisma.studentAcademicRecord.upsert({
-      where: {
-        studentId_groupId_subjectId: { studentId, groupId, subjectId },
-      },
-      update: {
-        notaFinal: finalValue,
-        finalSource,
-        finalOverride: wantsOverride && canOverride ? dto.finalOverride : null,
-        finalUpdatedAt: new Date(),
-      },
-      create: {
-        studentId,
-        groupId,
-        subjectId,
-        notaFinal: finalValue,
-        finalSource,
-        finalOverride: wantsOverride && canOverride ? dto.finalOverride : null,
-        finalUpdatedAt: new Date(),
-        progresoMateria: dto.progresoMateria,
-        inasistenciasJustificadas: dto.inasistenciasJustificadas ?? 0,
-        inasistenciasInjustificadas: dto.inasistenciasInjustificadas ?? 0,
-        observaciones: dto.observaciones,
-        updatedByTeacherId: actor.userId,
-        ...(offering ? { academicOfferingId: offering.id } : {}),
-      },
-      select: {
-        id: true,
-        publicId: true,
-        studentId: true,
-        groupId: true,
-        subjectId: true,
-        notaFinal: true,
-        finalSource: true,
-        finalOverride: true,
-        finalUpdatedAt: true,
-        progresoMateria: true,
-        inasistenciasJustificadas: true,
-        inasistenciasInjustificadas: true,
-        observaciones: true,
-        updatedAt: true,
-        academicOfferingId: true,
-      },
-    });
-
-    return {
-      record: {
-        id: updatedRecord.publicId,
-        studentId: updatedRecord.studentId,
-        groupId: updatedRecord.groupId,
-        subjectId: updatedRecord.subjectId,
-        subject,
-        evaluaciones: evalGradesResult.map((g) => ({
-          titulo: g.academicEvaluation.titulo,
-          tipo: g.academicEvaluation.tipo,
-          orden: g.academicEvaluation.orden,
-          porcentaje: g.academicEvaluation.porcentaje,
-          nota: g.nota,
-        })),
-        notaFinal: updatedRecord.notaFinal,
-        promedioMateria: computedFinal,
-        progresoMateria: updatedRecord.progresoMateria,
-        inasistenciasJustificadas: updatedRecord.inasistenciasJustificadas,
-        inasistenciasInjustificadas: updatedRecord.inasistenciasInjustificadas,
-        observaciones: updatedRecord.observaciones,
-        updatedAt: updatedRecord.updatedAt,
-        finalSource: updatedRecord.finalSource,
-        finalOverride: updatedRecord.finalOverride,
-        finalUpdatedAt: updatedRecord.finalUpdatedAt,
-      },
-      evaluaciones,
-      final: {
-        value: finalValue,
-        source: finalSource,
-        override: wantsOverride && canOverride ? dto.finalOverride : null,
-      },
-    };
+    );
   }
 }

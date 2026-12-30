@@ -247,6 +247,20 @@ async function main() {
       },
     });
 
+    // Unknown-period records must coexist without affecting current grades.
+    for (const student of [estudiante, nota]) {
+      await prisma.studentAcademicRecord.create({
+        data: {
+          studentId: student.id,
+          groupId: group.id,
+          subjectId: subject.id,
+          notaFinal: 1.25,
+          inasistenciasInjustificadas: 9,
+          observaciones: 'Registro sin período verificable (fixture)',
+        },
+      });
+    }
+
     // Institución aparte: no altera los datos de las pruebas de otros roles.
     const existingCatalog = await prisma.institution.findUnique({
       where: { slug: CATALOG_SLUG },
