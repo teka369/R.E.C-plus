@@ -19,6 +19,7 @@ describe('AccessIdentityService', () => {
     expiresAt: Date.now() + 60_000,
   };
   const user = {
+    authVersion: 0,
     id: 1,
     role: 'PROFESOR',
     institutionId: 2,

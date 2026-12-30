@@ -2,7 +2,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { UserRole } from '../users/dto/user-role.enum';
-import { matchesInstitutionAuthVersion } from './institution-auth-version';
+import { matchesAuthVersion } from './institution-auth-version';
 import { isSessionFamilyId } from './session-family.util';
 
 export type AccessIdentity = {
@@ -10,6 +10,7 @@ export type AccessIdentity = {
   role: UserRole;
   institutionId: number | null;
   institutionAuthVersion?: number;
+  userAuthVersion?: number;
   sessionFamilyId?: string;
   // Socket.IO needs to recheck expiry after the initial verification.
   expiresAt?: number;
@@ -20,6 +21,7 @@ const identitySelect = {
   role: true,
   institutionId: true,
   deletedAt: true,
+  authVersion: true,
   institution: { select: { activa: true, authVersion: true } },
 } satisfies Prisma.UserSelect;
 
@@ -32,13 +34,14 @@ function isCurrent(identity: AccessIdentity, user?: CurrentUser | null) {
     user &&
     !user.deletedAt &&
     user.id === identity.userId &&
+    matchesAuthVersion(user.authVersion, identity.userAuthVersion) &&
     String(user.role) === String(identity.role) &&
     user.institutionId === identity.institutionId &&
     (identity.expiresAt === undefined || identity.expiresAt > Date.now()) &&
     (user.institutionId === null
       ? user.role === 'SUPER_ADMIN'
       : user.institution?.activa &&
-        matchesInstitutionAuthVersion(
+        matchesAuthVersion(
           user.institution.authVersion,
           identity.institutionAuthVersion,
         )),

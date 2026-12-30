@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import api from "@/lib/axios";
 import { getErrorMessage } from "@/lib/errors";
+import ChangePasswordForm from "@/components/auth/ChangePasswordForm";
 
 type UserProfile = {
   id: number;
@@ -18,13 +19,6 @@ type UserProfile = {
 type UpdateFormData = {
   nombres: string;
   apellidos: string;
-  email: string;
-};
-
-type PasswordFormData = {
-  currentPassword: string;
-  newPassword: string;
-  confirmPassword: string;
 };
 
 export default function ProfilePage() {
@@ -39,17 +33,9 @@ export default function ProfilePage() {
   const [updateForm, setUpdateForm] = useState<UpdateFormData>({
     nombres: "",
     apellidos: "",
-    email: "",
-  });
-
-  const [passwordForm, setPasswordForm] = useState<PasswordFormData>({
-    currentPassword: "",
-    newPassword: "",
-    confirmPassword: "",
   });
 
   const [updating, setUpdating] = useState(false);
-  const [changingPassword, setChangingPassword] = useState(false);
   const [showPasswordForm, setShowPasswordForm] = useState(false);
 
   // Fetch profile on mount
@@ -62,7 +48,6 @@ export default function ProfilePage() {
         setUpdateForm({
           nombres: res.data.nombres,
           apellidos: res.data.apellidos,
-          email: res.data.email,
         });
       } catch (err: unknown) {
         const errorMsg = getErrorMessage(err, "No se pudo cargar tu perfil");
@@ -92,49 +77,11 @@ export default function ProfilePage() {
       setUpdateForm({
         nombres: updated.data.nombres,
         apellidos: updated.data.apellidos,
-        email: updated.data.email,
       });
     } catch (err: unknown) {
       setError(getErrorMessage(err, "No se pudo actualizar el perfil"));
     } finally {
       setUpdating(false);
-    }
-  };
-
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setChangingPassword(true);
-    setSuccess(null);
-    setError(null);
-
-    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
-      setError("Las contraseñas no coinciden");
-      setChangingPassword(false);
-      return;
-    }
-
-    if (passwordForm.newPassword.length < 8) {
-      setError("La contraseña debe tener al menos 8 caracteres");
-      setChangingPassword(false);
-      return;
-    }
-
-    try {
-      await api.patch(`/users/${profile?.id}/password`, {
-        currentPassword: passwordForm.currentPassword,
-        newPassword: passwordForm.newPassword,
-      });
-      setSuccess("Contraseña actualizada correctamente.");
-      setPasswordForm({
-        currentPassword: "",
-        newPassword: "",
-        confirmPassword: "",
-      });
-      setShowPasswordForm(false);
-    } catch (err: unknown) {
-      setError(getErrorMessage(err, "No se pudo cambiar la contraseña"));
-    } finally {
-      setChangingPassword(false);
     }
   };
 
@@ -177,9 +124,10 @@ export default function ProfilePage() {
 
           <div className="mt-6 grid gap-4 md:grid-cols-2">
             <div>
-              <label className="block text-sm font-medium text-rec-text-secondary">Nombres</label>
+              <label htmlFor="profile-nombres" className="block text-sm font-medium text-rec-text-secondary">Nombres</label>
               <input
                 type="text"
+                id="profile-nombres"
                 value={updateForm.nombres}
                 onChange={(e) => setUpdateForm((p) => ({ ...p, nombres: e.target.value }))}
                 className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-strong px-3 text-sm"
@@ -187,9 +135,10 @@ export default function ProfilePage() {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-rec-text-secondary">Apellidos</label>
+              <label htmlFor="profile-apellidos" className="block text-sm font-medium text-rec-text-secondary">Apellidos</label>
               <input
                 type="text"
+                id="profile-apellidos"
                 value={updateForm.apellidos}
                 onChange={(e) => setUpdateForm((p) => ({ ...p, apellidos: e.target.value }))}
                 className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-strong px-3 text-sm"
@@ -197,14 +146,16 @@ export default function ProfilePage() {
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-rec-text-secondary">Correo</label>
+              <label htmlFor="profile-email" className="block text-sm font-medium text-rec-text-secondary">Correo</label>
               <input
                 type="email"
-                value={updateForm.email}
-                onChange={(e) => setUpdateForm((p) => ({ ...p, email: e.target.value }))}
-                className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-strong px-3 text-sm"
-                required
+                id="profile-email"
+                value={profile?.email ?? ""}
+                readOnly
+                aria-describedby="profile-email-help"
+                className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-strong bg-rec-bg-muted px-3 text-sm"
               />
+              <p id="profile-email-help" className="mt-1 text-xs text-rec-text-secondary">El correo de acceso lo administra la institución. Solicita un cambio si es necesario.</p>
             </div>
           </div>
 
@@ -232,71 +183,10 @@ export default function ProfilePage() {
               Cambiar Contraseña
             </button>
           ) : (
-            <form onSubmit={handleChangePassword} className="mt-6 space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-rec-text-secondary">Contraseña Actual</label>
-                <input
-                  type="password"
-                  value={passwordForm.currentPassword}
-                  onChange={(e) =>
-                    setPasswordForm((p) => ({ ...p, currentPassword: e.target.value }))
-                  }
-                  placeholder="Ingresa tu contraseña actual"
-                  className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-strong px-3 text-sm"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-rec-text-secondary">Nueva Contraseña</label>
-                <input
-                  type="password"
-                  value={passwordForm.newPassword}
-                  onChange={(e) =>
-                    setPasswordForm((p) => ({ ...p, newPassword: e.target.value }))
-                  }
-                  placeholder="Mínimo 8 caracteres"
-                  className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-strong px-3 text-sm"
-                  required
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-rec-text-secondary">Confirmar Nueva Contraseña</label>
-                <input
-                  type="password"
-                  value={passwordForm.confirmPassword}
-                  onChange={(e) =>
-                    setPasswordForm((p) => ({ ...p, confirmPassword: e.target.value }))
-                  }
-                  placeholder="Repite la nueva contraseña"
-                  className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-strong px-3 text-sm"
-                  required
-                />
-              </div>
-
-              <div className="flex gap-3">
-                <button
-                  type="submit"
-                  disabled={changingPassword}
-                  className="rounded-lg bg-rec-primary-strong px-6 py-2 text-sm font-semibold text-rec-text-on-media hover:bg-rec-primary-strong disabled:opacity-60"
-                >
-                  {changingPassword ? "Actualizando..." : "Actualizar Contraseña"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowPasswordForm(false);
-                    setPasswordForm({
-                      currentPassword: "",
-                      newPassword: "",
-                      confirmPassword: "",
-                    });
-                  }}
-                  className="rounded-lg border border-rec-border-strong px-6 py-2 text-sm font-semibold text-rec-text-secondary hover:bg-rec-bg-base"
-                >
-                  Cancelar
-                </button>
-              </div>
-            </form>
+            <div className="mt-5 space-y-3">
+              <ChangePasswordForm />
+              <button type="button" onClick={() => setShowPasswordForm(false)} className="min-h-11 rounded-lg border border-rec-border-strong px-4 text-sm font-semibold text-rec-text-secondary">Cancelar</button>
+            </div>
           )}
         </div>
 

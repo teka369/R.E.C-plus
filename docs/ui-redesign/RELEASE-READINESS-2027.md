@@ -1999,3 +1999,104 @@ no ocultar reglas. NO-GO hasta cerrar vida de sesión en cambios
 de cuenta/rol/contraseña y demás P0. Todos los experimentos
 fueron desechables. No se hizo merge, deploy, force-push,
 cambio de dependencias ni escritura en producción.
+
+## Ciclo 20 — 30 dic, 07:23 COT — P0 identidad, credenciales y experiencia de cuenta
+
+### Reproducción y solución
+
+- En baseline con API, PostgreSQL y Redis desechables, cinco
+  regresiones P0 reproducidas: tras cambiar contraseña el access
+  anterior aún devolvía 200; tras cambiar rol se podía renovar
+  (201); un administrador podía cambiar su propia contraseña sin
+  acreditar la actual (200); PATCH /users/me quedaba interceptado
+  por la ruta dinámica (403); Secretaría podía resetear contraseña
+  mientras el usuario se transfería concurrentemente a otro colegio
+  (200). Riesgos de acceso y privacidad, también para super admin.
+- Migración aditiva `20261230122300_user_auth_version`: nueva
+  columna `User.authVersion INTEGER NOT NULL DEFAULT 0`. Tokens
+  nuevos llevan epoch de usuario, además de institución y familia.
+  AccessIdentityService comprueba epoch en HTTP y WebSocket;
+  legacy sin epoch solo sirve mientras el epoch sea cero. No se
+  cambia el significado del hash ni se borra información histórica.
+- Emisión de sesión, cambios de rol/colegio/correo y password,
+  recuperación por email y reset administrativo serializan sobre
+  la fila de usuario (actor y objetivo en orden estable para
+  escrituras administrativas). Revalidación de identidad,
+  alcance y familia del actor bajo lock y de contraseña/epoch
+  del objetivo después de bcrypt, fuera del lock. Cambio de
+  credenciales invalida refresh, access y enlaces de reset
+  pendientes en la misma transacción; nombre o correo equivalente
+  normalizado no reinicia sesión. Rechazo de modificación escolar
+  de super admin global. No afirmar que se cancelan peticiones
+  autorizadas antes de la revocación ni sockets ociosos de inmediato.
+- Reset de email: emisión verificando correo actual y usuario no
+  eliminado, consumo CAS del enlace aún vigente y no usado, en
+  misma transacción que password, incremento de epoch y revocación
+  de credenciales. Prueba de concurrencia y rollback inducido.
+  Política unificada mínimo 8 caracteres (login ya lo exigía),
+  máximo 72 bytes UTF-8 (bcrypt trunca), no usar código de usuario.
+  Contraseñas antiguas no se reescriben automáticamente; reset
+  administrativo exige nueva contraseña al siguiente acceso.
+- PATCH /users/me permite únicamente nombres/apellidos, sin
+  cambio de rol/colegio/identidad de login ni contraseña en un DTO
+  genérico. Se agrega PATCH /users/me/password, evitando GET
+  previo y problemas por identificador interno/publicId; se
+  conserva endpoint histórico. Todos los cambios propios, incluido
+  super admin, requieren contraseña actual. Correo institucional
+  editable por administración, no por autoservicio no verificado.
+- Un solo formulario accesible de contraseña para estudiante,
+  docente y perfil común (incluye Secretaría/super admin),
+  indicación de cierre en todos los dispositivos, notificación y
+  redirección al portal correcto para volver a ingresar. Se
+  mantienen IDs de Driver.js, se corrigen tutoriales/manual y
+  ayuda de edición de usuario. Recuperación pública deja de
+  adjuntar una cookie bearer antigua.
+- Upgrade sobre DB baseline y migraciones desde cero probados
+  localmente. Despliegue posterior requiere orden coordinado:
+  aplicar migración antes de arrancar código nuevo; evitar mezcla
+  de instancias de versiones anteriores que no comprueben epoch
+  y no usar rollback de código como sustituto de reautenticación.
+
+### Siguientes P0 detectados
+
+- Evitar que una petición pendiente/reintento de una cuenta
+  pueda ir con cookies de una cuenta distinta tras cambio de
+  identidad en navegador. Llevar una referencia de familia
+  estable desde AuthProvider al interceptor y validar en BFF,
+  sin GET sesión por cada petición. Coordinación entre pestañas
+  sin enviar JWT.
+- Lecturas UsersService.findOne/findOneByPublicId hacen
+  precheck de institución seguido de lookup por identificador
+  sin predicado tenant; reducir consulta duplicada y probar
+  transferencia intercalada. Revisar otras lecturas análogas.
+- Transferencias de colegio/rol con relaciones académicas:
+  diseñar política de conservación, vínculo y autorización
+  basada en modelo real. No borrar histórico para simplificar
+  ni afirmar que está resuelto. Revalidar estado de institución
+  frente a operaciones iniciadas antes de su suspensión.
+- Continuar revisión de arquitectura/Redis/dependencias y
+  super admin de colegios; sostener mejoras de Materiales,
+  tutoriales, responsive, marca e introducción 3D sin perder
+  rendimiento ni accesibilidad.
+
+### Verificación final
+
+- 661/661 unitarias CI y 40/40 pruebas de fuente Auth/Users
+  dirigidas; 187/187 integración (+9), con PostgreSQL/Redis
+  reales desechables; 2/2 Redis; 4/4 Nest E2E. Los casos de
+  baseline pasan, también rollback, enlace concurrente,
+  contraseñas de todos los dispositivos, epoch legacy, no-op
+  de correo/nombres incluyendo campos opcionales null.
+- 3/3 Playwright dirigidas sobre cuentas sintéticas reales
+  (estudiante, docente, Secretaría) y 89/89 suite completa
+  (+3) con Chromium local alternativo, 6.5 minutos. Controla
+  formulario, validación, notificación de reautenticación,
+  ingreso con clave nueva y revocación de otra sesión.
+- TypeScript frontend, build de Next y Nest, Prisma validate,
+  ESLint backend y diff check terminaron en exit 0. Lint
+  frontend permanece en 37 errores / 46 avisos previos; no
+  bajar reglas. La primera corrida completa local se interrumpió
+  por disponibilidad de recursos/red de herramientas; se
+  repitió con binarios locales y concluyó correctamente.
+- NO-GO hasta cerrar P0 y CI, no se tocó producción ni main.
+  No hubo upgrade de dependencias en este ciclo.

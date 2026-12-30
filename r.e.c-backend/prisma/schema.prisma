@@ -139,6 +139,7 @@ model User {
   codigo             String   @unique @default(cuid())
   password           String
   mustChangePassword Boolean  @default(false)
+  authVersion        Int      @default(0)
   role               Role     @default(ESTUDIANTE)
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt

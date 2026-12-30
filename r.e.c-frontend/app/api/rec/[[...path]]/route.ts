@@ -25,7 +25,10 @@ async function proxyRequest(req: NextRequest, pathSegments: string[] | undefined
   const omitBearer =
     pathJoined === "auth/login" ||
     pathJoined === "auth/refresh" ||
-    pathJoined === "auth/logout";
+    pathJoined === "auth/logout" ||
+    pathJoined === "auth/forgot-password" ||
+    pathJoined === "auth/reset-password" ||
+    pathJoined === "auth/recover-by-code";
 
   const headers = new Headers();
   if (token && !omitBearer) {

@@ -24,6 +24,8 @@ import {
   matchesRefreshToken,
 } from './refresh-token-hash.util';
 import { isSessionFamilyId, sameSessionFamily } from './session-family.util';
+import { lockUserSecurity, revokeUserCredentials } from './user-security-lock';
+import { assertNewPassword } from './password-policy.util';
 
 type AuthInstitution = {
   id: number;
@@ -45,6 +47,7 @@ type AuthUser = {
   password?: string;
   deletedAt?: Date | null;
   mustChangePassword?: boolean;
+  authVersion: number;
 };
 
 type AuthUserView = {
@@ -64,6 +67,7 @@ type TokenPayload = {
   email: string;
   institutionId: number | null;
   institutionAuthVersion?: number;
+  userAuthVersion: number;
   sessionFamilyId: string;
   mustChangePassword?: boolean;
 };
@@ -204,6 +208,7 @@ export class AuthService {
       email: user.email,
       institutionId: user.institutionId ?? null,
       institutionAuthVersion: user.institution?.authVersion,
+      userAuthVersion: user.authVersion,
       sessionFamilyId: familyId,
       mustChangePassword: user.mustChangePassword === true,
     };
@@ -215,25 +220,15 @@ export class AuthService {
     // with role/password changes and suspension of the user's school.
     const session = await this.prisma.$transaction(
       async (tx) => {
-        const [current] = await tx.$queryRaw<
-          {
-            id: number;
-            institutionId: number | null;
-            role: string;
-            email: string;
-            password: string;
-            deletedAt: Date | null;
-            mustChangePassword: boolean;
-          }[]
-        >`SELECT id, "institutionId", role, email, password, "deletedAt", "mustChangePassword"
-        FROM "User" WHERE id = ${user.id} FOR NO KEY UPDATE`;
+        const [current] = await lockUserSecurity(tx, [user.id]);
         if (
           !current ||
           current.deletedAt ||
           current.institutionId !== (user.institutionId ?? null) ||
-          current.role !== user.role ||
+          String(current.role) !== String(user.role) ||
           current.email !== user.email ||
           current.password !== user.password ||
+          current.authVersion !== user.authVersion ||
           (current.mustChangePassword === true) !==
             (user.mustChangePassword === true)
         ) {
@@ -538,25 +533,28 @@ export class AuthService {
       where: { email: normalizedEmail },
     });
 
-    // Siempre responder OK para no revelar si el email existe
-    if (!user) return;
-
-    // Invalidar tokens previos no usados
-    await this.prisma.passwordResetToken.updateMany({
-      where: { userId: user.id, usedAt: null },
-      data: { usedAt: new Date() },
-    });
-
+    // Responder igual si no existe, si se eliminó o si su correo cambió.
+    if (!user || user.deletedAt) return;
     const token = createPasswordResetToken();
-    const expiresAt = new Date(Date.now() + 60 * 60 * 1000); // 1 hora
-
-    await this.prisma.passwordResetToken.create({
-      data: {
-        userId: user.id,
-        token: hashPasswordResetToken(token),
-        expiresAt,
-      },
+    const issued = await this.prisma.$transaction(async (tx) => {
+      const [current] = await lockUserSecurity(tx, [user.id]);
+      if (!current || current.deletedAt || current.email !== normalizedEmail)
+        return false;
+      const now = new Date();
+      await tx.passwordResetToken.updateMany({
+        where: { userId: user.id, usedAt: null },
+        data: { usedAt: now },
+      });
+      await tx.passwordResetToken.create({
+        data: {
+          userId: user.id,
+          token: hashPasswordResetToken(token),
+          expiresAt: new Date(now.getTime() + 60 * 60 * 1000),
+        },
+      });
+      return true;
     });
+    if (!issued) return;
 
     const frontendUrl =
       process.env.FRONTEND_URL ||
@@ -605,22 +603,40 @@ export class AuthService {
       );
     }
 
+    assertNewPassword(newPassword);
     const hashed = await bcrypt.hash(newPassword, 12);
-
-    await this.prisma.$transaction([
-      this.prisma.user.update({
-        where: { id: record.userId },
-        data: { password: hashed, mustChangePassword: false },
-      }),
-      this.prisma.passwordResetToken.update({
-        where: { id: record.id },
-        data: { usedAt: new Date() },
-      }),
-      // Revocar todas las sesiones activas del usuario
-      this.prisma.authSession.updateMany({
-        where: { userId: record.userId, revokedAt: null },
-        data: { revokedAt: new Date() },
-      }),
-    ]);
+    await this.prisma.$transaction(async (tx) => {
+      const [current] = await lockUserSecurity(tx, [record.userId]);
+      const now = new Date();
+      if (!current || current.deletedAt) {
+        throw new BadRequestException(
+          'El enlace de restablecimiento es inválido o ha expirado.',
+        );
+      }
+      assertNewPassword(newPassword, current.codigo);
+      const consumed = await tx.passwordResetToken.updateMany({
+        where: {
+          id: record.id,
+          userId: current.id,
+          usedAt: null,
+          expiresAt: { gt: now },
+        },
+        data: { usedAt: now },
+      });
+      if (consumed.count !== 1) {
+        throw new BadRequestException(
+          'El enlace de restablecimiento es inválido o ha expirado.',
+        );
+      }
+      await tx.user.update({
+        where: { id: current.id },
+        data: {
+          password: hashed,
+          mustChangePassword: false,
+          authVersion: { increment: 1 },
+        },
+      });
+      await revokeUserCredentials(tx, current.id, now);
+    });
   }
 }

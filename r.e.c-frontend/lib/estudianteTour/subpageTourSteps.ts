@@ -598,7 +598,7 @@ export const EST_PASSWORD_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Guía: cambiar contraseña",
       description:
-        "Debes conocer la contraseña actual. La nueva debe coincidir en confirmación y cumplir la longitud mínima (por ejemplo 6 caracteres).",
+        "Debes conocer la contraseña actual. La nueva debe coincidir en confirmación y cumplir la longitud mínima de 8 caracteres.",
       align: "center",
     },
     voice:
@@ -621,7 +621,7 @@ export const EST_PASSWORD_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Formulario",
       description:
-        "Completa actual, nueva y confirmar. Tras guardar verás éxito o error si la actual no coincide o la nueva no cumple reglas.",
+        "Completa actual, nueva y confirmar. Al guardar correctamente se cierran las sesiones anteriores y vuelves al acceso. Si la actual no coincide o la nueva no cumple las reglas, podrás corregirla.",
       side: "top",
       align: "start",
     },
@@ -632,7 +632,7 @@ export const EST_PASSWORD_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Contraseña lista",
       description:
-        "Cierra sesión en otros dispositivos si cambiaste la clave por seguridad. Repite la guía desde la barra cuando quieras.",
+        "Al guardar correctamente se cerrarán tus sesiones anteriores. Inicia sesión con tu nueva contraseña.",
       align: "center",
     },
     voice:

@@ -39,6 +39,7 @@ type SocketPayload = {
   role?: UserRole;
   institutionId?: number | null;
   institutionAuthVersion?: number;
+  userAuthVersion?: number;
   sessionFamilyId?: string;
   exp?: number;
   type?: string;
@@ -112,6 +113,7 @@ export class SocketAccessService {
       role: payload.role,
       institutionId: payload.institutionId ?? null,
       institutionAuthVersion: payload.institutionAuthVersion,
+      userAuthVersion: payload.userAuthVersion,
       sessionFamilyId: payload.sessionFamilyId,
       expiresAt: payload.exp * 1000,
     };

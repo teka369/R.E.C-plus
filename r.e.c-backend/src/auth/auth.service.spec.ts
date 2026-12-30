@@ -14,6 +14,7 @@ const expires = () => Math.floor(Date.now() / 1000) + 3600;
 const HASHED_PASSWORD = bcrypt.hashSync('secret123', 10);
 
 const baseUser = {
+  authVersion: 0,
   id: 1,
   publicId: 'uuid-user-1',
   nombres: 'Ana',

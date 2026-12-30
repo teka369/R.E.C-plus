@@ -1,9 +1,16 @@
-import { Injectable, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  BadRequestException,
+  ForbiddenException,
+  UnauthorizedException,
+  ConflictException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '@prisma/client';
 import { lockInstitution } from '../common/institution-lock';
 import { CreateUserDto } from './dto/create-user.dto';
-import { UpdateUserDto } from './dto/update-user.dto';
+import { UpdateUserDto, UpdateProfileDto } from './dto/update-user.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
 import { UserRole } from './dto/user-role.enum';
 import * as bcrypt from 'bcryptjs';
 import { randomBytes } from 'crypto';
@@ -17,6 +24,12 @@ import {
 import { Actor } from '../common/tenant';
 import { TenantScopedService } from '../common/tenant-scoped.service';
 import { generateInitialPassword } from './initial-password.util';
+import {
+  lockUserSecurity,
+  revokeUserCredentials,
+} from '../auth/user-security-lock';
+import { matchesAuthVersion } from '../auth/institution-auth-version';
+import { assertNewPassword } from '../auth/password-policy.util';
 
 function createId(): string {
   return 'c' + randomBytes(16).toString('hex');
@@ -161,11 +174,7 @@ export class UsersService extends TenantScopedService {
     const codigo = createId();
     const generatedPassword = !data.password;
     const plainPassword = data.password || generateInitialPassword();
-    if (plainPassword === codigo) {
-      throw new BadRequestException(
-        'La contraseña no puede ser el código de usuario',
-      );
-    }
+    assertNewPassword(plainPassword, codigo);
     const hashedPassword = await bcrypt.hash(plainPassword, 12);
 
     const createUser = (tx: Prisma.TransactionClient) =>
@@ -298,12 +307,67 @@ export class UsersService extends TenantScopedService {
     });
   }
 
-  async update(actor: Actor, id: number, data: UpdateUserDto) {
-    // Validar que id sea un número válido
-    if (typeof id !== 'number' || !Number.isInteger(id) || id < 1) {
-      throw new BadRequestException('ID de usuario inválido');
+  /** Lock both actors in stable order and recheck the identity used to
+   * authorize the write. A target transfer or actor demotion cannot race
+   * password resets or role changes. */
+  private async lockedTarget(
+    tx: Prisma.TransactionClient,
+    actor: Actor,
+    targetId: number,
+  ) {
+    const users = await lockUserSecurity(tx, [actor.userId, targetId]);
+    const currentActor = users.find((user) => user.id === actor.userId);
+    const target = users.find((user) => user.id === targetId);
+    if (
+      !currentActor ||
+      currentActor.deletedAt ||
+      currentActor.role !== actor.role ||
+      currentActor.institutionId !== (actor.institutionId ?? null) ||
+      !matchesAuthVersion(currentActor.authVersion, actor.userAuthVersion)
+    ) {
+      throw new UnauthorizedException(
+        'La cuenta cambió; vuelve a iniciar sesión',
+      );
     }
+    if (actor.sessionFamilyId) {
+      const active = await tx.authSession.findFirst({
+        where: {
+          userId: actor.userId,
+          familyId: actor.sessionFamilyId,
+          revokedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+        select: { id: true },
+      });
+      if (!active) throw new UnauthorizedException('Sesión revocada');
+    }
+    if (!target || target.deletedAt)
+      throw new BadRequestException('Usuario no encontrado');
+    if (
+      actor.role !== UserRole.SUPER_ADMIN &&
+      (target.institutionId !== this.getActorInstitutionId(actor) ||
+        target.role === UserRole.SUPER_ADMIN)
+    ) {
+      throw new BadRequestException(
+        'Usuario fuera del alcance de su institución',
+      );
+    }
+    return target;
+  }
 
+  private assertAdministrator(actor: Actor) {
+    if (
+      actor.role !== UserRole.SECRETARIA &&
+      actor.role !== UserRole.SUPER_ADMIN
+    ) {
+      throw new ForbiddenException('No autorizado');
+    }
+  }
+
+  async update(actor: Actor, id: number, data: UpdateUserDto) {
+    this.assertAdministrator(actor);
+    if (!Number.isSafeInteger(id) || id < 1)
+      throw new BadRequestException('ID de usuario inválido');
     if (
       actor.role !== UserRole.SUPER_ADMIN &&
       data.role === UserRole.SUPER_ADMIN
@@ -312,36 +376,19 @@ export class UsersService extends TenantScopedService {
         'Solo SUPER_ADMIN puede asignar rol SUPER_ADMIN',
       );
     }
-
-    const updateInstitutionId =
-      actor.role === UserRole.SUPER_ADMIN
-        ? data.institutionId
-        : this.getActorInstitutionId(actor);
-
     return this.prisma.$transaction(
       async (tx) => {
-        // Lock the target user first, so role changes/transfers cannot race
-        // with another update using stale membership or role information.
-        const [current] = await tx.$queryRaw<
-          { institutionId: number | null; role: UserRole }[]
-        >`SELECT "institutionId", role FROM "User" WHERE id = ${id} FOR NO KEY UPDATE`;
-        if (
-          !current ||
-          (actor.role !== UserRole.SUPER_ADMIN &&
-            current.institutionId !== this.getActorInstitutionId(actor))
-        ) {
-          throw new BadRequestException(
-            'Usuario fuera del alcance de su institucion',
-          );
-        }
-
+        const current = await this.lockedTarget(tx, actor, id);
         const nextInstitutionId =
-          updateInstitutionId !== undefined
-            ? updateInstitutionId
+          actor.role === UserRole.SUPER_ADMIN &&
+          data.institutionId !== undefined
+            ? data.institutionId
             : current.institutionId;
         const nextRole = data.role
           ? this.normalizeRole(data.role)
           : current.role;
+        const nextEmail =
+          data.email != null ? this.normalizeEmail(data.email) : current.email;
         if (
           nextInstitutionId !== null &&
           nextRole !== UserRole.SECRETARIA &&
@@ -350,18 +397,19 @@ export class UsersService extends TenantScopedService {
         ) {
           await this.assertAvailableSeat(tx, nextInstitutionId);
         }
-
-        return tx.user.update({
+        const changed =
+          current.institutionId !== nextInstitutionId ||
+          current.role !== nextRole ||
+          current.email !== nextEmail;
+        const updated = await tx.user.update({
           where: { id },
           data: {
-            institutionId:
-              updateInstitutionId !== undefined
-                ? updateInstitutionId
-                : undefined,
+            institutionId: nextInstitutionId,
             nombres: data.nombres ?? undefined,
             apellidos: data.apellidos ?? undefined,
-            email: data.email ? this.normalizeEmail(data.email) : undefined,
-            role: data.role ? this.normalizeRole(data.role) : undefined,
+            email: nextEmail,
+            role: nextRole,
+            ...(changed ? { authVersion: { increment: 1 } } : {}),
           },
           select: {
             id: true,
@@ -376,9 +424,36 @@ export class UsersService extends TenantScopedService {
             updatedAt: true,
           },
         });
+        if (changed) await revokeUserCredentials(tx, id);
+        return updated;
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );
+  }
+
+  async updateProfile(actor: Actor, data: UpdateProfileDto) {
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockedTarget(tx, actor, actor.userId);
+      return tx.user.update({
+        where: { id: actor.userId },
+        data: {
+          nombres: data.nombres ?? undefined,
+          apellidos: data.apellidos ?? undefined,
+        },
+        select: {
+          id: true,
+          publicId: true,
+          institutionId: true,
+          nombres: true,
+          apellidos: true,
+          email: true,
+          codigo: true,
+          role: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+    });
   }
 
   async updateByPublicId(actor: Actor, publicId: string, data: UpdateUserDto) {
@@ -392,9 +467,15 @@ export class UsersService extends TenantScopedService {
   }
 
   async remove(actor: Actor, id: number) {
-    await this.assertTenantVisibility(actor, id);
-
-    return this.prisma.user.delete({ where: { id } });
+    this.assertAdministrator(actor);
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockedTarget(tx, actor, id);
+      // Existing foreign-key/cascade policy remains unchanged; no cross-tenant delete.
+      return tx.user.delete({
+        where: { id },
+        select: { id: true, publicId: true },
+      });
+    });
   }
 
   // Preserve partial success per row; each row uses the same authorization,
@@ -428,71 +509,88 @@ export class UsersService extends TenantScopedService {
     return { created, failed, results };
   }
 
-  // Método para cambiar contraseña
-  async changePassword(id: number, newPassword: string) {
-    const hashed = await bcrypt.hash(newPassword, 12);
-    return this.prisma.user.update({
-      where: { id },
-      data: { password: hashed, mustChangePassword: false },
-      select: {
-        publicId: true,
-        nombres: true,
-        apellidos: true,
-        email: true,
-      },
-    });
+  async changePasswordByPublicId(
+    actor: Actor,
+    publicId: string,
+    dto: ChangePasswordDto,
+  ) {
+    const id = await this.resolveInternalId(publicId);
+    return this.changePassword(actor, id, dto);
   }
 
-  // Cambiar contraseña validando la actual (para el propio usuario)
-  async changePasswordWithValidation(
-    id: number,
-    currentPassword: string,
-    newPassword: string,
-  ) {
-    const user = await this.prisma.user.findUnique({ where: { id } });
-    if (!user) throw new BadRequestException('Usuario no encontrado');
-
-    // Validación estricta: la contraseña almacenada debe estar hasheada
-    const isHashed =
-      typeof user.password === 'string' && user.password.startsWith('$2');
-    if (!isHashed) {
-      // Rechazar flujos inseguros: solicitar restablecimiento administrativo
+  async changePassword(actor: Actor, id: number, dto: ChangePasswordDto) {
+    const self = actor.userId === id;
+    if (!self) this.assertAdministrator(actor);
+    if (self && !dto.currentPassword)
+      throw new ForbiddenException('La contraseña actual es requerida');
+    // Precheck visibility before expensive bcrypt; it is repeated under lock.
+    const snapshot = await this.prisma.user.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        role: true,
+        institutionId: true,
+        password: true,
+        codigo: true,
+        authVersion: true,
+        deletedAt: true,
+      },
+    });
+    if (!snapshot || snapshot.deletedAt)
+      throw new BadRequestException('Usuario no encontrado');
+    if (
+      actor.role !== UserRole.SUPER_ADMIN &&
+      (snapshot.institutionId !== this.getActorInstitutionId(actor) ||
+        String(snapshot.role) === String(UserRole.SUPER_ADMIN))
+    ) {
       throw new BadRequestException(
-        'La contraseña almacenada es inválida. Solicite un restablecimiento a Secretaría.',
+        'Usuario fuera del alcance de su institución',
       );
     }
-    const valid = await bcrypt.compare(currentPassword, user.password);
-    if (!valid)
-      throw new BadRequestException('La contraseña actual no es correcta');
+    if (self) {
+      if (!snapshot.password.startsWith('$2')) {
+        throw new BadRequestException(
+          'La contraseña almacenada es inválida. Solicite un restablecimiento a Secretaría.',
+        );
+      }
+      if (!(await bcrypt.compare(dto.currentPassword!, snapshot.password))) {
+        throw new BadRequestException('La contraseña actual no es correcta');
+      }
+    }
+    assertNewPassword(dto.newPassword, snapshot.codigo);
+    const hashed = await bcrypt.hash(dto.newPassword, 12);
 
-    const hashed = await bcrypt.hash(newPassword, 12);
-    return this.prisma.user.update({
-      where: { id },
-      data: { password: hashed, mustChangePassword: false },
-      select: {
-        publicId: true,
-        nombres: true,
-        apellidos: true,
-        email: true,
+    return this.prisma.$transaction(
+      async (tx) => {
+        const current = await this.lockedTarget(tx, actor, id);
+        // A concurrent reset/transfer/identity edit must not be overwritten
+        // using a stale password or authorization snapshot.
+        if (
+          current.authVersion !== snapshot.authVersion ||
+          current.password !== snapshot.password
+        ) {
+          throw new ConflictException('La cuenta cambió. Vuelve a intentar.');
+        }
+        assertNewPassword(dto.newPassword, current.codigo);
+        const user = await tx.user.update({
+          where: { id },
+          data: {
+            password: hashed,
+            mustChangePassword: !self,
+            authVersion: { increment: 1 },
+          },
+          select: {
+            publicId: true,
+            nombres: true,
+            apellidos: true,
+            email: true,
+            mustChangePassword: true,
+          },
+        });
+        await revokeUserCredentials(tx, id);
+        return user;
       },
-    });
-  }
-
-  async changePasswordByPublicId(publicId: string, newPassword: string) {
-    const internalId = await this.resolveInternalId(publicId);
-    return this.changePassword(internalId, newPassword);
-  }
-
-  async changePasswordWithValidationByPublicId(
-    publicId: string,
-    currentPassword: string,
-    newPassword: string,
-  ) {
-    const internalId = await this.resolveInternalId(publicId);
-    return this.changePasswordWithValidation(
-      internalId,
-      currentPassword,
-      newPassword,
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );
   }
 

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { isAxiosError } from "axios";
 import Navbar from "@/components/layouts/Navbar";
+import PasswordChangedNotice from "@/components/auth/PasswordChangedNotice";
 import api from "@/lib/axios";
 import { useAuth } from "@/hooks/useAuth";
 import { getErrorMessage } from "@/lib/errors";
@@ -157,6 +158,7 @@ export default function AccesoSecretariaPage() {
             <h2 className="text-2xl font-bold text-[color:var(--rec-title)]">Acceso Secretaría</h2>
             <p className="mt-1 text-sm text-rec-text-muted">Ingresa con credenciales autorizadas del area administrativa.</p>
 
+            <PasswordChangedNotice />
             <form onSubmit={onSubmit} className="mt-6 flex flex-col gap-4" noValidate>
               <label className="text-sm font-semibold text-rec-text-secondary" htmlFor="secretaria-email">Correo</label>
               <input

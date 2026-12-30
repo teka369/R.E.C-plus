@@ -14,7 +14,8 @@ import {
 } from '@nestjs/common';
 import { UsersService } from './users.service';
 import { CreateUserDto } from './dto/create-user.dto';
-import { UpdateUserDto } from './dto/update-user.dto';
+import { UpdateUserDto, UpdateProfileDto } from './dto/update-user.dto';
+import type { Actor } from '../common/tenant';
 import { UserRole } from './dto/user-role.enum';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
@@ -24,14 +25,7 @@ import { SavePushTokenDto } from './dto/push-token.dto';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { PaginationQuery } from '../common/dto/pagination.dto';
 
-type AuthenticatedRequest = {
-  user: {
-    userId: number;
-    role: UserRole;
-    email: string;
-    institutionId?: number | null;
-  };
-};
+type AuthenticatedRequest = { user: Actor & { email: string } };
 
 @Controller('users')
 @ApiTags('Users')
@@ -125,6 +119,25 @@ export class UsersController {
     return this.usersService.findOneByPublicId(actor, id);
   }
 
+  // Static self-service routes must precede /:id routes.
+  @UseGuards(JwtAuthGuard)
+  @Patch('me')
+  updateProfile(
+    @Body() dto: UpdateProfileDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.usersService.updateProfile(req.user, dto);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch('me/password')
+  changeMyPassword(
+    @Body() dto: ChangePasswordDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.usersService.changePassword(req.user, req.user.userId, dto);
+  }
+
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
   @Patch(':id')
@@ -136,16 +149,6 @@ export class UsersController {
     return this.usersService.updateByPublicId(req.user, id, dto);
   }
 
-  // Actualizar perfil del usuario actual (DEBE estar antes de cambiar contraseña de otros)
-  @UseGuards(JwtAuthGuard)
-  @Patch('me')
-  async updateProfile(
-    @Body() dto: UpdateUserDto,
-    @Req() req: AuthenticatedRequest,
-  ) {
-    return this.usersService.update(req.user, req.user.userId, dto);
-  }
-
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
   @Delete(':id')
@@ -153,41 +156,15 @@ export class UsersController {
     return this.usersService.removeByPublicId(req.user, id);
   }
 
-  // Cambiar contraseña: permitido para el propio usuario (requiere currentPassword)
-  // SECRETARIA puede cambiar contraseña de cualquier usuario sin currentPassword
+  // Legacy public-ID route: service resolves self vs administrative reset,
+  // verifies current password for every self change and rechecks tenant atomically.
   @UseGuards(JwtAuthGuard)
   @Patch(':id/password')
-  async changePassword(
+  changePassword(
     @Param('id') id: string,
     @Body() dto: ChangePasswordDto,
     @Req() req: AuthenticatedRequest,
   ) {
-    const actor = req.user;
-
-    if (
-      (actor.role === UserRole.SECRETARIA ||
-        actor.role === UserRole.SUPER_ADMIN) &&
-      dto.newPassword
-    ) {
-      // Cambio administrativo sin requerir currentPassword
-      await this.usersService.findOneByPublicId(actor, id);
-      return this.usersService.changePasswordByPublicId(id, dto.newPassword);
-    }
-
-    // Verify the publicId belongs to the current user
-    const self = await this.usersService.findOne(actor, actor.userId);
-    if (!self || self.publicId !== id) {
-      throw new ForbiddenException('No autorizado');
-    }
-
-    if (!dto.currentPassword) {
-      throw new ForbiddenException('La contraseña actual es requerida');
-    }
-
-    return this.usersService.changePasswordWithValidationByPublicId(
-      id,
-      dto.currentPassword,
-      dto.newPassword,
-    );
+    return this.usersService.changePasswordByPublicId(req.user, id, dto);
   }
 }

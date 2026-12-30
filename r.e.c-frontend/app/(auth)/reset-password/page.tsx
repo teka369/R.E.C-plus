@@ -4,6 +4,7 @@ import Link from "next/link";
 import Navbar from "@/components/layouts/Navbar";
 import api from "@/lib/axios";
 import { getErrorMessage } from "@/lib/errors";
+import { newPasswordError } from "@/lib/new-password";
 
 const STORAGE_KEY = "rec_password_reset_token";
 
@@ -39,8 +40,9 @@ export default function ResetPasswordPage() {
       setError("Ingresa el token de recuperación que recibiste por correo o tras verificar tu código.");
       return;
     }
-    if (password.length < 8) {
-      setError("La contraseña debe tener al menos 8 caracteres.");
+    const policyError = newPasswordError(password);
+    if (policyError) {
+      setError(policyError);
       return;
     }
     if (password !== confirm) {
@@ -79,13 +81,13 @@ export default function ResetPasswordPage() {
             </p>
             <div className="mt-6 flex flex-col gap-3 sm:flex-row">
               <Link
-                href="/login"
+                href="/login?reauth=1&passwordChanged=1"
                 className="inline-flex items-center justify-center gap-2 rounded-xl bg-[color:var(--rec-primary)] px-5 py-3 text-sm font-semibold text-rec-text-on-media transition hover:bg-[color:var(--rec-primary-strong)]"
               >
                 Estudiantes y Docentes
               </Link>
               <Link
-                href="/acceso-secretaria"
+                href="/acceso-secretaria?reauth=1&passwordChanged=1"
                 className="inline-flex items-center justify-center gap-2 rounded-xl border border-[color:var(--rec-soft)] bg-rec-bg-elevated px-5 py-3 text-sm font-semibold text-[color:var(--rec-title)] transition hover:bg-rec-bg-base"
               >
                 Secretaría / Admin

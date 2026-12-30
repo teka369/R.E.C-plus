@@ -881,7 +881,7 @@ export const PASSWORD_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Guía: cambiar contraseña",
       description:
-        "Debes conocer la contraseña actual. La nueva debe coincidir en los dos últimos campos y cumplir la longitud mínima del colegio.",
+        "Debes conocer la contraseña actual. La nueva debe coincidir en los dos últimos campos y tener al menos 8 caracteres.",
       align: "center",
     },
     voice:
@@ -904,7 +904,7 @@ export const PASSWORD_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Formulario",
       description:
-        "**Actual**, luego **nueva** y **confirmar**. Tras guardar verás un mensaje de éxito o un error si la actual no coincide.",
+        "**Actual**, luego **nueva** y **confirmar**. Al guardar correctamente se cierran las sesiones anteriores y vuelves al acceso. Si hay un error, podrás corregirlo.",
       side: "top",
       align: "start",
     },
@@ -915,7 +915,7 @@ export const PASSWORD_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Listo",
       description:
-        "Vuelve al perfil o al panel cuando termines. Repite esta guía desde la barra si la necesitas.",
+        "Al guardar correctamente se cierran tus sesiones anteriores. Vuelve a ingresar con tu nueva contraseña.",
       align: "center",
     },
     voice:

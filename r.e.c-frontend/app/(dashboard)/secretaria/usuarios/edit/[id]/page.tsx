@@ -56,7 +56,7 @@ export default function EditUsuarioPage() {
       <header className="border-b border-rec-border-default pb-5">
         <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
         <h1 className="sec-title mt-1">{user ? `Editar a ${user.nombres} ${user.apellidos}` : "Editar cuenta"}</h1>
-        <p className="sec-subtitle max-w-2xl">Cambia nombre, correo o rol. El código de acceso no se modifica aquí.</p>
+        <p className="sec-subtitle max-w-2xl">Cambia nombre, correo o rol. Si cambias el correo de acceso o el rol, se cerrarán las sesiones del usuario. El código no se modifica aquí.</p>
       </header>
       {!user ? (
         <p className="sec-muted">Usuario no encontrado.</p>

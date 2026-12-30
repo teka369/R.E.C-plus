@@ -74,6 +74,7 @@ describe('AuthService (unit)', () => {
   const hashMock = bcrypt.hash as jest.Mock;
 
   const fakeUser = {
+    authVersion: 0,
     id: 10,
     publicId: 'uuid-user-10',
     nombres: 'Ana',
@@ -523,6 +524,9 @@ describe('AuthService (unit)', () => {
       });
       prisma.passwordResetToken.updateMany.mockResolvedValue({ count: 0 });
       prisma.passwordResetToken.create.mockResolvedValue({ token: 'tok' });
+      prisma.$queryRaw.mockResolvedValueOnce([
+        { id: 5, email: 'ana@test.dev', authVersion: 0 },
+      ]);
 
       await service.forgotPassword(' ANA@test.dev ');
 
@@ -555,6 +559,9 @@ describe('AuthService (unit)', () => {
       });
       prisma.passwordResetToken.updateMany.mockResolvedValue({ count: 0 });
       prisma.passwordResetToken.create.mockResolvedValue({ token: 'tok' });
+      prisma.$queryRaw.mockResolvedValueOnce([
+        { id: 5, email: 'ana@test.dev', authVersion: 0 },
+      ]);
 
       await service.forgotPassword('ana@test.dev');
 
@@ -579,7 +586,8 @@ describe('AuthService (unit)', () => {
         expiresAt: new Date(Date.now() + 60_000),
       });
       hashMock.mockResolvedValue('new-hashed-pass');
-      prisma.$transaction.mockResolvedValue([]);
+      prisma.$queryRaw.mockResolvedValueOnce([{ id: 5, authVersion: 0 }]);
+      prisma.passwordResetToken.updateMany.mockResolvedValue({ count: 1 });
 
       await service.resetPassword('valid-token', 'NewPassword123!');
 

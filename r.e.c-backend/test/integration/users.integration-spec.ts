@@ -5,6 +5,8 @@ import { App } from 'supertest/types';
 import { AppModule } from '../../src/app.module';
 import { prismaTestClient as prisma } from '../helpers/prisma-test-client';
 import * as bcrypt from 'bcryptjs';
+import { JwtService } from '@nestjs/jwt';
+import { hashPasswordResetToken } from '../../src/auth/password-reset-token.util';
 
 const TEST_PASSWORD = 'Test1234!';
 const HASHED_PASSWORD = bcrypt.hashSync(TEST_PASSWORD, 10);
@@ -133,6 +135,260 @@ describe('Users integration', () => {
 
   afterAll(async () => {
     await app?.close();
+  });
+
+  describe('P0 identidad y credenciales', () => {
+    const bearer = (token: string) => `Bearer ${token}`;
+    const newPassword = 'NewSynthetic123!';
+    async function loginPair(email: string) {
+      const res = await request(app!.getHttpServer())
+        .post('/auth/login')
+        .send({ email, password: TEST_PASSWORD });
+      expect(res.status).toBe(201);
+      return res.body;
+    }
+    const me = (token: string) =>
+      request(app!.getHttpServer())
+        .get('/users/me')
+        .set('Authorization', bearer(token));
+    const refresh = (token: string) =>
+      request(app!.getHttpServer())
+        .post('/auth/refresh')
+        .send({ refresh_token: token });
+    const change = (publicId: string, access: string, body: object) =>
+      request(app!.getHttpServer())
+        .patch(`/users/${publicId}/password`)
+        .set('Authorization', bearer(access))
+        .send(body);
+
+    it('P0 cambio de contraseña propia revoca access y refresh en todos los dispositivos', async () => {
+      const first = await loginPair(tenantA.estudiante.email);
+      const second = await loginPair(tenantA.estudiante.email);
+      expect(
+        (
+          await change(tenantA.estudiante.publicId, first.access_token, {
+            currentPassword: TEST_PASSWORD,
+            newPassword,
+          })
+        ).status,
+      ).toBe(200);
+      for (const pair of [first, second]) {
+        expect((await me(pair.access_token)).status).toBe(401);
+        expect((await refresh(pair.refresh_token)).status).toBe(401);
+      }
+      expect((await me(tenantA.profesorToken)).status).toBe(200);
+      expect(
+        (
+          await request(app!.getHttpServer())
+            .post('/auth/login')
+            .send({ email: tenantA.estudiante.email, password: newPassword })
+        ).status,
+      ).toBe(201);
+    });
+
+    it('P0 cambio de rol y colegio invalida refresh anterior y no resucita al revertir', async () => {
+      const pair = await loginPair(tenantA.estudiante.email);
+      const patch = (body: object) =>
+        request(app!.getHttpServer())
+          .patch(`/users/${tenantA.estudiante.publicId}`)
+          .set('Authorization', bearer(superAdminToken))
+          .send(body);
+      expect((await patch({ role: 'PROFESOR' })).status).toBe(200);
+      expect((await refresh(pair.refresh_token)).status).toBe(401);
+      expect(
+        (
+          await patch({
+            role: 'ESTUDIANTE',
+            institutionId: tenantB.institution.id,
+          })
+        ).status,
+      ).toBe(200);
+      expect(
+        (await patch({ institutionId: tenantA.institution.id })).status,
+      ).toBe(200);
+      expect((await me(pair.access_token)).status).toBe(401);
+      expect((await me(tenantB.estudianteToken)).status).toBe(200);
+    });
+
+    it('P0 epoch de usuario revoca JWT legacy e invalida enlaces de recuperación al cambiar email', async () => {
+      const user = await prisma.user.findUniqueOrThrow({
+        where: { id: tenantA.estudiante.id },
+      });
+      const jwt = app!.get(JwtService);
+      const legacy = await jwt.signAsync(
+        {
+          sub: user.id,
+          role: user.role,
+          email: user.email,
+          institutionId: user.institutionId,
+        },
+        { issuer: process.env.JWT_ISSUER, audience: process.env.JWT_AUDIENCE },
+      );
+      const checkLegacy = async () => {
+        const previous = process.env.NODE_ENV;
+        process.env.NODE_ENV = 'development';
+        try {
+          return await me(legacy);
+        } finally {
+          process.env.NODE_ENV = previous;
+        }
+      };
+      expect((await checkLegacy()).status).toBe(200);
+      const resetToken = 'synthetic-reset-identity-change';
+      await prisma.passwordResetToken.create({
+        data: {
+          userId: user.id,
+          token: hashPasswordResetToken(resetToken),
+          expiresAt: new Date(Date.now() + 60000),
+        },
+      });
+      const patch = (body: object) =>
+        request(app!.getHttpServer())
+          .patch(`/users/${user.publicId}`)
+          .set('Authorization', bearer(superAdminToken))
+          .send(body);
+      expect((await patch({ email: 'updated-identity@test.edu' })).status).toBe(
+        200,
+      );
+      expect((await patch({ email: user.email })).status).toBe(200);
+      expect((await checkLegacy()).status).toBe(401);
+      const after = await prisma.user.findUniqueOrThrow({
+        where: { id: user.id },
+      });
+      expect(after.authVersion).toBe(user.authVersion + 2);
+      expect(
+        (
+          await request(app!.getHttpServer())
+            .post('/auth/reset-password')
+            .send({
+              token: resetToken,
+              password: newPassword,
+              confirmPassword: newPassword,
+            })
+        ).status,
+      ).toBe(400);
+    });
+
+    it('P0 restablecimiento administrativo revoca sesiones y exige contraseña temporal nueva', async () => {
+      const pair = await loginPair(tenantA.estudiante.email);
+      expect(
+        (
+          await change(tenantA.estudiante.publicId, tenantA.secretariaToken, {
+            newPassword,
+          })
+        ).status,
+      ).toBe(200);
+      expect((await me(pair.access_token)).status).toBe(401);
+      expect((await refresh(pair.refresh_token)).status).toBe(401);
+      const updated = await prisma.user.findUniqueOrThrow({
+        where: { id: tenantA.estudiante.id },
+      });
+      expect(updated.mustChangePassword).toBe(true);
+      const login = await request(app!.getHttpServer())
+        .post('/auth/login')
+        .send({ email: updated.email, password: newPassword });
+      expect(login.status).toBe(201);
+      expect(login.body.user.mustChangePassword).toBe(true);
+    });
+
+    it('P0 falla de revocación revierte la identidad y contraseña', async () => {
+      const first = await loginPair(tenantA.estudiante.email);
+      await prisma.$executeRaw`CREATE FUNCTION qa_user_revoke_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic user revocation failure'; END; $$`;
+      try {
+        await prisma.$executeRaw`CREATE TRIGGER qa_user_revoke_fail BEFORE UPDATE ON "AuthSession" FOR EACH ROW EXECUTE FUNCTION qa_user_revoke_fail()`;
+        const result = await change(
+          tenantA.estudiante.publicId,
+          first.access_token,
+          { currentPassword: TEST_PASSWORD, newPassword },
+        );
+        expect(result.status).toBeGreaterThanOrEqual(400);
+        const current = await prisma.user.findUniqueOrThrow({
+          where: { id: tenantA.estudiante.id },
+        });
+        expect(await bcrypt.compare(TEST_PASSWORD, current.password)).toBe(
+          true,
+        );
+        expect(current.authVersion).toBe(0);
+        expect((await me(first.access_token)).status).toBe(200);
+      } finally {
+        await prisma.$executeRaw`DROP TRIGGER IF EXISTS qa_user_revoke_fail ON "AuthSession"`;
+        await prisma.$executeRaw`DROP FUNCTION IF EXISTS qa_user_revoke_fail()`;
+      }
+    });
+
+    it('P0 administrador tampoco puede cambiar su propia contraseña sin verificar la actual', async () => {
+      const target = await prisma.user.findUniqueOrThrow({
+        where: { id: superAdmin.id },
+      });
+      expect(
+        (await change(target.publicId, superAdminToken, { newPassword }))
+          .status,
+      ).toBe(403);
+      expect(
+        (
+          await change(target.publicId, superAdminToken, {
+            currentPassword: 'wrong',
+            newPassword,
+          })
+        ).status,
+      ).toBe(400);
+      expect((await me(superAdminToken)).status).toBe(200);
+    });
+
+    it('P0 perfil propio permite nombres pero nunca rol/colegio/password ni correo sin verificación', async () => {
+      const patch = (data: object) =>
+        request(app!.getHttpServer())
+          .patch('/users/me')
+          .set('Authorization', bearer(tenantA.estudianteToken))
+          .send(data);
+      expect((await patch({ nombres: 'Nombre actualizado' })).status).toBe(200);
+      const unchanged = await patch({ nombres: null, apellidos: null });
+      expect(unchanged.status).toBe(200);
+      expect(unchanged.body.nombres).toBe('Nombre actualizado');
+      const adminNoop = await request(app!.getHttpServer())
+        .patch(`/users/${tenantA.estudiante.publicId}`)
+        .set('Authorization', bearer(tenantA.secretariaToken))
+        .send({ email: null });
+      expect(adminNoop.status).toBe(200);
+      expect(adminNoop.body.email).toBe(tenantA.estudiante.email);
+      for (const payload of [
+        { role: 'SECRETARIA' },
+        { institutionId: tenantB.institution.id },
+        { password: newPassword },
+        { email: 'replacement@test.edu' },
+      ]) {
+        expect([400, 403]).toContain((await patch(payload)).status);
+      }
+      expect((await me(tenantA.estudianteToken)).status).toBe(200);
+      expect(
+        (
+          await prisma.user.findUniqueOrThrow({
+            where: { id: tenantA.estudiante.id },
+          })
+        ).role,
+      ).toBe('ESTUDIANTE');
+    });
+
+    it('P0 change password concurrente con transferencia no resetea usuario de otro colegio', async () => {
+      let pending: PromiseLike<{ status: number }> | undefined;
+      await prisma.$transaction(async (tx) => {
+        await tx.user.update({
+          where: { id: tenantA.estudiante.id },
+          data: { institutionId: tenantB.institution.id },
+        });
+        pending = change(tenantA.estudiante.publicId, tenantA.secretariaToken, {
+          newPassword,
+        }).then((r) => r);
+        // Force the old precheck to read the still-committed tenant while the
+        // actual target row is locked and about to change school.
+        await new Promise((resolve) => setTimeout(resolve, 700));
+      });
+      expect([400, 403]).toContain((await pending!).status);
+      const target = await prisma.user.findUniqueOrThrow({
+        where: { id: tenantA.estudiante.id },
+      });
+      expect(await bcrypt.compare(TEST_PASSWORD, target.password)).toBe(true);
+    });
   });
 
   describe('P0 capacidad por colegio', () => {

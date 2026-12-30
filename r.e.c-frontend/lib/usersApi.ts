@@ -78,8 +78,7 @@ export const usersApi = {
     await api.patch(`/users/${publicId}/password`, dto);
   },
   async changeMyPassword(dto: ChangePasswordDto): Promise<void> {
-    const me = await api.get<UserDTO>("/users/me");
-    await api.patch(`/users/${me.data.publicId}/password`, dto);
+    await api.patch("/users/me/password", dto);
   },
   async remove(publicId: string): Promise<void> {
     await api.delete(`/users/${publicId}`);

@@ -38,6 +38,7 @@ type AuthContextType = {
   token: string | null;
   login: (user: AuthUser | LoginApiUser, token: string, refreshToken?: string) => Promise<void>;
   logout: () => void;
+  reauthAfterPasswordChange: () => void;
 };
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -125,7 +126,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setToken(t);
   };
 
-  const logout = useCallback(() => {
+  const startLogout = useCallback((passwordChanged: boolean) => {
     if (logoutInFlight.current) return;
     if (!logoutStarted.current) {
       const path = window.location.pathname;
@@ -133,6 +134,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user?.role === "SECRETARIA" || user?.role === "SUPER_ADMIN" ||
         path.startsWith("/secretaria") || path.startsWith("/super-admin")
           ? "/acceso-secretaria" : "/login";
+      if (passwordChanged) logoutTarget.current += "?reauth=1&passwordChanged=1";
     }
     logoutStarted.current = true;
     logoutInFlight.current = true;
@@ -152,7 +154,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
   }, [user?.role]);
 
-  const value: AuthContextType = { user, token, login, logout };
+  const logout = useCallback(() => startLogout(false), [startLogout]);
+  const reauthAfterPasswordChange = useCallback(() => startLogout(true), [startLogout]);
+  const value: AuthContextType = { user, token, login, logout, reauthAfterPasswordChange };
 
   return (
     <AuthContext.Provider value={value}>

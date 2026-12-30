@@ -190,7 +190,7 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
         type: "list",
         items: [
           "Si tus datos no coinciden con la nómina, pide corrección a secretaría.",
-          "Tras cambiar la clave, evita reutilizar contraseñas de otros servicios.",
+          "Al cambiar la clave se cierran las sesiones anteriores; vuelve a ingresar con tu nueva contraseña. Evita reutilizar contraseñas de otros servicios.",
         ],
       },
     ],
@@ -560,7 +560,7 @@ export const ESTUDIANTE_MANUAL: ManualChapter[] = [
     blocks: [
       {
         type: "p",
-        text: "Formulario dentro del área estudiante: **contraseña actual**, **nueva** y **confirmación**. Debes cumplir la longitud mínima (por ejemplo 6 caracteres) y las dos últimas deben coincidir.",
+        text: "Formulario dentro del área estudiante: **contraseña actual**, **nueva** y **confirmación**. Debes usar al menos 8 caracteres y las dos últimas deben coincidir. Al guardar se cierran tus sesiones anteriores y vuelves a ingresar.",
       },
       {
         type: "tip",

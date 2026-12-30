@@ -8,6 +8,7 @@ import * as bcrypt from 'bcryptjs';
 import { JwtService } from '@nestjs/jwt';
 import { randomUUID } from 'node:crypto';
 import { hashRefreshToken } from '../../src/auth/refresh-token-hash.util';
+import { hashPasswordResetToken } from '../../src/auth/password-reset-token.util';
 
 const TEST_PASSWORD = 'Test1234!';
 const HASHED_PASSWORD = bcrypt.hashSync(TEST_PASSWORD, 10);
@@ -359,6 +360,47 @@ describe('Auth integration', () => {
       }
       expect((await me(own.access_token)).status).toBe(200);
       expect((await me(otherTokens.access_token)).status).toBe(200);
+    });
+
+    it('P0 reset: un enlace concurrente cambia contraseña solo una vez y revoca otras credenciales', async () => {
+      const { user } = await createAuthTestData();
+      const pair = await login(user.email);
+      const token = 'synthetic-concurrent-reset-token';
+      const other = 'synthetic-other-reset-token';
+      for (const value of [token, other])
+        await prisma.passwordResetToken.create({
+          data: {
+            userId: user.id,
+            token: hashPasswordResetToken(value),
+            expiresAt: new Date(Date.now() + 60000),
+          },
+        });
+      const passwords = ['NewResetAlpha123!', 'NewResetBeta123!'];
+      const responses = await Promise.all(
+        passwords.map((password) =>
+          request(app!.getHttpServer())
+            .post('/auth/reset-password')
+            .send({ token, password, confirmPassword: password }),
+        ),
+      );
+      expect(responses.map((r) => r.status).sort()).toEqual([201, 400]);
+      const stored = await prisma.user.findUniqueOrThrow({
+        where: { id: user.id },
+      });
+      expect(stored.authVersion).toBe(user.authVersion + 1);
+      expect(
+        await bcrypt.compare(
+          passwords[responses.findIndex((r) => r.status === 201)],
+          stored.password,
+        ),
+      ).toBe(true);
+      expect(
+        await prisma.passwordResetToken.count({
+          where: { userId: user.id, usedAt: null },
+        }),
+      ).toBe(0);
+      expect((await me(pair.access_token)).status).toBe(401);
+      expect(await activeSessions(user.id)).toBe(0);
     });
 
     it('P0 logout: revoca el sucesor de un refresh anterior, sin cerrar otros dispositivos', async () => {
