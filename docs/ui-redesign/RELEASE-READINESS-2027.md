@@ -1467,3 +1467,33 @@ sin regresiones de filtro de corte, nota/simulador.
 Luego Materiales (duplicación/lint y precedencia filtros); P0
 logout BFF/backend, refresh malformado y límites WS siguen
 pendientes. Investigación colegios 30 dic ya registrada ciclo 13.
+
+## 2026-12-30 03:23 COT — Ciclo 16, corrección del guard en CI y UI académica
+
+Base 1d35ea82556c5c66d19dd48adb0071c2a9a4e3d1. CI #116
+guardias secretos, backend lint y unitarias aprobados, pero
+**integración y E2E abortaron en preflight**. No ocultar el
+fallo: logs de GitHub confirman servicios Docker postgres:15
+en red github_network_* y puerto 5432 publicado; el guard
+local esperaba que inet_server_addr() fuese loopback, mientras
+el servidor dentro del contenedor recibe por su interfaz bridge.
+Diagnóstico inferido de esa topología, falta confirmación CI de
+la corrección. No hubo TRUNCATE ni migración antes del rechazo.
+
+Solución limitada al job de GitHub: pasos obtienen el identificador
+exacto de job.services.postgres.id (fuente oficial:
+https://docs.github.com/en/actions/reference/workflows-and-actions/contexts),
+el guard consulta solo metadatos relevantes con docker inspect
+del daemon UNIX local, exige postgres:15, ejecución activa, un
+solo github_network_* con alias postgres, IP privada y puerto
+publicado 5432. Solo en CI=true/GITHUB_ACTIONS=true/flag=1,
+ID hexadecimal validado; acepta solo **esa IP exacta** como
+dirección real del servidor, no cualquier IP privada ni túnel.
+Las URLs siguen siendo loopback; base, puerto, esquema y
+correspondencia de URLs se verifican igual. Local sin ID conserva
+bloqueo de bridge. Cache de metadata solo por ID dentro del
+proceso, nunca de comprobación PostgreSQL real. Error de
+conexión distinguido de identidad incorrecta.
+8 unitarias nuevas, guard suite 60/60, lint backend exit 0.
+Simulación de metadata Docker y dirección esperada; no se afirma
+Docker real en cloud local ni CI verde antes del siguiente run.

@@ -5,6 +5,7 @@ import {
   type DisposableDatabaseTarget,
 } from '../helpers/disposable-database';
 import { assertOptionalDisposableRedis } from '../helpers/disposable-redis';
+import { withCiPostgresService } from '../helpers/ci-postgres-service';
 
 type E2eUrls = { databaseUrl?: string; directUrl?: string };
 
@@ -35,5 +36,5 @@ export function assertE2eDatabase(
     direct,
     'DATABASE_URL y DATABASE_DIRECT_URL',
   );
-  return runtime;
+  return withCiPostgresService(runtime);
 }

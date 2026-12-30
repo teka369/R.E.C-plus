@@ -27,6 +27,7 @@ export type DisposableDatabaseTarget = {
   port: number;
   database: string;
   schema: 'public';
+  ciServerAddress?: string;
 };
 export type ConnectedDatabase = {
   host: string | null;
@@ -138,8 +139,10 @@ export function assertConnectedDatabaseTarget(
   expected: DisposableDatabaseTarget,
   actual: ConnectedDatabase | undefined,
 ): void {
-  const hostMatches =
-    expected.host === 'localhost'
+  const hostMatches = expected.ciServerAddress
+    ? actual?.host === expected.ciServerAddress ||
+      actual?.host === `::ffff:${expected.ciServerAddress}`
+    : expected.host === 'localhost'
       ? actual?.host === '127.0.0.1' || actual?.host === '::1'
       : actual?.host === expected.host;
   if (

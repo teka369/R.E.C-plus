@@ -29,12 +29,13 @@ export async function verifyDisposableConnections(
       connectionTimeoutMillis: 5_000,
       statement_timeout: 5_000,
     });
+    let actual: ConnectedDatabase | undefined;
     try {
       await client.connect();
       const result = await client.query<ConnectedDatabase>(
         DATABASE_IDENTITY_SQL,
       );
-      assertConnectedDatabaseTarget(target, result.rows[0]);
+      actual = result.rows[0];
     } catch {
       // Don't include URLs, credentials or arbitrary server error details.
       throw new Error(
@@ -43,5 +44,6 @@ export async function verifyDisposableConnections(
     } finally {
       await client.end().catch(() => undefined);
     }
+    assertConnectedDatabaseTarget(target, actual);
   }
 }

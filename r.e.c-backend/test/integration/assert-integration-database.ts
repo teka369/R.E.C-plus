@@ -5,6 +5,7 @@ import {
   type DisposableDatabaseTarget,
 } from '../helpers/disposable-database';
 import { assertOptionalDisposableRedis } from '../helpers/disposable-redis';
+import { withCiPostgresService } from '../helpers/ci-postgres-service';
 
 export function assertIntegrationDatabase(
   env = process.env,
@@ -32,5 +33,5 @@ export function assertIntegrationDatabase(
     'DATABASE_URL y DATABASE_DIRECT_URL',
   );
   assertSameDatabaseTarget(runtime, test, 'DATABASE_URL y DATABASE_URL_TEST');
-  return runtime;
+  return withCiPostgresService(runtime, env);
 }

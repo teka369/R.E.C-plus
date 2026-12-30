@@ -220,6 +220,13 @@ jobs:
       - name: Generate Prisma client
         run: pnpm --filter r.e.c-backend exec prisma generate
 
+      - name: Identify disposable PostgreSQL service
+        env:
+          REC_TEST_POSTGRES_CONTAINER_ID: ${{ job.services.postgres.id }}
+        run: |
+          [[ "$REC_TEST_POSTGRES_CONTAINER_ID" =~ ^[a-f0-9]{64}$ ]]
+          echo "REC_TEST_POSTGRES_CONTAINER_ID=$REC_TEST_POSTGRES_CONTAINER_ID" >> "$GITHUB_ENV"
+
       - name: Run Prisma migrations
         run: pnpm --filter r.e.c-backend run test:integration:migrate
 
@@ -297,6 +304,13 @@ jobs:
 
       - name: Install Playwright Chromium
         run: pnpm --filter r.e.c-frontend exec playwright install --with-deps chromium
+
+      - name: Identify disposable PostgreSQL service
+        env:
+          REC_TEST_POSTGRES_CONTAINER_ID: ${{ job.services.postgres.id }}
+        run: |
+          [[ "$REC_TEST_POSTGRES_CONTAINER_ID" =~ ^[a-f0-9]{64}$ ]]
+          echo "REC_TEST_POSTGRES_CONTAINER_ID=$REC_TEST_POSTGRES_CONTAINER_ID" >> "$GITHUB_ENV"
 
       - name: Run disposable E2E
         run: bash scripts/run-disposable-e2e.sh
