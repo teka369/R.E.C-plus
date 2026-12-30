@@ -16,12 +16,12 @@ export const MATERIALES_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Resumen de la sección",
       description:
-        "El encabezado muestra cuántos materiales tienes y el estado del filtrado actual. Siempre sabes si estás viendo un subconjunto o el total.",
+        "El encabezado muestra el número de tus publicaciones que coinciden con los filtros y la página actual.",
       side: "bottom",
       align: "start",
     },
     voice:
-      "El encabezado resume cuántos materiales tienes y qué parte estás viendo según los filtros.",
+      "El encabezado indica los materiales encontrados y la página actual.",
   },
   {
     selector: "#tour-mat-crear",
@@ -52,7 +52,7 @@ export const MATERIALES_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Listado y paginación",
       description:
-        "Cada tarjeta o fila es un material: abrir vista pública, **Editar** para ajustar recurso y miniatura, o eliminar si aplica. La paginación evita cargar listas enormes de golpe.",
+        "En Acciones puedes ver los detalles, abrir el recurso, editar o eliminar tus publicaciones. Usa Anterior y Siguiente para recorrer todos los resultados.",
       side: "top",
       align: "start",
     },

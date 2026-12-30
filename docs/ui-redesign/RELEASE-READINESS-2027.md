@@ -2191,3 +2191,155 @@ los cuatro casos nuevos fallaron en baseline:
 - Build de producción Next y typecheck `tsc --noEmit
   --incremental false` con código final: exit 0. Advertencia
   preexistente de Edge Runtime obsoleto, revisar en otro ciclo.
+
+## Ciclo 22 — 30 dic, 09:23 COT — P0/P1 Materiales de estudio
+
+Base `5d13e1dff4d816b84c2b3c91b8687ec42b080907`.
+CI #123 confirmado: 94 Playwright, 4 Nest E2E, 661 unitarias,
+187 integración y 2 Redis; guardas y lint backend pasaron.
+Único fallo del flujo anterior: lint frontend 37 errores/46 avisos.
+
+### Problemas comprobados en PostgreSQL/Redis desechables
+
+- Docente con asignaciones (grupo A, materia A) y (grupo B,
+  materia B) recibía combinaciones cruzadas en listados de
+  Materiales y Temarios. Lectura individual ya exigía el par
+  exacto, por lo que la lista exponía títulos y enlaces que
+  luego devolvían acceso denegado. Baseline del caso combinado
+  falló: dos filas en lugar de una. No confundir el alcance
+  institución con el de asignación docente.
+- Una matrícula WITHDRAWN todavía permitía listar recursos
+  privados (200, esperado 403); se elegía una matrícula con
+  findFirst sin estado ni orden. Tras traslado de grupo,
+  no debería seguir dando acceso por la matrícula histórica.
+- La API paginaba 20 por defecto, pero los dos clientes
+  descartaban meta y volvían a paginar/filtrar en memoria.
+  La UI docente filtraba además sus propios materiales después
+  de cortar el resultado. Fixture 30 publicaciones propias y
+  25 de otro docente autorizado: la petición mine=true devolvía
+  total 55/5 páginas en vez de 30/3; las publicaciones propias
+  antiguas podían quedar ocultas por la primera página ajena.
+- Autor trasladado de colegio seguía intentando editar/eliminar
+  su material anterior: 500 por trigger tenant de PostgreSQL,
+  no 403. El trigger era una defensa útil; antes de su rechazo
+  el código de eliminación podía intentar borrar archivo o
+  emitir notificaciones. No afirmar que el trigger se saltó.
+
+### Implementación
+
+- DTO de consulta validado (página/limit acotados, título/
+  descripción hasta 120 caracteres, tipo/alcance y IDs
+  positivos; mine=true exclusivo de rol PROFESOR). Búsqueda
+  literal, case-insensitive con escape de %/_/barra invertida.
+  Filtros se cruzan con alcance del actor antes de select/count;
+  paginación determinista por id descendente. Par grupo/materia
+  exacto agrupado por grupo, reutilizado en Temarios. Estudiante:
+  matrícula ACTIVE, sin borrado lógico ni fecha de retiro,
+  determinista por id descendente; conserva alcance GROUP/GRADE
+  dentro de la institución. No imponer política escolar nueva.
+- API lista añade nombres de materia/grupo/grado por selección
+  acotada, y contexto/materias asignadas del grupo actual del
+  estudiante. No cargar catálogos institucionales enteros ni
+  datos personales para etiquetar una tarjeta. Update/delete
+  exigen acceso de lectura y autoría antes de cualquier efecto;
+  docente trasladado recibe 403, conserva archivo/registro.
+  Esto no serializa aún una transferencia que comience después
+  del precheck de escritura; revisar con demás invariantes P0.
+- Hook compartido de listado, acciones de filtros resetean la
+  página en el mismo cambio de estado, URL persistente y filtros
+  por cuenta; admite alias materia de enlaces del panel. Consulta
+  acotada, debounce 250 ms para búsqueda, AbortController y
+  clave de resultado para descartar respuestas anteriores.
+  Meta del servidor determina resultados y últimas páginas;
+  al borrar última fila vuelve a la última página real.
+  No oculta errores como catálogos vacíos. Reintentar sin perder
+  filtros; controles permanecen disponibles durante la carga.
+- Docente: filtros de grupo/materia de asignaciones reales,
+  publicaciones propias desde servidor, confirmar y bloquear
+  borrado repetido mientras está en curso. Estudiante: un único
+  listado responsive (antes DOM móvil + desktop duplicado),
+  vistas Lista/Tarjetas, textos Enlace/Documento, acciones
+  diferenciadas Ver detalles/Abrir recurso y áreas táctiles
+  de 44 px. Imágenes explícitas o extensiones de imagen
+  reconocibles, lazy/async; no tratar cada URL de video/PDF
+  como miniatura. Se conserva navegación y anchors de tutorial.
+  Manual y guía dinámica sincronizados; no afirmar que videos
+  tutoriales se regrabaron en este ciclo.
+- Conservar materiales por grupo/grado y opción archivo/enlace.
+  Mejorar descubrimiento antes de agregar herramientas nuevas:
+  Colombia Aprende [catálogo REDAprende](https://colombiaaprende.edu.co/recurso-coleccion/catalogo-de-contenidos-red-aprende)
+  organiza acceso de docentes/estudiantes por niveles, áreas y
+  formatos; [Aprender Digital Ligera](https://movil.colombiaaprende.edu.co/)
+  evidencia valor de recursos ligeros y acceso móvil. [Guía MEN
+  de gestión de recursos educativos](https://www.mineducacion.gov.co/1780/articles-411089_recurso_8.pdf)
+  apoya accesibilidad y pertinencia. Son referencias de práctica/
+  diseño, no obligación de copiar plataforma ni migrar gradebook.
+  Herramienta escolar no debe esconder recursos viejos; mantener
+  enlaces/descargas y control autoral con límites de red.
+- Pendientes de Materiales: resúmenes de dashboard docente/
+  estudiante aún usan listStudy legado (20 filas y cuentas
+  parciales). Diseñar agregación por grupo/materia y recuento
+  total real sin leer toda la biblioteca; no cargar todos los
+  recursos solo para contar. Revisar notificar por alcance GRADE
+  (hoy notifyGroup), fan-out de notificaciones, rutas/archivos
+  nativos (fence de sesión, cache/streams y borrado físico antes
+  de confirmar DB), duplicados y temporales huérfanos, validez
+  de enlaces/portadas, política de historial y material de
+  docentes sin asignación. No eliminar datos/funcionalidad.
+  Medir planes/indexes a escala antes de añadirlos. P0 en cola:
+  autorización lecturas Usuarios y traslado académico, Redis,
+  dependencias y lints restantes.
+
+### Siguiente foco funcional investigado: Recuperaciones
+
+Referencia de práctica local, no política global ni contacto:
+[I. E. Francisco Miranda](https://franciscomiranda.edu.co/) y
+su [SIEE 2025 publicado](https://modulo.master2000.net/recursos/uploads/92/2025/SIE2025ACTUALIZADO.pdf)
+describe apoyo permanente y ventanas formales diferenciadas,
+más actas de planes a familias. Ambas
+[Javiera Londoño Sevilla](https://iejavieralondonobarriosevilla.edu.co/)
+y Miranda enlazan Master2000; no atribuir el SIEE de Miranda a
+Javiera, no asumir que es exactamente la Miranda mencionada por
+Juan, no inferir política 2027 ni prometer reemplazo/integración.
+En el siguiente análisis de Recuperaciones, reproducir con
+datos sintéticos tres recorridos: docente detecta dificultad
+y propone apoyo antes de ventana; estudiante diferente solicita
+recuperación formal durante ventana; docente/Secretaría consultan
+resultado/acta posterior al cierre. Verificar primero qué existe
+ya, informes/exports y reglas institucionales; si falta soporte,
+preferir extensión compatible/reversible. No contactar colegios.
+Para marca/3D, referencia del portafolio de Juan con fallback
+sin WebGL y movimiento reducido; no intro obligatoria en login.
+
+### Verificación y medición
+
+- Baseline: 3/3 regresiones de consulta fallaron en integración
+  real. Caso adicional de autor trasladado falló con 500 tanto
+  en PUT como DELETE, bloqueados por trigger, no por el servicio.
+  Final dirigida 19/19, incluidas las cuatro nuevas, aislamiento
+  entre dos instituciones, búsqueda literal %, paginación 30
+  propias/25 ajenas y rotación de matrícula. Suite completa
+  191/191 (+4) en PostgreSQL 15 / Redis 7 desechables y 2/2 Redis.
+- 661/661 unitarias en CI-equivalente, 5/5 pruebas de fuente
+  MaterialsService reparadas (mocks de contexto actual),
+  4/4 Nest E2E, 6/6 Playwright dirigidas (Materiales + tutorial).
+  Full navegador **95/95** (+1), 4.7 minutos, Chromium local
+  alternativo. La nueva prueba usa 25 recursos sintéticos creados
+  por API real, localiza el más antiguo en ambas cuentas, confirma
+  URL página 2/3, búsqueda global, recuperación 502, estado vacío
+  y una sola representación de cada recurso; comprueba anchos
+  320/390/768/1024/1440 sin overflow una vez asentada transición.
+- En el recorrido docente de páginas 2 y 3: exactamente dos
+  GET de materiales (una por página), 0 GET de catálogos globales.
+  Estudiante página 3: un GET de materiales y 0 catálogos globales.
+  Límite UI 12 por defecto (6/12/24 seleccionable); no afirma p95
+  ni ahorro de bytes universal. Se verificó que enlaces no se
+  cargan erróneamente como miniaturas.
+- Lint frontend **27 errores / 45 avisos** vs 37/46 anterior:
+  10 errores de efectos React y un aviso menos, sin silenciar
+  reglas. Lint backend exit 0; build Nest/Next, Prisma validate,
+  TypeScript frontend final y git diff check exit 0. El build
+  Next mantiene aviso previo de Edge Runtime obsoleto.
+- No migración de esquema, no cambio de lockfile/dependencias,
+  ningún servicio o dato real. Conserva NO-GO hasta cierre
+  de P0 y CI. Todas las mejoras proceden del fixture desechable.

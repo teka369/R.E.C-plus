@@ -18,6 +18,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppGatewayService } from '../gateway/app-gateway.service';
+import { ListStudyMaterialsDto } from './dto/list-study-materials.dto';
 import { CreateStudyMaterialDto } from './dto/create-study-material.dto';
 import { UpdateStudyMaterialDto } from './dto/update-study-material.dto';
 import { CreateSyllabusDto } from './dto/create-syllabus.dto';
@@ -25,10 +26,8 @@ import { UpdateSyllabusDto } from './dto/update-syllabus.dto';
 import { UpdateGroupInfoDto } from './dto/update-group-info.dto';
 import { UserRole } from '../users/dto/user-role.enum';
 import {
-  PaginationQuery,
   paginateParams,
   buildPaginatedResult,
-  PaginatedResult,
 } from '../common/dto/pagination.dto';
 
 import { Actor } from '../common/tenant';
@@ -149,21 +148,65 @@ export class MaterialsService extends TenantScopedService {
   }
 
   private async getActorContext(actor: Actor) {
-    if (actor.role === UserRole.ESTUDIANTE) {
-      const sg = await this.prisma.studentGroup.findFirst({
-        where: {
-          studentId: actor.userId,
-          group: this.scopeToInstitution(actor),
+    if (actor.role !== UserRole.ESTUDIANTE) return null;
+    const sg = await this.prisma.studentGroup.findFirst({
+      where: {
+        studentId: actor.userId,
+        status: EnrollmentStatus.ACTIVE,
+        deletedAt: null,
+        endedAt: null,
+        group: this.scopeToInstitution(actor),
+      },
+      orderBy: { id: 'desc' },
+      select: {
+        group: {
+          select: {
+            id: true,
+            gradeId: true,
+            nombre: true,
+            grade: { select: { nombre: true } },
+            subjects: {
+              where: {
+                isActive: true,
+                subject: this.scopeToInstitution(actor),
+              },
+              select: { subject: { select: { id: true, nombre: true } } },
+            },
+          },
         },
-      });
-      if (!sg) throw new ForbiddenException('Estudiante sin grupo asignado');
-      const group = await this.prisma.group.findFirst({
-        where: { id: sg.groupId, ...this.scopeToInstitution(actor) },
-      });
-      if (!group) throw new NotFoundException('Grupo no encontrado');
-      return { groupId: group.id, gradeId: group.gradeId };
+      },
+    });
+    if (!sg) throw new ForbiddenException('Estudiante sin grupo asignado');
+    const group = sg.group;
+    return {
+      groupId: group.id,
+      gradeId: group.gradeId,
+      label: `${group.grade.nombre}-${group.nombre}`,
+      subjects: group.subjects.map(({ subject }) => subject),
+    };
+  }
+
+  // Maintain exact assignment pairs; independent IN lists form a Cartesian
+  // product and expose materials from unassigned combinations of classes.
+  private async assignedPairs(actor: Actor) {
+    const assignments = await this.prisma.teacherAssignment.findMany({
+      where: {
+        teacherId: actor.userId,
+        group: this.scopeToInstitution(actor),
+        subject: this.scopeToInstitution(actor),
+      },
+      select: { groupId: true, subjectId: true },
+    });
+    const subjectsByGroup = new Map<number, number[]>();
+    for (const assignment of assignments) {
+      const subjects = subjectsByGroup.get(assignment.groupId) ?? [];
+      subjects.push(assignment.subjectId);
+      subjectsByGroup.set(assignment.groupId, subjects);
     }
-    return null;
+    return Array.from(subjectsByGroup, ([groupId, subjectIds]) => ({
+      groupId,
+      subjectId: { in: subjectIds },
+    }));
   }
 
   // Study Materials
@@ -345,10 +388,9 @@ export class MaterialsService extends TenantScopedService {
     id: number,
     dto: UpdateStudyMaterialDto,
   ) {
-    const material = await this.prisma.studyMaterial.findUnique({
-      where: { id },
-    });
-    if (!material) throw new NotFoundException('Material no encontrado');
+    // Author ownership alone survives a school transfer. Apply the same
+    // tenant and exact assignment checks as reading, before any side effects.
+    const material = await this.getStudyMaterial(actor, id);
     if (
       actor.role !== UserRole.PROFESOR ||
       material.teacherId !== actor.userId
@@ -408,10 +450,9 @@ export class MaterialsService extends TenantScopedService {
   }
 
   async deleteStudyMaterial(actor: Actor, id: number) {
-    const material = await this.prisma.studyMaterial.findUnique({
-      where: { id },
-    });
-    if (!material) throw new NotFoundException('Material no encontrado');
+    // Author ownership alone survives a school transfer. Apply the same
+    // tenant and exact assignment checks as reading, before any side effects.
+    const material = await this.getStudyMaterial(actor, id);
     if (
       actor.role !== UserRole.PROFESOR ||
       material.teacherId !== actor.userId
@@ -451,75 +492,76 @@ export class MaterialsService extends TenantScopedService {
     return { deleted: true };
   }
 
-  async listStudyMaterials(
-    actor: Actor,
-    pagination?: PaginationQuery,
-  ): Promise<PaginatedResult<object>> {
-    const { skip, take, page, limit } = paginateParams(pagination ?? {});
-
-    if (
-      actor.role === UserRole.SECRETARIA ||
-      actor.role === UserRole.SUPER_ADMIN
-    ) {
-      const where =
-        actor.role === UserRole.SUPER_ADMIN
-          ? undefined
-          : { group: this.scopeToInstitution(actor) };
-      const [data, total] = await Promise.all([
-        this.prisma.studyMaterial.findMany({
-          where,
-          skip,
-          take,
-          orderBy: { id: 'desc' },
-        }),
-        this.prisma.studyMaterial.count({ where }),
-      ]);
-      return buildPaginatedResult(data, total, page, limit);
+  async listStudyMaterials(actor: Actor, query: ListStudyMaterialsDto = {}) {
+    const { skip, take, page, limit } = paginateParams(query);
+    if (query.mine === 'true' && actor.role !== UserRole.PROFESOR) {
+      throw new ForbiddenException(
+        'Solo profesores pueden consultar sus publicaciones',
+      );
     }
-    if (actor.role === UserRole.PROFESOR) {
-      const assigns = await this.prisma.teacherAssignment.findMany({
-        where: {
-          teacherId: actor.userId,
-          group: this.scopeToInstitution(actor),
-        },
-      });
-      const groupIds = assigns.map((a) => a.groupId);
-      const subjectIds = assigns.map((a) => a.subjectId);
-      const where = {
-        groupId: { in: groupIds },
-        subjectId: { in: subjectIds },
-      };
-      const [data, total] = await Promise.all([
-        this.prisma.studyMaterial.findMany({
-          where,
-          skip,
-          take,
-          orderBy: { id: 'desc' },
-        }),
-        this.prisma.studyMaterial.count({ where }),
-      ]);
-      return buildPaginatedResult(data, total, page, limit);
-    }
-    const ctx = await this.getActorContext(actor);
-    const where = {
-      OR: [
-        { groupId: ctx!.groupId },
-        {
-          visibility: Visibility.GRADE,
-          group: { gradeId: ctx!.gradeId },
-        },
-      ],
+    const school = this.scopeToInstitution(actor);
+    const where: Prisma.StudyMaterialWhereInput = {
+      group: school,
+      subject: school,
+      ...(query.mine === 'true' ? { teacherId: actor.userId } : {}),
+      ...(query.type ? { type: query.type } : {}),
+      ...(query.visibility ? { visibility: query.visibility } : {}),
+      ...(query.subjectId ? { subjectId: query.subjectId } : {}),
+      ...(query.groupId ? { groupId: query.groupId } : {}),
     };
+    const conditions: Prisma.StudyMaterialWhereInput[] = [];
+    let studentGroup: Awaited<ReturnType<MaterialsService['getActorContext']>> =
+      null;
+    if (actor.role === UserRole.PROFESOR) {
+      conditions.push({ OR: await this.assignedPairs(actor) });
+    } else if (actor.role === UserRole.ESTUDIANTE) {
+      studentGroup = await this.getActorContext(actor);
+      conditions.push({
+        OR: [
+          { groupId: studentGroup!.groupId },
+          {
+            visibility: Visibility.GRADE,
+            group: { gradeId: studentGroup!.gradeId },
+          },
+        ],
+      });
+    } else if (!this.isAdminActor(actor)) {
+      throw new ForbiddenException('No autorizado');
+    }
+    if (query.q?.trim()) {
+      // Literal search: Prisma maps contains to LIKE/ILIKE. Escape wildcards.
+      const q = query.q.trim().replace(/[\\%_]/g, '\\$&');
+      conditions.push({
+        OR: [
+          { title: { contains: q, mode: 'insensitive' } },
+          { description: { contains: q, mode: 'insensitive' } },
+        ],
+      });
+    }
+    where.AND = conditions;
     const [data, total] = await Promise.all([
       this.prisma.studyMaterial.findMany({
         where,
         skip,
         take,
         orderBy: { id: 'desc' },
+        include: {
+          subject: { select: { id: true, nombre: true } },
+          group: {
+            select: {
+              id: true,
+              nombre: true,
+              grade: { select: { id: true, nombre: true } },
+            },
+          },
+        },
       }),
       this.prisma.studyMaterial.count({ where }),
     ]);
-    return buildPaginatedResult(data, total, page, limit);
+    return {
+      ...buildPaginatedResult(data, total, page, limit),
+      ...(studentGroup ? { studentGroup } : {}),
+    };
   }
 
   async getStudyMaterial(actor: Actor, id: number) {
@@ -766,22 +808,20 @@ export class MaterialsService extends TenantScopedService {
       });
     }
     if (actor.role === UserRole.PROFESOR) {
-      const assigns = await this.prisma.teacherAssignment.findMany({
-        where: {
-          teacherId: actor.userId,
-          group: this.scopeToInstitution(actor),
-        },
-      });
-      const groupIds = assigns.map((a) => a.groupId);
-      const subjectIds = assigns.map((a) => a.subjectId);
       return this.prisma.syllabus.findMany({
-        where: { groupId: { in: groupIds }, subjectId: { in: subjectIds } },
+        where: {
+          group: this.scopeToInstitution(actor),
+          subject: this.scopeToInstitution(actor),
+          OR: await this.assignedPairs(actor),
+        },
         orderBy: { id: 'desc' },
       });
     }
     const ctx = await this.getActorContext(actor);
     return this.prisma.syllabus.findMany({
       where: {
+        group: this.scopeToInstitution(actor),
+        subject: this.scopeToInstitution(actor),
         OR: [
           { groupId: ctx!.groupId },
           { group: { gradeId: ctx!.gradeId } }, // Syllabus siempre visibles por grado del grupo

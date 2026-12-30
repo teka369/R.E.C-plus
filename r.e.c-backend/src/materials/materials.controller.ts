@@ -23,6 +23,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
 import { UserRole } from '../users/dto/user-role.enum';
+import { ListStudyMaterialsDto } from './dto/list-study-materials.dto';
 import { CreateStudyMaterialDto } from './dto/create-study-material.dto';
 import { UpdateStudyMaterialDto } from './dto/update-study-material.dto';
 import { CreateSyllabusDto } from './dto/create-syllabus.dto';
@@ -72,14 +73,10 @@ export class MaterialsController {
   @UseGuards(JwtAuthGuard)
   @Get('study')
   listStudy(
-    @Query('page') page: string | undefined,
-    @Query('limit') limit: string | undefined,
+    @Query() query: ListStudyMaterialsDto,
     @Req() req: AuthenticatedRequest,
   ) {
-    return this.materials.listStudyMaterials(req.user, {
-      page: page ? Number(page) : undefined,
-      limit: limit ? Number(limit) : undefined,
-    });
+    return this.materials.listStudyMaterials(req.user, query);
   }
 
   @UseGuards(JwtAuthGuard)

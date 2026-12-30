@@ -41,8 +41,8 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
         items: [
           "**Crear material** abre el formulario guiado: título, tipo, archivo o URL, miniatura opcional y asignación.",
           "**Editar** conserva la misma estructura con los datos cargados; útil para corregir enlaces o actualizar la vista previa.",
-          "Filtra por grupo, materia, tipo y texto para localizar rápido un recurso entre muchos.",
-          "Lista y cuadrícula te permiten revisar muchas tarjetas o enfocarte en detalle.",
+          "Busca por título o descripción en todas tus publicaciones y combina los filtros de grupo, materia, tipo y alcance. Usa Anterior y Siguiente para recorrer los resultados.",
+          "Lista y Tarjetas te permiten revisar los materiales; si falla la carga, usa Reintentar sin perder tus filtros.",
         ],
       },
       {
@@ -414,13 +414,13 @@ export const ESTUDIANTE_MANUAL: ManualChapter[] = [
         type: "list",
         items: [
           "Filtra por **materia**, tipo, visibilidad y texto de búsqueda.",
-          "Alterna vista **lista** o **cuadrícula** según prefieras leer títulos o ver miniaturas.",
-          "Usa la **paginación** si hay muchos archivos.",
+          "Alterna **Lista** o **Tarjetas**, también desde el celular; elige Ver detalles o Abrir recurso.",
+          "Busca también publicaciones anteriores y usa Anterior y Siguiente para recorrer todos los resultados.",
         ],
       },
       {
         type: "note",
-        text: "Si no ves materiales, puede faltar asignación de grupo en secretaría o aún no hay publicaciones para tu curso.",
+        text: "Si no tienes grupo asignado, consulta a secretaría. Si la lista está vacía, limpia los filtros; si falló la conexión, usa Reintentar.",
       },
     ],
   },

@@ -16,19 +16,19 @@ export const EST_MATERIALES_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Encabezado",
       description:
-        "Título de la sección, tu grado–grupo cuando está asignado y un resumen de cuántos materiales ves respecto al total, con la página actual.",
+        "Aquí ves tu grupo y cuántos materiales coinciden con la búsqueda en todo el listado.",
       side: "bottom",
       align: "start",
     },
     voice:
-      "El encabezado muestra tu grupo y cuántos materiales hay según los filtros y la paginación.",
+      "El encabezado indica tu grupo y todos los resultados que coinciden con los filtros.",
   },
   {
     selector: "#tour-est-mat-filtros",
     popover: {
       title: "Filtros y vista",
       description:
-        "Despliega u oculta filtros: búsqueda, tipo de archivo, visibilidad, materia y tamaño de página. Limpia criterios con un clic. A la derecha eliges lista o cuadrícula y ves si hay filtros activos.",
+        "Despliega u oculta filtros: búsqueda, tipo de archivo, visibilidad, materia y tamaño de página. Limpia criterios con un clic. Puedes elegir Lista o Tarjetas y ves si hay filtros activos.",
       side: "top",
       align: "start",
     },
@@ -40,7 +40,7 @@ export const EST_MATERIALES_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Listado y paginación",
       description:
-        "Cada tarjeta es un material: miniatura, título, acceso al archivo o enlace y metadatos. Usa Anterior y Siguiente para recorrer páginas largas.",
+        "Elige Ver detalles o Abrir recurso. Usa Anterior y Siguiente para encontrar publicaciones anteriores sin cargar todo el catálogo.",
       side: "top",
       align: "start",
     },
