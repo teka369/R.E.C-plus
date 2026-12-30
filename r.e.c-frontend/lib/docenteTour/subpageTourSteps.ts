@@ -344,7 +344,7 @@ export const GESTION_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Indicadores del grupo",
       description:
-        "Promedio, aprobación, cobertura de notas y estudiantes en riesgo según el filtro actual. Úsalos para priorizar a quién atender primero.",
+        "Promedio, aprobación y cobertura de notas de las materias que puedes consultar, según el corte seleccionado. Úsalos para priorizar a quién atender primero.",
       side: "top",
       align: "start",
     },
@@ -356,12 +356,12 @@ export const GESTION_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Lista de estudiantes",
       description:
-        "Selecciona un alumno y a la derecha se despliegan sus materias. En cada materia añades evaluaciones, pesos y notas, y guardas por bloque.",
+        "Selecciona un alumno y consulta sus materias autorizadas. En notas estándar, guarda los cambios por materia; en competencias se guardan solo las celdas que editas. Los datos de una evaluación compartida no se cambian desde la nota de un alumno si afecta a otros.",
       side: "right",
       align: "start",
     },
     voice:
-      "Elige un estudiante en la lista y edita cada materia: evaluaciones, notas y ausencias. No olvides guardar los cambios.",
+      "Elige un estudiante y una materia. Guarda los cambios en notas estándar, o modifica las celdas en competencias; no alteres una evaluación compartida desde un alumno.",
   },
   {
     selector: "#tour-ges-detalle",

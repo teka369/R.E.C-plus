@@ -415,6 +415,214 @@ describe('Academic integration', () => {
         f.first.id,
       ]);
     });
+    describe('Promoción preserva historial', () => {
+      async function promotionFixture() {
+        const f = await enrollmentFixture();
+        const grade = await prisma.grade.create({
+          data: { institutionId: f.school, nombre: 'Undécimo' },
+        });
+        const dest = await prisma.group.create({
+          data: { institutionId: f.school, gradeId: grade.id, nombre: '11A' },
+        });
+        const live = await prisma.studentGroup.create({
+          data: {
+            studentId: f.student.id,
+            groupId: f.first.id,
+            academicPeriodId: f.active.id,
+          },
+        });
+        const withdrawnStudent = await prisma.user.create({
+          data: {
+            institutionId: f.school,
+            nombres: 'Retirado',
+            apellidos: 'Prueba',
+            email: `withdrawn.${f.school}@test.edu`,
+            password: HASHED_PASSWORD,
+            role: 'ESTUDIANTE',
+          },
+        });
+        const withdrawn = await prisma.studentGroup.create({
+          data: {
+            studentId: withdrawnStudent.id,
+            groupId: f.first.id,
+            academicPeriodId: f.active.id,
+            status: 'WITHDRAWN',
+            endedAt: new Date(),
+          },
+        });
+        const formerStudent = await prisma.user.create({
+          data: {
+            institutionId: f.school,
+            nombres: 'Histórico',
+            apellidos: 'Prueba',
+            email: `former.${f.school}@test.edu`,
+            password: HASHED_PASSWORD,
+            role: 'ESTUDIANTE',
+          },
+        });
+        const former = await prisma.studentGroup.create({
+          data: {
+            studentId: formerStudent.id,
+            groupId: f.first.id,
+            academicPeriodId: f.past.id,
+            status: 'ACTIVE',
+          },
+        });
+        const payload = {
+          sourceGradeId: f.first.gradeId,
+          targetGradeId: grade.id,
+          mappings: [
+            {
+              sourceGroupId: f.first.id,
+              targetGroupId: dest.id,
+              repeatStudentIds: [] as number[],
+            },
+          ],
+        };
+        const post = (preview: boolean, body: unknown = payload) =>
+          request(app.getHttpServer())
+            .post('/academic/promotions/grade' + (preview ? '/preview' : ''))
+            .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+            .send(body);
+        return { ...f, grade, dest, live, withdrawn, former, payload, post };
+      }
+      it('simula y mueve únicamente matrículas actuales, conserva las filas históricas y no reactiva retirados', async () => {
+        const f = await promotionFixture();
+        const preview = await f.post(true);
+        expect(preview.status).toBe(201);
+        expect(preview.body.summary[0]).toMatchObject({
+          promotedCount: 1,
+          promotedStudentIds: [f.student.id],
+          beforeCount: 0,
+          afterCount: 1,
+        });
+        const applied = await f.post(false);
+        expect(applied.status).toBe(201);
+        expect(applied.body.summary[0].promotedCount).toBe(1);
+        expect(
+          await prisma.studentGroup.findUnique({ where: { id: f.live.id } }),
+        ).toMatchObject({ status: 'PROMOTED', endedAt: expect.any(Date) });
+        for (const historical of [f.history, f.former, f.withdrawn])
+          expect(
+            await prisma.studentGroup.findUnique({
+              where: { id: historical.id },
+            }),
+          ).toEqual(historical);
+        expect(
+          await prisma.studentGroup.findMany({ where: { groupId: f.dest.id } }),
+        ).toEqual([
+          expect.objectContaining({
+            studentId: f.student.id,
+            academicPeriodId: f.active.id,
+            status: 'ACTIVE',
+          }),
+        ]);
+      });
+      it('rechaza destino histórico incompatible sin cerrar la matrícula de origen', async () => {
+        const f = await promotionFixture();
+        await prisma.studentGroup.create({
+          data: {
+            studentId: f.student.id,
+            groupId: f.dest.id,
+            academicPeriodId: f.active.id,
+            status: 'CLOSED',
+            endedAt: new Date(),
+          },
+        });
+        expect((await f.post(false)).status).toBe(409);
+        expect(
+          await prisma.studentGroup.findUnique({ where: { id: f.live.id } }),
+        ).toEqual(f.live);
+      });
+      it('rechaza una simulación desactualizada y serializa confirmaciones simultáneas', async () => {
+        const f = await promotionFixture();
+        const reviewed = {
+          ...f.payload,
+          expectedPeriodId: f.active.id,
+          mappings: [
+            { ...f.payload.mappings[0], expectedStudentIds: [f.student.id] },
+          ],
+        };
+        expect((await f.post(true, reviewed)).status).toBe(201);
+        // New enrollment after simulation; the reviewed roster is no longer valid.
+        const newcomer = await prisma.user.create({
+          data: {
+            institutionId: f.school,
+            nombres: 'Nuevo',
+            apellidos: 'Prueba',
+            email: `newcomer.${f.school}@test.edu`,
+            password: HASHED_PASSWORD,
+            role: 'ESTUDIANTE',
+          },
+        });
+        const enrollment = await prisma.studentGroup.create({
+          data: {
+            studentId: newcomer.id,
+            groupId: f.first.id,
+            academicPeriodId: f.active.id,
+          },
+        });
+        expect((await f.post(false, reviewed)).status).toBe(409);
+        expect(
+          await prisma.studentGroup.findUnique({ where: { id: f.live.id } }),
+        ).toEqual(f.live);
+        expect(
+          await prisma.studentGroup.findUnique({
+            where: { id: enrollment.id },
+          }),
+        ).toEqual(enrollment);
+        const refreshed = {
+          ...reviewed,
+          mappings: [
+            {
+              ...reviewed.mappings[0],
+              expectedStudentIds: [f.student.id, newcomer.id],
+            },
+          ],
+        };
+        const results = await Promise.all([
+          f.post(false, refreshed),
+          f.post(false, refreshed),
+        ]);
+        expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+        expect(
+          await prisma.studentGroup.count({
+            where: {
+              groupId: f.dest.id,
+              academicPeriodId: f.active.id,
+              status: 'ACTIVE',
+            },
+          }),
+        ).toBe(2);
+      });
+      it('rechaza mapeos duplicados y repetidores que no pertenecen al grupo', async () => {
+        const f = await promotionFixture();
+        expect(
+          (
+            await f.post(true, {
+              ...f.payload,
+              mappings: [...f.payload.mappings, ...f.payload.mappings],
+            })
+          ).status,
+        ).toBe(400);
+        expect(
+          (
+            await f.post(false, {
+              ...f.payload,
+              mappings: [
+                {
+                  ...f.payload.mappings[0],
+                  repeatStudentIds: [f.withdrawn.studentId],
+                },
+              ],
+            })
+          ).status,
+        ).toBe(400);
+        expect(
+          await prisma.studentGroup.findUnique({ where: { id: f.live.id } }),
+        ).toEqual(f.live);
+      });
+    });
     it('directorio paginado cuenta toda la escuela, distingue historial y permite buscar fuera de la primera página', async () => {
       const f = await enrollmentFixture();
       await prisma.studentGroup.create({
@@ -430,6 +638,7 @@ describe('Academic integration', () => {
           nombres: 'Estudiante',
           apellidos: String(i),
           email: `directorio.${f.school}.${i}@test.edu`,
+          codigo: `directorio-codigo-${f.school}-${i}`,
           password: HASHED_PASSWORD,
           role: 'ESTUDIANTE' as const,
         })),
@@ -466,7 +675,12 @@ describe('Academic integration', () => {
           currentGroup: expect.objectContaining({ id: f.first.id }),
         }),
       ]);
-      expect((await list({ q: '10A' })).body.meta.total).toBe(1);
+      expect((await list({ q: '10A' })).body.data).toEqual([
+        expect.objectContaining({ id: f.student.id }),
+      ]);
+      expect(
+        (await list({ q: `directorio-codigo-${f.school}-24` })).body.meta.total,
+      ).toBe(1);
       expect((await list({ groupId: f.other.id })).body.meta.total).toBe(0);
       expect((await list({ limit: 101 })).status).toBe(400);
       expect(

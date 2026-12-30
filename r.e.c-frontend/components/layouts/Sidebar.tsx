@@ -460,7 +460,7 @@ export default function Sidebar({
 
   return (
     <aside
-      className={`rec-sidebar flex flex-col border-b lg:border-b-0 lg:border-r border-rec-border-default bg-rec-bg-elevated transition-all w-full lg:sticky lg:top-0 lg:h-screen lg:z-40 ${
+      className={`rec-sidebar flex flex-col border-b lg:border-b-0 lg:border-r border-rec-border-default bg-rec-bg-elevated transition-colors motion-reduce:transition-none w-full lg:sticky lg:top-0 lg:h-screen lg:z-40 ${
         isCollapsedDesktop ? "lg:w-[4.5rem]" : "lg:w-64"
       }`}
     >

@@ -5,13 +5,19 @@ import type { Actor } from '../../../src/common/tenant';
 
 describe('PerformanceService (unit)', () => {
   const prisma = {
+    $transaction: jest.fn(),
+    $queryRaw: jest.fn(),
+    auditLog: { createMany: jest.fn(), create: jest.fn() },
     group: {
       findFirst: jest.fn(),
       findUnique: jest.fn(),
       findMany: jest.fn(),
     },
     user: { findFirst: jest.fn(), findUnique: jest.fn() },
-    teacherAssignment: { findFirst: jest.fn() },
+    teacherAssignment: {
+      findFirst: jest.fn(),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
     studentGroup: {
       findFirst: jest.fn(),
       findMany: jest.fn(),
@@ -23,6 +29,7 @@ describe('PerformanceService (unit)', () => {
     academicPeriod: { findFirst: jest.fn() },
     studentAcademicRecord: {
       findMany: jest.fn(),
+      findUnique: jest.fn().mockResolvedValue(null),
       upsert: jest.fn(),
     },
     evaluationGrade: {
@@ -421,7 +428,7 @@ describe('PerformanceService (unit)', () => {
           inasistenciasInjustificadas: 2,
           observaciones: null,
           updatedAt: new Date(),
-          academicOfferingId: null,
+          academicOfferingId: 200,
           subject: { id: 1, nombre: 'Matemáticas' },
         },
       ]);
@@ -483,6 +490,8 @@ describe('PerformanceService (unit)', () => {
       prisma.academicOffering.findMany.mockResolvedValue([{ id: 200 }]);
       prisma.evaluationGrade.findMany.mockResolvedValue([
         {
+          id: 400,
+          academicEvaluationId: 300,
           nota: 4.0,
           updatedAt: new Date(),
           updatedByTeacherId: 1,
@@ -576,7 +585,7 @@ describe('PerformanceService (unit)', () => {
           inasistenciasInjustificadas: 1,
           observaciones: null,
           updatedAt: new Date(),
-          academicOfferingId: null,
+          academicOfferingId: 200,
           subject: { id: 1, nombre: 'Mat' },
         },
       ]);
@@ -647,6 +656,34 @@ describe('PerformanceService (unit)', () => {
   // ─── upsertStudentAcademic ────────────────────────────────────────────
 
   describe('upsertStudentAcademic', () => {
+    beforeEach(() => {
+      prisma.$transaction.mockImplementation((operation) => operation(prisma));
+      prisma.$queryRaw.mockReset();
+      prisma.$queryRaw
+        .mockResolvedValueOnce([
+          {
+            id: 1,
+            role: UserRole.SECRETARIA,
+            institutionId: 100,
+            authVersion: 0,
+          },
+          {
+            id: 20,
+            role: UserRole.ESTUDIANTE,
+            institutionId: 100,
+            authVersion: 0,
+          },
+        ])
+        .mockResolvedValueOnce([
+          { id: 100, activa: true, authVersion: 0, deletedAt: null },
+        ])
+        .mockResolvedValueOnce([{ id: 10, directorId: null }])
+        .mockResolvedValueOnce([{ id: 5 }])
+        .mockResolvedValueOnce([{ id: 50 }])
+        .mockResolvedValueOnce([{ id: 200 }]);
+      prisma.studentAcademicRecord.findUnique.mockResolvedValue(null);
+      prisma.evaluationGrade.findMany.mockResolvedValueOnce([]);
+    });
     it('crea/actualiza registro académico del estudiante', async () => {
       // ensureCanManageGroupAcademic — SECRETARIA
       prisma.group.findFirst.mockResolvedValue({ id: 10 });
@@ -669,53 +706,37 @@ describe('PerformanceService (unit)', () => {
       (prisma as any).institutionGradingPolicy = {
         findUnique: jest.fn().mockResolvedValue(null),
       };
-      prisma.studentAcademicRecord.upsert
-        .mockResolvedValueOnce({
-          id: 1,
-          publicId: 'rec-uuid',
-          studentId: 20,
-          groupId: 10,
-          subjectId: 1,
-          notaFinal: null,
-          finalSource: 'NONE',
-          finalOverride: null,
-          finalUpdatedAt: null,
-          progresoMateria: 85,
-          inasistenciasJustificadas: 0,
-          inasistenciasInjustificadas: 1,
-          observaciones: null,
-          updatedAt: new Date(),
-          academicOfferingId: 200,
-        })
-        .mockResolvedValueOnce({
-          id: 1,
-          publicId: 'rec-uuid',
-          studentId: 20,
-          groupId: 10,
-          subjectId: 1,
-          notaFinal: 4.0,
-          finalSource: 'COMPUTED',
-          finalOverride: null,
-          finalUpdatedAt: new Date(),
-          progresoMateria: 85,
-          inasistenciasJustificadas: 0,
-          inasistenciasInjustificadas: 1,
-          observaciones: null,
-          updatedAt: new Date(),
-          academicOfferingId: 200,
-        });
+      prisma.studentAcademicRecord.upsert.mockResolvedValueOnce({
+        id: 1,
+        publicId: 'rec-uuid',
+        studentId: 20,
+        groupId: 10,
+        subjectId: 1,
+        notaFinal: 4.0,
+        finalSource: 'COMPUTED',
+        finalOverride: null,
+        finalUpdatedAt: new Date(),
+        progresoMateria: 85,
+        inasistenciasJustificadas: 0,
+        inasistenciasInjustificadas: 1,
+        observaciones: null,
+        updatedAt: new Date(),
+        academicOfferingId: 200,
+      });
       prisma.subject.findUnique.mockResolvedValue({
         id: 1,
         nombre: 'Matemáticas',
       });
       (prisma as any).academicEvaluation = {
-        upsert: jest.fn().mockResolvedValue({ id: 300, porcentaje: null }),
+        findUnique: jest.fn().mockResolvedValue(null),
         findFirst: jest.fn().mockResolvedValue(null),
         create: jest.fn().mockResolvedValue({ id: 300, porcentaje: null }),
       };
       prisma.evaluationGrade.upsert.mockResolvedValue({ id: 400 });
       prisma.evaluationGrade.findMany.mockResolvedValue([
         {
+          id: 400,
+          academicEvaluationId: 300,
           nota: 4.0,
           updatedAt: new Date(),
           updatedByTeacherId: 1,
@@ -780,7 +801,7 @@ describe('PerformanceService (unit)', () => {
       inasistenciasInjustificadas: 0,
       observaciones: null,
       updatedAt: new Date(),
-      academicOfferingId: null,
+      academicOfferingId: 200,
       subject: { id: subjectId, nombre: subjectName },
       student: { id: studentId, nombres: 'Test', apellidos: 'User' },
     };

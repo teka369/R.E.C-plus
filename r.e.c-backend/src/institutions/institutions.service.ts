@@ -506,26 +506,15 @@ export class InstitutionsService {
         await tx.studyMaterial.deleteMany({
           where: { groupId: { in: groupIds } },
         });
-        // Borrar ofrendas académicas
+        // Delete records before offerings: the FK protects period attribution.
+        await tx.studentAcademicRecord.deleteMany({
+          where: { groupId: { in: groupIds } },
+        });
+        // Evaluations cascade from offerings.
         await tx.academicOffering.deleteMany({
           where: { groupId: { in: groupIds } },
         });
-        // Borrar evaluaciones
-        const offerings = await tx.academicOffering.findMany({
-          where: { groupId: { in: groupIds } },
-          select: { id: true },
-        });
-        if (offerings.length > 0) {
-          await tx.academicEvaluation.deleteMany({
-            where: { academicOfferingId: { in: offerings.map((o) => o.id) } },
-          });
-        }
-        // Borrar rendimiento por grado
         await tx.gradePerformance.deleteMany({
-          where: { groupId: { in: groupIds } },
-        });
-        // Borrar registros académicos de estudiantes
-        await tx.studentAcademicRecord.deleteMany({
           where: { groupId: { in: groupIds } },
         });
         // Borrar relaciones grupo-materia

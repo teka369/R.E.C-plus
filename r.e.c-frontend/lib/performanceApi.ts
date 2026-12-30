@@ -11,6 +11,7 @@ export type GradeEntry = {
 };
 
 export type AcademicEvaluationGrade = {
+  templateUpdatedAt?: string;
   /** id de AcademicEvaluation en backend (overview v2 / estudiante v2) */
   evaluationId?: number;
   titulo: string;
@@ -138,15 +139,19 @@ export type StudentAcademicRecord = {
 };
 
 export type UpsertStudentAcademicEvaluationPayload = {
+  updateMetadata?: boolean;
+  expectedTemplateUpdatedAt?: string;
   evaluationId?: number;
   title: string;
   type?: string;
-  termSlot?: number;
+  termSlot?: number | null;
   weight?: number | null;
   grade?: number | null;
 };
 
 export type UpsertStudentAcademicInput = {
+  expectedAcademicPeriodId?: number;
+  expectedOfferingId?: number;
   /** Payload canónico v2 (recomendado en docente) */
   evaluations?: UpsertStudentAcademicEvaluationPayload[];
   finalOverride?: number | null;
@@ -182,6 +187,8 @@ export type StudentAcademicResponse = {
     totalInasistencias: number;
   };
   records: StudentAcademicRecord[];
+  /** Registros históricos sin período verificable; no cuentan en el período actual. */
+  legacyRecords?: StudentAcademicRecord[];
   /** GET ?v=2 */
   academicPeriod?: AcademicPeriodSummary | null;
   termSlotsAvailable?: number[];
@@ -208,6 +215,8 @@ export type GroupStudentEntry = {
   student: { id: number; nombres: string; apellidos: string; email: string };
   promedioGeneral: number | null;
   records: StudentAcademicRecord[];
+  /** Registros históricos sin período verificable; no cuentan en el período actual. */
+  legacyRecords?: StudentAcademicRecord[];
 };
 
 export type GroupAcademicOverview = {
@@ -290,10 +299,10 @@ export const performanceApi = {
     subjectId: number,
     payload: UpsertStudentAcademicInput,
   ): Promise<StudentAcademicRecord> {
-    const res = await api.post<StudentAcademicRecord>(
+    const res = await api.post<{ record: StudentAcademicRecord }>(
       `/performance/groups/${groupId}/students/${studentId}/subjects/${subjectId}/academic`,
       payload,
     );
-    return res.data;
+    return res.data.record;
   },
 };

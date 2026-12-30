@@ -128,9 +128,11 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
       {
         type: "list",
         items: [
-          "Selecciona **grupo** y **materia** antes de abrir la tabla de estudiantes.",
-          "Respeta los **cortes** o periodos que secretaría haya configurado.",
-          "Guarda cambios de forma incremental para no perder trabajo en sesiones largas.",
+          "Selecciona el **grupo activo**, luego un estudiante y abre la tarjeta de la materia.",
+          "Verifica el período académico activo y selecciona el corte. Si cambió el período, actualiza la página antes de volver a guardar.",
+          "En el modo de notas estándar, pulsa **Guardar cambios** y espera la confirmación. En el modo competencias, las celdas modificadas se guardan al salir de ellas.",
+          "El título, el corte y el peso pertenecen a la evaluación del grupo. Si otros estudiantes ya tienen notas, no puedes cambiar esos datos desde la ficha de un solo alumno.",
+          "Los registros anteriores sin período confirmado se consultan por separado; no se editan como notas actuales.",
         ],
       },
       {
@@ -251,7 +253,7 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
       {
         type: "tip",
         title: "Flujo recomendado",
-        text: "Crea o actualiza docentes aquí y completa las asignaciones en **Académico** o en las pantallas que tu colegio use para materia–grupo.",
+        text: "Crea o actualiza docentes aquí. Primero configura las materias del grupo en **Académico** y después asigna al docente desde **Ver asignaciones**. Retirar una asignación revoca su acceso operativo, no borra notas anteriores.",
       },
     ],
   },
@@ -269,7 +271,8 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
         type: "list",
         items: [
           "Define primero la jerarquía grado → grupo → materias del plan.",
-          "Revisa que cada grupo tenga al menos las materias que el colegio espera enseñar.",
+          "Revisa que cada grupo tenga las materias que el colegio espera enseñar. Si todavía no hay período activo, puedes configurar la estructura sin crear una oferta de otro período.",
+          "En **Resumen → Ver materias**, quitar una materia retira también sus asignaciones docentes y la oferta actual, pero conserva las notas y el historial. Para reactivarla, vuelve a asignar la materia y luego los docentes.",
           "Tras cambios estructurales, valida una cuenta de docente y una de estudiante de prueba.",
         ],
       },
@@ -343,11 +346,11 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
     blocks: [
       {
         type: "p",
-        text: "**Promociones** apoya el cierre o simulación de **cambio de grado** según las reglas del colegio. Úsalo con datos cerrados y respaldo previo.",
+        text: "**Promociones** permite revisar y ejecutar el cambio de grado en el período académico activo, según la decisión de la institución. No determina quién aprueba por sí sola; conserva las matrículas anteriores.",
       },
       {
         type: "note",
-        text: "Ejecuta primero una simulación o revisión en entorno de pruebas si tu institución la tiene; los movimientos masivos impactan a muchos estudiantes a la vez.",
+        text: "Selecciona origen, destino y estudiantes que repiten; pulsa Simular y revisa los nombres y cantidades antes de confirmar. Si cambia la matrícula o el período, actualiza la lista y simula otra vez. Divide operaciones de más de 1000 estudiantes y confirma solo con respaldo y autorización del colegio.",
       },
     ],
   },
@@ -514,7 +517,8 @@ export const ESTUDIANTE_MANUAL: ManualChapter[] = [
       {
         type: "list",
         items: [
-          "Cambia el **corte** para ver el promedio y la cobertura de ese periodo.",
+          "Cambia el **corte** para ver el promedio y la cobertura del período mostrado.",
+          "Los registros anteriores sin período confirmado aparecen al final, en una sección de consulta. No cuentan en tus promedios ni inasistencias actuales.",
           "Si aparece alerta académica, habla con tu **director de grupo** o tutor.",
         ],
       },

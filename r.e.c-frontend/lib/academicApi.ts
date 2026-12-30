@@ -34,11 +34,13 @@ export type PromoteGradeMapping = {
   sourceGroupId: number;
   targetGroupId: number;
   repeatStudentIds: number[];
+  expectedStudentIds?: number[];
 };
 
 export type PromoteGradePayload = {
   sourceGradeId: number;
   targetGradeId: number;
+  expectedPeriodId?: number;
   mappings: PromoteGradeMapping[];
 };
 
@@ -207,16 +209,16 @@ export const academicApi = {
     const res = await api.delete(`/academic/teachers/assignments/${id}`);
     return res.data;
   },
-  async listGroupStudents(groupId: number): Promise<GroupStudentDTO[]> {
-    const res = await api.get<GroupStudentDTO[]>(`/academic/groups/${groupId}/students`);
+  async listGroupStudents(groupId: number, signal?: AbortSignal): Promise<GroupStudentDTO[]> {
+    const res = await api.get<GroupStudentDTO[]>(`/academic/groups/${groupId}/students`, {signal});
     return res.data;
   },
-  async promoteGrade(dto: PromoteGradePayload): Promise<{ summary: PromotionSummary[] }> {
-    const res = await api.post<{ summary: PromotionSummary[] }>(`/academic/promotions/grade`, dto);
+  async promoteGrade(dto: PromoteGradePayload): Promise<{ summary: PromotionSummary[]; period: {id:number;nombre:string} }> {
+    const res = await api.post<{ summary: PromotionSummary[]; period: {id:number;nombre:string} }>(`/academic/promotions/grade`, dto);
     return res.data;
   },
-  async promoteGradePreview(dto: PromoteGradePayload): Promise<{ summary: PromotionSummary[] }> {
-    const res = await api.post<{ summary: PromotionSummary[] }>(`/academic/promotions/grade/preview`, dto);
+  async promoteGradePreview(dto: PromoteGradePayload): Promise<{ summary: PromotionSummary[]; period: {id:number;nombre:string} }> {
+    const res = await api.post<{ summary: PromotionSummary[]; period: {id:number;nombre:string} }>(`/academic/promotions/grade/preview`, dto);
     return res.data;
   },
 
@@ -232,9 +234,10 @@ export const academicApi = {
     await api.put("/academic/grading-policy", payload);
   },
 
-  async listGroupOfferings(groupId: number, periodId?: number): Promise<GroupOfferingRow[]> {
+  async listGroupOfferings(groupId: number, periodId?: number, signal?:AbortSignal): Promise<GroupOfferingRow[]> {
     const res = await api.get<GroupOfferingRow[]>(`/academic/groups/${groupId}/offerings`, {
       params: periodId != null ? { periodId } : undefined,
+      signal,
     });
     return res.data;
   },

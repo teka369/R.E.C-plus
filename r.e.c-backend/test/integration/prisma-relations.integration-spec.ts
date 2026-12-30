@@ -80,6 +80,77 @@ describe('Prisma Integration - relations, constraints, cascades, transactions', 
     ).rejects.toHaveProperty('code', 'P2002');
   });
 
+  it('preserva ofertas de dos períodos, unicidad e integridad de grupo/materia', async () => {
+    const ctx = await seedAcademicContext();
+    const closed = await prisma.academicPeriod.create({
+      data: {
+        institutionId: ctx.institution.id,
+        nombre: 'Anterior',
+        codigo: 'anterior',
+        estado: 'CLOSED',
+        fechaInicio: new Date('2025-01-01'),
+        fechaFin: new Date('2025-12-31'),
+      },
+    });
+    const createOffering = (academicPeriodId: number) =>
+      prisma.academicOffering.create({
+        data: {
+          academicPeriodId,
+          groupId: ctx.group.id,
+          subjectId: ctx.subject.id,
+        },
+      });
+    const previous = await createOffering(closed.id);
+    const current = await createOffering(ctx.period.id);
+    const context = {
+      studentId: ctx.student.id,
+      groupId: ctx.group.id,
+      subjectId: ctx.subject.id,
+    };
+    const old = await prisma.studentAcademicRecord.create({
+      data: { ...context, academicOfferingId: previous.id, notaFinal: 3 },
+    });
+    const legacy = await prisma.studentAcademicRecord.create({
+      data: { ...context, notaFinal: 1 },
+    });
+    await prisma.studentAcademicRecord.create({
+      data: { ...context, academicOfferingId: current.id, notaFinal: 4 },
+    });
+    await expect(
+      prisma.studentAcademicRecord.create({
+        data: { ...context, academicOfferingId: current.id, notaFinal: 5 },
+      }),
+    ).rejects.toHaveProperty('code', 'P2002');
+    await expect(
+      prisma.studentAcademicRecord.create({
+        data: { ...context, notaFinal: 5 },
+      }),
+    ).rejects.toHaveProperty('code', 'P2002');
+    const wrongSubject = await prisma.subject.create({
+      data: { institutionId: ctx.institution.id, nombre: 'Otra materia' },
+    });
+    await expect(
+      prisma.studentAcademicRecord.update({
+        where: { id: old.id },
+        data: { subjectId: wrongSubject.id },
+      }),
+    ).rejects.toHaveProperty('code', 'P2003');
+    await expect(
+      prisma.academicOffering.delete({ where: { id: previous.id } }),
+    ).rejects.toHaveProperty('code', 'P2003');
+    expect(
+      await prisma.studentAcademicRecord.findUnique({ where: { id: old.id } }),
+    ).toEqual(old);
+    expect(
+      await prisma.studentAcademicRecord.findUnique({
+        where: { id: legacy.id },
+      }),
+    ).toEqual(legacy);
+    expect(await prisma.studentAcademicRecord.count({ where: context })).toBe(
+      3,
+    );
+  });
+
   it('aplica cascada al eliminar Group sobre StudentGroup', async () => {
     const ctx = await seedAcademicContext();
 

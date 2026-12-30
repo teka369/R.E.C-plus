@@ -1,5 +1,11 @@
+import { EvaluacionTipo } from '@prisma/client';
 import {
   IsArray,
+  IsBoolean,
+  IsDateString,
+  ArrayMaxSize,
+  IsEnum,
+  IsNotEmpty,
   IsInt,
   IsNumber,
   IsOptional,
@@ -9,22 +15,34 @@ import {
   MaxLength,
   Min,
 } from 'class-validator';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 
 export type GradeEntryJson = { label: string; value: number };
 
 export class UpsertStudentAcademicEvaluationDto {
   @IsOptional()
   @IsInt()
+  @Min(1)
   evaluationId?: number;
 
+  @IsOptional()
+  @IsBoolean()
+  updateMetadata?: boolean;
+
+  @IsOptional()
+  @IsDateString()
+  expectedTemplateUpdatedAt?: string;
+
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
   @MaxLength(200)
+  @IsNotEmpty()
   title: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(50)
+  @IsEnum(EvaluacionTipo)
   type?: string;
 
   @IsOptional()
@@ -35,6 +53,8 @@ export class UpsertStudentAcademicEvaluationDto {
 
   @IsOptional()
   @IsNumber()
+  @Min(0)
+  @Max(100)
   weight?: number | null;
 
   @IsOptional()
@@ -45,6 +65,17 @@ export class UpsertStudentAcademicEvaluationDto {
 }
 
 export class UpsertStudentAcademicDto {
+  // Prevent a stale form from writing into a newly opened period/offering.
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  expectedAcademicPeriodId?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  expectedOfferingId?: number;
+
   @IsOptional()
   @IsNumber()
   @Min(0)
@@ -100,6 +131,7 @@ export class UpsertStudentAcademicDto {
 
   @IsOptional()
   @IsArray()
+  @ArrayMaxSize(100)
   @ValidateNested({ each: true })
   @Type(() => UpsertStudentAcademicEvaluationDto)
   evaluations?: UpsertStudentAcademicEvaluationDto[];
