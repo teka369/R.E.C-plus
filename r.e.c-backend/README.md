@@ -102,6 +102,26 @@ pnpm run test:integration:migrate
 pnpm run test:integration
 ```
 
+### Diagnósticos históricos de comunicación e integridad
+
+Los cuatro comandos directos de Prisma siguientes ya no escriben datos:
+`create-feedback.js`, `uniqueness-checks.js`, `deletion-cascades-check.js`
+y `message-and-notification-checks.js`. Fallan de forma explícita sin leer
+`.env` ni conectarse y señalan las pruebas que los reemplazan. El
+comportamiento antiguo de borrar grupos con historial por cascada no es el
+contrato vigente.
+
+Una vez preparada la base **desechable** y aplicadas las migraciones con la
+guardia anterior, puedes ejecutar las pruebas enfocadas sin usar datos reales:
+
+```bash
+pnpm run test:integration --runTestsByPath test/integration/security-fixes.integration-spec.ts test/integration/prisma-relations.integration-spec.ts test/integration/academic.integration-spec.ts
+```
+
+Cubren feedback y relaciones normalizadas, mensajería y notificaciones
+mediante HTTP y permisos de destinatario, unicidad real y conservación de
+matrículas/historial. Nunca conectes estas suites a producción.
+
 ### E2E backend
 
 Usa otra base desechable local `recedu_e2e` y el flujo protegido descrito en [Pruebas](../docs/quality/pruebas.md). Las guardias verifican tanto las URLs como el destino PostgreSQL real.

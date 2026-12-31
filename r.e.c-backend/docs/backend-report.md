@@ -94,7 +94,7 @@ El backend de R.E.C está construido sobre NestJS (v11), con Prisma (v6) para ac
 
 ## Comunicación
 
-- Scripts de verificación (`scripts/message-and-notification-checks.js`) prueban envío/lectura de mensajes y notificaciones con Prisma.
+- El diagnóstico histórico `scripts/message-and-notification-checks.js` está retirado: usar `test/integration/security-fixes.integration-spec.ts` con PostgreSQL desechable según README.
 
 ## Performance y Recuperación
 
@@ -111,7 +111,7 @@ El backend de R.E.C está construido sobre NestJS (v11), con Prisma (v6) para ac
 
 - `scripts/seed-secretaria.js`: crea una Secretaría **solo local**, con institución, correo y contraseña explícitos (ver README).
 - `scripts/assign-director-and-groupinfo.js`: asigna director a grupo y crea/actualiza `groupInfo` con métricas y enlaces.
-- `scripts/sql-checks.js`, `scripts/uniqueness-checks.js`: verificaciones de integridad.
+- `scripts/uniqueness-checks.js` está retirado; usar `test/integration/prisma-relations.integration-spec.ts` con guardia de base desechable.
 - `scripts/verify-communication.js`: validaciones de flujo de comunicación.
 
 ## Seguridad: Hallazgos y Correcciones
