@@ -8,6 +8,9 @@ describe('Retired diagnostic entry points', () => {
     ['uniqueness-checks', ['prisma-relations']],
     ['deletion-cascades-check', ['academic', 'prisma-relations']],
     ['message-and-notification-checks', ['security-fixes']],
+    ['seed-active-period', ['period-integrity', 'academic']],
+    ['seed-active-period-miranda', ['period-integrity', 'academic']],
+    ['fix-ta-missing-offering', ['academic']],
   ])('fails closed without opening database: %s', (name, suites) => {
     const secret = 'sentinel-sensitive-connection-string';
     // Synthetic non-routable host; the entry point must not touch it.
@@ -35,6 +38,14 @@ describe('Retired diagnostic entry points', () => {
     expect(result.stderr).toContain(
       'pnpm run test:integration --runTestsByPath',
     );
+    if (
+      name === 'seed-active-period' ||
+      name === 'seed-active-period-miranda' ||
+      name === 'fix-ta-missing-offering'
+    ) {
+      expect(result.stderr).toContain('Secretaría');
+      expect(result.stderr).toContain('aplicación autenticada');
+    }
     for (const suite of suites) {
       const file = 'test/integration/' + suite + '.integration-spec.ts';
       expect(result.stderr).toContain(file);

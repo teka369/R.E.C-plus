@@ -122,6 +122,35 @@ Cubren feedback y relaciones normalizadas, mensajería y notificaciones
 mediante HTTP y permisos de destinatario, unicidad real y conservación de
 matrículas/historial. Nunca conectes estas suites a producción.
 
+### Entradas históricas de períodos y asignaciones
+
+`scripts/seed-active-period.js`, `scripts/seed-active-period-miranda.js` y
+`scripts/fix-ta-missing-offering.js` están retirados. No abren conexiones,
+no cargan `.env`, no modifican registros y terminan con código 1. No
+ejecutar versiones antiguas: seleccionaban colegios o identificadores fijos,
+cerraban períodos fuera de una transacción y podían reasignar recuperaciones
+sin determinar su colegio ni su período de origen.
+
+Para un período vigente, usa la pantalla de períodos de Secretaría y las
+operaciones autenticadas `POST /academic/periods` y
+`PUT /academic/periods/:id/activate`. Para el currículo y las asignaciones
+vigentes, usa las operaciones de Secretaría
+`POST /academic/group-subjects` y `POST /academic/teachers/assign`.
+No son mecanismos de recuperación histórica: ante relaciones sin procedencia
+verificada, primero diagnosticar y revisar el historial, sin inferir que
+pertenece al período activo.
+
+Para verificar el comportamiento con PostgreSQL desechable y el guard
+anterior, utiliza:
+
+```bash
+pnpm run test:integration --runTestsByPath test/integration/period-integrity.integration-spec.ts test/integration/academic.integration-spec.ts
+```
+
+Las suites comprueban fechas, autorización, aislamiento entre colegios,
+activación concurrente y rollback, materialización de ofertas y docentes,
+conservación de notas e historial. No ejecutarlas contra producción.
+
 ### E2E backend
 
 Usa otra base desechable local `recedu_e2e` y el flujo protegido descrito en [Pruebas](../docs/quality/pruebas.md). Las guardias verifican tanto las URLs como el destino PostgreSQL real.

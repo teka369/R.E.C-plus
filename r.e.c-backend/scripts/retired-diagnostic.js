@@ -9,6 +9,20 @@ const paths = Object.freeze({
   'deletion-cascades-check':
     'academic.integration-spec.ts prisma-relations.integration-spec.ts',
   'message-and-notification-checks': 'security-fixes.integration-spec.ts',
+  'seed-active-period':
+    'period-integrity.integration-spec.ts academic.integration-spec.ts',
+  'seed-active-period-miranda':
+    'period-integrity.integration-spec.ts academic.integration-spec.ts',
+  'fix-ta-missing-offering': 'academic.integration-spec.ts',
+});
+
+const alternatives = Object.freeze({
+  'seed-active-period':
+    'Para un período real, use Secretaría: crear y activar el período del colegio mediante la aplicación autenticada. No reasigne historial sin evidencia.',
+  'seed-active-period-miranda':
+    'Para un período real, use Secretaría: crear y activar el período del colegio mediante la aplicación autenticada. No reasigne historial sin evidencia.',
+  'fix-ta-missing-offering':
+    'Para una asignación vigente, use Secretaría: configure la materia del grupo y la asignación docente desde la aplicación autenticada. Las relaciones históricas requieren revisión específica.',
 });
 
 module.exports = function retiredDiagnostic(name) {
@@ -20,6 +34,7 @@ module.exports = function retiredDiagnostic(name) {
   } else {
     process.stderr.write(
       'Diagnóstico histórico retirado: no se abrió ninguna conexión ni se modificaron datos.\n' +
+        (alternatives[name] ? alternatives[name] + '\n' : '') +
         'Prepara una base PostgreSQL desechable local siguiendo el README del backend.\n' +
         'Desde r.e.c-backend ejecuta: pnpm run test:integration --runTestsByPath ' +
         tests
