@@ -12,6 +12,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { Request } from 'express';
 import { matchesInstitutionAuthVersion } from '../../auth/institution-auth-version';
 import { extractAccessTokenFromRequest } from '../../auth/jwt-from-request.util';
+import { hasValidRoleInstitution } from '../../auth/role-institution.util';
 
 type Actor = {
   userId: number;
@@ -126,26 +127,19 @@ export class TenantBoundaryGuard implements CanActivate {
       return true;
     }
 
-    if (actor.role === UserRole.SUPER_ADMIN) {
-      if (actor.institutionId != null) {
-        await this.assertInstitutionAccess(actor, actor.institutionId);
-      }
-      return true;
-    }
+    // This global guard runs before the route JWT strategy. Reject malformed
+    // identity scope here as authentication failure, not a cross-tenant 403.
+    const institutionId = actor.institutionId ?? null;
+    if (!hasValidRoleInstitution(actor.role, institutionId))
+      throw new UnauthorizedException('Sesión inválida');
+    if (institutionId === null) return true;
 
-    if (!actor.institutionId) {
-      throw new ForbiddenException(
-        'Contexto de tenant invalido: institutionId es obligatorio',
-      );
-    }
-
-    await this.assertInstitutionAccess(actor, actor.institutionId);
+    await this.assertInstitutionAccess(actor, institutionId);
 
     const requestedInstitutionIds =
       this.collectRequestedInstitutionIds(request);
     const hasCrossTenantTarget = requestedInstitutionIds.some(
-      (requestedInstitutionId) =>
-        requestedInstitutionId !== actor.institutionId,
+      (requestedInstitutionId) => requestedInstitutionId !== institutionId,
     );
 
     if (hasCrossTenantTarget) {

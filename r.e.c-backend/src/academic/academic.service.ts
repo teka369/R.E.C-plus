@@ -8,7 +8,6 @@ import {
 } from '@nestjs/common';
 import {
   AcademicPeriodStatus,
-  AcademicPeriodType,
   AcademicEvaluation,
   CompetencyCategory,
   EnrollmentStatus,
@@ -26,6 +25,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   activateInstitutionPeriod,
   closeInstitutionPeriod,
+  createInstitutionPeriodRecord,
+  updateInstitutionPeriodRecord,
 } from '../common/academic-period-activation';
 import { UserRole } from '../users/dto/user-role.enum';
 import { lockUserSecurity } from '../auth/user-security-lock';
@@ -49,24 +50,10 @@ import {
   lockActiveAcademicOffering,
 } from '../common/academic-offering-write';
 
-// ─── Period interfaces ───────────────────────────────────────────────────────
-interface CreateAcademicPeriodDto {
-  nombre: string;
-  codigo: string;
-  tipo?: 'TERM' | 'RECOVERY' | 'INTERSESSION';
-  fechaInicio: string;
-  fechaFin: string;
-  fechaCierre?: string;
-}
-
-interface UpdateAcademicPeriodDto {
-  nombre?: string;
-  codigo?: string;
-  tipo?: 'TERM' | 'RECOVERY' | 'INTERSESSION';
-  fechaInicio?: string;
-  fechaFin?: string;
-  fechaCierre?: string;
-}
+import {
+  CreateAcademicPeriodDto,
+  UpdateAcademicPeriodDto,
+} from '../common/dto/academic-period.dto';
 
 interface CreateGradeDto {
   nombre: string;
@@ -1815,18 +1802,13 @@ export class AcademicService extends TenantScopedService {
   // ─── Períodos Académicos ────────────────────────────────────────────────────
 
   async createAcademicPeriod(actor: Actor, dto: CreateAcademicPeriodDto) {
-    const created = await this.prisma.academicPeriod.create({
-      data: {
-        institutionId: this.getActorInstitutionId(actor),
-        nombre: dto.nombre,
-        codigo: dto.codigo,
-        tipo: dto.tipo ?? AcademicPeriodType.TERM,
-        estado: AcademicPeriodStatus.DRAFT,
-        fechaInicio: new Date(dto.fechaInicio),
-        fechaFin: new Date(dto.fechaFin),
-        fechaCierre: dto.fechaCierre ? new Date(dto.fechaCierre) : null,
-      },
-    });
+    const created = await createInstitutionPeriodRecord(
+      this.prisma,
+      actor,
+      this.getActorInstitutionId(actor),
+      dto,
+      false,
+    );
     try {
       void this.appGatewayService.emitToTenant(
         actor.institutionId ?? null,
@@ -1884,23 +1866,17 @@ export class AcademicService extends TenantScopedService {
     id: number,
     dto: UpdateAcademicPeriodDto,
   ) {
-    await this.getAcademicPeriod(actor, id);
-    const updated = await this.prisma.academicPeriod.update({
-      where: { id },
-      data: {
-        ...(dto.nombre !== undefined ? { nombre: dto.nombre } : {}),
-        ...(dto.codigo !== undefined ? { codigo: dto.codigo } : {}),
-        ...(dto.tipo !== undefined ? { tipo: dto.tipo } : {}),
-        ...(dto.fechaInicio ? { fechaInicio: new Date(dto.fechaInicio) } : {}),
-        ...(dto.fechaFin ? { fechaFin: new Date(dto.fechaFin) } : {}),
-        ...(dto.fechaCierre !== undefined
-          ? { fechaCierre: dto.fechaCierre ? new Date(dto.fechaCierre) : null }
-          : {}),
-      },
-    });
+    const period = await this.getAcademicPeriod(actor, id);
+    const updated = await updateInstitutionPeriodRecord(
+      this.prisma,
+      actor,
+      period.institutionId,
+      id,
+      dto,
+    );
     try {
       void this.appGatewayService.emitToTenant(
-        actor.institutionId ?? null,
+        period.institutionId,
         'notification:new',
         {
           title: '📅 Período académico actualizado',

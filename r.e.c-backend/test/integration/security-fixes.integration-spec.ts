@@ -233,12 +233,153 @@ describe('Security Fixes Integration', () => {
         .send({
           studentId: tA.estudianteId,
           groupId: tA.groupId,
+          subjectId: tA.subjectId,
           title: 'Feedback válido',
           content: 'Excelente desempeño',
+          strengths: { items: ['Participa', 'Entrega tareas'] },
+          improvements: { items: ['Revisar ejercicios'] },
         });
 
       expect(res.status).toBe(201);
-      expect(res.body).toHaveProperty('id');
+      expect(res.body).toMatchObject({
+        teacherId: tA.profesorId,
+        studentId: tA.estudianteId,
+        subjectId: tA.subjectId,
+        strengths: { items: ['Participa', 'Entrega tareas'] },
+        improvements: { items: ['Revisar ejercicios'] },
+      });
+      const persisted = await prisma.feedback.findUniqueOrThrow({
+        where: { id: Number(res.body.id) },
+        include: {
+          feedbackStrengths: { orderBy: { orden: 'asc' } },
+          feedbackImprovements: { orderBy: { orden: 'asc' } },
+        },
+      });
+      expect(persisted.feedbackStrengths.map((row) => row.texto)).toEqual([
+        'Participa',
+        'Entrega tareas',
+      ]);
+      expect(persisted.feedbackImprovements.map((row) => row.texto)).toEqual([
+        'Revisar ejercicios',
+      ]);
+      const personal = await request(app!.getHttpServer())
+        .get('/communication/feedback/student/' + tA.estudianteId)
+        .set('Authorization', 'Bearer ' + tA.estudianteToken);
+      expect(personal.status).toBe(200);
+      expect(personal.body.data).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: persisted.id })]),
+      );
+    });
+  });
+
+  describe('Guarded communication diagnostics', () => {
+    it('persists a school message, scopes inbox/sent and permits only recipient to mark it read', async () => {
+      const created = await request(app!.getHttpServer())
+        .post('/communication/messages')
+        .set('Authorization', 'Bearer ' + tA.profesorToken)
+        .send({ recipientId: tA.estudianteId, content: 'Mensaje sintético' });
+      expect(created.status).toBe(201);
+      const messageId = Number(created.body.id);
+      expect(created.body).toMatchObject({
+        senderId: tA.profesorId,
+        recipientId: tA.estudianteId,
+        readAt: null,
+      });
+      const list = (name: string, token: string) =>
+        request(app!.getHttpServer())
+          .get('/communication/messages/' + name)
+          .set('Authorization', 'Bearer ' + token);
+      const inbox = await list('inbox', tA.estudianteToken);
+      const sent = await list('sent', tA.profesorToken);
+      const foreign = await list('inbox', tB.estudianteToken);
+      expect(inbox.status).toBe(200);
+      expect(sent.status).toBe(200);
+      expect(foreign.status).toBe(200);
+      expect(inbox.body.data).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: messageId })]),
+      );
+      expect(sent.body.data).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: messageId })]),
+      );
+      expect(foreign.body.data).toEqual([]);
+      const read = (token: string) =>
+        request(app!.getHttpServer())
+          .post('/communication/messages/read')
+          .set('Authorization', 'Bearer ' + token)
+          .send({ messageId });
+      expect((await read(tA.profesorToken)).status).toBe(403);
+      expect((await read(tB.estudianteToken)).status).toBe(403);
+      expect(
+        await prisma.message.findUnique({ where: { id: messageId } }),
+      ).toMatchObject({ readAt: null });
+      expect((await read(tA.estudianteToken)).status).toBe(201);
+      expect(
+        (await prisma.message.findUniqueOrThrow({ where: { id: messageId } }))
+          .readAt,
+      ).toBeInstanceOf(Date);
+      expect(
+        await prisma.notification.count({
+          where: { userId: tA.estudianteId, type: 'MESSAGE' },
+        }),
+      ).toBe(1);
+    });
+
+    it('only school Secretaría creates a notice and only its recipient reads it', async () => {
+      const create = (token: string, userId: number) =>
+        request(app!.getHttpServer())
+          .post('/communication/notifications')
+          .set('Authorization', 'Bearer ' + token)
+          .send({
+            userId,
+            title: 'Aviso sintético',
+            body: 'Prueba local',
+            type: 'GENERAL',
+          });
+      expect((await create(tA.profesorToken, tA.estudianteId)).status).toBe(
+        403,
+      );
+      expect((await create(tA.secretariaToken, tB.estudianteId)).status).toBe(
+        403,
+      );
+      const created = await create(tA.secretariaToken, tA.estudianteId);
+      expect(created.status).toBe(201);
+      const notificationId = Number(created.body.id);
+      expect(created.body).toMatchObject({
+        userId: tA.estudianteId,
+        readAt: null,
+      });
+      const list = (token: string) =>
+        request(app!.getHttpServer())
+          .get('/communication/notifications')
+          .set('Authorization', 'Bearer ' + token);
+      const own = await list(tA.estudianteToken);
+      const foreign = await list(tB.estudianteToken);
+      expect(own.status).toBe(200);
+      expect(foreign.status).toBe(200);
+      expect(own.body.data).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: notificationId }),
+        ]),
+      );
+      expect(foreign.body.data).toEqual([]);
+      const read = (token: string) =>
+        request(app!.getHttpServer())
+          .post('/communication/notifications/read')
+          .set('Authorization', 'Bearer ' + token)
+          .send({ notificationId });
+      expect((await read(tA.secretariaToken)).status).toBe(403);
+      expect((await read(tB.estudianteToken)).status).toBe(403);
+      expect(
+        await prisma.notification.findUnique({ where: { id: notificationId } }),
+      ).toMatchObject({ readAt: null });
+      expect((await read(tA.estudianteToken)).status).toBe(201);
+      expect(
+        (
+          await prisma.notification.findUniqueOrThrow({
+            where: { id: notificationId },
+          })
+        ).readAt,
+      ).toBeInstanceOf(Date);
     });
   });
 

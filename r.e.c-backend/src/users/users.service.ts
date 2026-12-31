@@ -33,6 +33,7 @@ import {
   revokeUserCredentials,
 } from '../auth/user-security-lock';
 import { matchesAuthVersion } from '../auth/institution-auth-version';
+import { hasValidRoleInstitution } from '../auth/role-institution.util';
 import {
   assertNewPassword,
   verifyPassword,
@@ -76,7 +77,7 @@ export class UsersService extends TenantScopedService {
   }
 
   private assertRoleSchool(role: UserRole, institutionId: number | null) {
-    if ((role === UserRole.SUPER_ADMIN) !== (institutionId === null))
+    if (!hasValidRoleInstitution(role, institutionId))
       throw new BadRequestException(
         'SUPER_ADMIN es global; los demás roles requieren una institución',
       );

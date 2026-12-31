@@ -131,6 +131,49 @@ describe('AccessIdentityService', () => {
     );
   });
 
+  it('rejects invalid role/school pairs in both single and batched checks', async () => {
+    const linkedPlatform = { ...actor, role: UserRole.SUPER_ADMIN };
+    const detachedTeacher = { ...actor, userId: 2, institutionId: null };
+    const globalPlatform = {
+      ...actor,
+      userId: 3,
+      role: UserRole.SUPER_ADMIN,
+      institutionId: null,
+    };
+    const rows = [
+      { ...user, role: UserRole.SUPER_ADMIN },
+      { ...user, id: 2, institutionId: null, institution: null },
+      {
+        ...user,
+        id: 3,
+        role: UserRole.SUPER_ADMIN,
+        institutionId: null,
+        institution: null,
+      },
+    ];
+    prisma.user.findUnique
+      .mockResolvedValueOnce(rows[0])
+      .mockResolvedValueOnce(rows[1])
+      .mockResolvedValueOnce(rows[2]);
+    await expect(service.assertCurrent(linkedPlatform)).rejects.toThrow(
+      UnauthorizedException,
+    );
+    await expect(service.assertCurrent(detachedTeacher)).rejects.toThrow(
+      UnauthorizedException,
+    );
+    await expect(
+      service.assertCurrent(globalPlatform),
+    ).resolves.toBeUndefined();
+    prisma.user.findMany.mockResolvedValue(rows);
+    expect(
+      await service.currentIdentities([
+        linkedPlatform,
+        detachedTeacher,
+        globalPlatform,
+      ]),
+    ).toEqual(new Set([globalPlatform]));
+  });
+
   it('bounds family queries to 500 even with many devices of a single user', async () => {
     const actors = Array.from({ length: 501 }, (_, i) => ({
       ...actor,

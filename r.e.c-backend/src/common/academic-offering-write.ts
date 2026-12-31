@@ -6,6 +6,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { assertGlobalPlatformIdentity } from '../auth/platform-admin-lock';
 import { lockUserSecurity } from '../auth/user-security-lock';
 import { matchesAuthVersion } from '../auth/institution-auth-version';
 import { UserRole } from '../users/dto/user-role.enum';
@@ -67,6 +68,7 @@ export async function lockAcademicAssignmentManager(
 ) {
   if (actor.role !== UserRole.SECRETARIA && actor.role !== UserRole.SUPER_ADMIN)
     throw new ForbiddenException('No autorizado para gestionar asignaciones');
+  if (actor.role === UserRole.SUPER_ADMIN) assertGlobalPlatformIdentity(actor);
   if (
     actor.role !== UserRole.SUPER_ADMIN &&
     resolveInstitutionId(actor) !== school
@@ -87,6 +89,7 @@ async function lockAcademicActor(
   if (
     !staff ||
     staff.deletedAt ||
+    staff.mustChangePassword ||
     staff.role !== actor.role ||
     staff.institutionId !==
       (actor.role === UserRole.SUPER_ADMIN

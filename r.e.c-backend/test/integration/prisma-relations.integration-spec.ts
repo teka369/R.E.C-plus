@@ -180,6 +180,64 @@ describe('Prisma Integration - relations, constraints, cascades, transactions', 
     expect(after).toBe(1);
   });
 
+  it('rejects duplicate enrollment, curriculum and teaching relations in PostgreSQL', async () => {
+    const ctx = await seedAcademicContext();
+    const teacher = await prisma.user.create({
+      data: {
+        institutionId: ctx.institution.id,
+        nombres: 'Docente',
+        apellidos: 'Sintético',
+        email: 'unique-teacher@test.edu',
+        password: '$2a$10$abcdefghijklmnopqrstuv',
+        role: 'PROFESOR',
+      },
+    });
+    const enrollment = {
+      studentId: ctx.student.id,
+      groupId: ctx.group.id,
+      academicPeriodId: ctx.period.id,
+    };
+    const curriculum = {
+      groupId: ctx.group.id,
+      subjectId: ctx.subject.id,
+      academicPeriodId: ctx.period.id,
+    };
+    const assignment = {
+      teacherId: teacher.id,
+      groupId: ctx.group.id,
+      subjectId: ctx.subject.id,
+    };
+    await prisma.studentGroup.create({ data: enrollment });
+    await prisma.groupSubject.create({ data: curriculum });
+    await prisma.teacherAssignment.create({ data: assignment });
+    const offering = await prisma.academicOffering.create({
+      data: curriculum,
+    });
+    const canonical = {
+      teacherId: teacher.id,
+      academicOfferingId: offering.id,
+    };
+    await prisma.teacherOfferingAssignment.create({ data: canonical });
+    await expect(
+      prisma.studentGroup.create({ data: enrollment }),
+    ).rejects.toHaveProperty('code', 'P2002');
+    await expect(
+      prisma.groupSubject.create({ data: curriculum }),
+    ).rejects.toHaveProperty('code', 'P2002');
+    await expect(
+      prisma.teacherAssignment.create({ data: assignment }),
+    ).rejects.toHaveProperty('code', 'P2002');
+    await expect(
+      prisma.teacherOfferingAssignment.create({ data: canonical }),
+    ).rejects.toHaveProperty('code', 'P2002');
+    expect(await prisma.studentGroup.count({ where: enrollment })).toBe(1);
+    expect(await prisma.groupSubject.count({ where: curriculum })).toBe(1);
+    expect(await prisma.teacherAssignment.count({ where: assignment })).toBe(1);
+    expect(
+      await prisma.teacherOfferingAssignment.count({ where: canonical }),
+    ).toBe(1);
+  });
+
   it('hace rollback completo en transaccion fallida', async () => {
     const institution = await prisma.institution.create({
       data: {

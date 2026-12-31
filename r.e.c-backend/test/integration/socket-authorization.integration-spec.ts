@@ -257,6 +257,39 @@ describe('Socket.IO authorization (real transport)', () => {
     expect((await open(first.body.access_token)).accepted).toBe(false);
   });
 
+  it('rejects matching legacy JWTs for invalid role/school identities', async () => {
+    const f = await fixture();
+    const admin = await login(f.admin.email);
+    expect((await open(admin)).accepted).toBe(true);
+    await prisma.user.update({
+      where: { id: f.admin.id },
+      data: { institutionId: f.school.id },
+    });
+    await prisma.user.update({
+      where: { id: f.teacher.id },
+      data: { institutionId: null },
+    });
+    const jwt = app.get(JwtService);
+    for (const [account, scope] of [
+      [f.admin, f.school.id],
+      [f.teacher, null],
+    ] as const) {
+      const token = await jwt.signAsync(
+        {
+          sub: account.id,
+          role: account.role,
+          email: account.email,
+          institutionId: scope,
+          userAuthVersion: account.authVersion,
+          institutionAuthVersion: scope ? f.school.authVersion : undefined,
+        },
+        { issuer: process.env.JWT_ISSUER, audience: process.env.JWT_AUDIENCE },
+      );
+      expect((await open(token)).accepted).toBe(false);
+    }
+    expect((await open(await login(f.secretary.email))).accepted).toBe(true);
+  });
+
   it('rejects signed tokens with wrong issuer or audience', async () => {
     const f = await fixture();
     const jwt = app.get(JwtService);
