@@ -22,6 +22,10 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import {
+  CreateAcademicPeriodDto,
+  UpdateAcademicPeriodDto,
+} from '../common/dto/academic-period.dto';
 import { AcademicService } from './academic.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
@@ -432,15 +436,7 @@ export class AcademicController {
   @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
   @Post('periods')
   createAcademicPeriod(
-    @Body()
-    dto: {
-      nombre: string;
-      codigo: string;
-      tipo?: 'TERM' | 'RECOVERY' | 'INTERSESSION';
-      fechaInicio: string;
-      fechaFin: string;
-      fechaCierre?: string;
-    },
+    @Body() dto: CreateAcademicPeriodDto,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.academic.createAcademicPeriod(req.user, dto);
@@ -451,15 +447,7 @@ export class AcademicController {
   @Put('periods/:id')
   updateAcademicPeriod(
     @Param('id', ParseIntPipe) id: number,
-    @Body()
-    dto: {
-      nombre?: string;
-      codigo?: string;
-      tipo?: 'TERM' | 'RECOVERY' | 'INTERSESSION';
-      fechaInicio?: string;
-      fechaFin?: string;
-      fechaCierre?: string;
-    },
+    @Body() dto: UpdateAcademicPeriodDto,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.academic.updateAcademicPeriod(req.user, id, dto);

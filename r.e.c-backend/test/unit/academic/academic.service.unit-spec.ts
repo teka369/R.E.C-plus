@@ -77,6 +77,7 @@ describe('AcademicService (unit)', () => {
     },
     academicPeriod: {
       create: jest.fn(),
+      findUnique: jest.fn(),
       findMany: jest.fn(),
       findFirst: jest.fn(),
       count: jest.fn(),
@@ -1104,7 +1105,9 @@ describe('AcademicService (unit)', () => {
   // ─── Períodos Académicos ──────────────────────────────────────────────
 
   describe('createAcademicPeriod', () => {
+    beforeEach(mockPeriodTransaction);
     it('crea un período académico en estado DRAFT', async () => {
+      prisma.academicPeriod.findUnique.mockResolvedValue(null);
       prisma.academicPeriod.create.mockResolvedValue({
         id: 1,
         nombre: '2026-1',
@@ -1227,6 +1230,8 @@ describe('AcademicService (unit)', () => {
         id: 2,
         institutionId: 100,
         estado: 'DRAFT',
+        fechaInicio: new Date('2026-01-15'),
+        fechaFin: new Date('2026-06-15'),
       });
       prisma.academicPeriod.updateManyAndReturn.mockResolvedValue([]);
       prisma.academicPeriod.update.mockResolvedValue({
@@ -1682,10 +1687,14 @@ describe('AcademicService (unit)', () => {
   // ─── updateAcademicPeriod ─────────────────────────────────────────────
 
   describe('updateAcademicPeriod', () => {
+    beforeEach(mockPeriodTransaction);
     it('actualiza campos del período', async () => {
       prisma.academicPeriod.findFirst.mockResolvedValue({
         id: 1,
+        institutionId: 100,
         nombre: '2026-1',
+        fechaInicio: new Date('2026-01-15'),
+        fechaFin: new Date('2026-06-15'),
       });
       prisma.academicPeriod.update.mockResolvedValue({
         id: 1,

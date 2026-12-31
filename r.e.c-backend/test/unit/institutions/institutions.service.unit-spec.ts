@@ -309,6 +309,8 @@ describe('InstitutionsService (unit)', () => {
       prisma.academicPeriod.findFirst.mockResolvedValue({
         id: 2,
         institutionId: 1,
+        fechaInicio: new Date('2026-01-15'),
+        fechaFin: new Date('2026-06-15'),
       });
       prisma.academicPeriod.update.mockResolvedValue({
         id: 2,
@@ -339,6 +341,8 @@ describe('InstitutionsService (unit)', () => {
       prisma.academicPeriod.findFirst.mockResolvedValue({
         id: 2,
         institutionId: 1,
+        fechaInicio: new Date('2026-01-15'),
+        fechaFin: new Date('2026-06-15'),
       });
       prisma.academicPeriod.update.mockResolvedValue({
         id: 2,

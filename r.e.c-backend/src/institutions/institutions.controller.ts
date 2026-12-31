@@ -21,6 +21,10 @@ import { CreateInstitutionDto } from './dto/create-institution.dto';
 import { UpdateInstitutionDto } from './dto/update-institution.dto';
 import { ProvisionInstitutionDto } from './dto/provision-institution.dto';
 import { DeleteInstitutionDto } from './dto/delete-institution.dto';
+import {
+  CreateInstitutionPeriodDto,
+  UpdateInstitutionPeriodDto,
+} from '../common/dto/academic-period.dto';
 import { PaginationQuery } from '../common/dto/pagination.dto';
 
 @Controller('institutions')
@@ -86,14 +90,7 @@ export class InstitutionsController {
   createPeriod(
     @Req() req: { user: Actor },
     @Param('id') id: string,
-    @Body()
-    dto: {
-      nombre: string;
-      codigo: string;
-      tipo?: string;
-      fechaInicio: string;
-      fechaFin: string;
-    },
+    @Body() dto: CreateInstitutionPeriodDto,
   ) {
     return this.institutions.createPeriodByPublicId(req.user, id, dto);
   }
@@ -118,18 +115,17 @@ export class InstitutionsController {
 
   @Patch(':id/periods/:periodId')
   updatePeriod(
+    @Req() req: { user: Actor },
     @Param('id') id: string,
     @Param('periodId', ParseIntPipe) periodId: number,
-    @Body()
-    dto: {
-      nombre?: string;
-      codigo?: string;
-      tipo?: string;
-      fechaInicio?: string;
-      fechaFin?: string;
-    },
+    @Body() dto: UpdateInstitutionPeriodDto,
   ) {
-    return this.institutions.updatePeriodByPublicId(id, periodId, dto);
+    return this.institutions.updatePeriodByPublicId(
+      req.user,
+      id,
+      periodId,
+      dto,
+    );
   }
 
   @Delete(':id/periods/:periodId')

@@ -1,9 +1,24 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
-import { AcademicPeriod, AcademicPeriodStatus, Prisma } from '@prisma/client';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  AcademicPeriod,
+  AcademicPeriodStatus,
+  AcademicPeriodType,
+  Prisma,
+} from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { lockAcademicAssignmentManager } from './academic-offering-write';
 import { provisionPeriodCurriculum } from './academic-period-curriculum';
 import { Actor } from './tenant';
+import { isISO8601 } from 'class-validator';
+import {
+  CreateAcademicPeriodDto,
+  UpdateAcademicPeriodDto,
+  periodDatePattern,
+} from './dto/academic-period.dto';
 
 /**
  * Serialize active-period transitions for one school across API instances.
@@ -31,6 +46,8 @@ const periodSnapshot = (period: AcademicPeriod): Prisma.InputJsonObject => ({
   nombre: period.nombre,
   tipo: period.tipo,
   estado: period.estado,
+  fechaInicio: period.fechaInicio?.toISOString() ?? null,
+  fechaFin: period.fechaFin?.toISOString() ?? null,
   fechaCierre: period.fechaCierre?.toISOString() ?? null,
 });
 
@@ -76,6 +93,171 @@ export async function closeOtherActivePeriods(
     });
 }
 
+function parsePeriodDate(value: string, label: string): Date {
+  if (
+    typeof value !== 'string' ||
+    !periodDatePattern.test(value) ||
+    !isISO8601(value, { strict: true, strictSeparator: true })
+  ) {
+    throw new BadRequestException(
+      `${label}: usa una fecha válida (AAAA-MM-DD o ISO con zona horaria).`,
+    );
+  }
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime()))
+    throw new BadRequestException(`${label}: fecha inválida.`);
+  return date;
+}
+
+export function assertPeriodRange(start: Date, end: Date) {
+  if (
+    !Number.isFinite(start?.getTime()) ||
+    !Number.isFinite(end?.getTime()) ||
+    start > end
+  )
+    throw new BadRequestException(
+      'La fecha de fin no puede ser anterior a la fecha de inicio.',
+    );
+}
+
+function validLabel(value: string, label: string, max: number) {
+  if (
+    typeof value !== 'string' ||
+    !value.trim() ||
+    [...value.trim()].length > max
+  )
+    throw new BadRequestException(
+      `${label}: debe tener entre 1 y ${max} caracteres.`,
+    );
+  return value.trim();
+}
+
+function validType(value: AcademicPeriodType) {
+  if (!Object.values(AcademicPeriodType).includes(value))
+    throw new BadRequestException('Tipo de período no válido.');
+  return value;
+}
+
+async function assertUniqueCode(
+  tx: Prisma.TransactionClient,
+  school: number,
+  codigo: string,
+  except?: number,
+) {
+  const existing = await tx.academicPeriod.findUnique({
+    where: { institutionId_codigo: { institutionId: school, codigo } },
+    select: { id: true },
+  });
+  if (existing && existing.id !== except)
+    throw new BadRequestException(
+      `Ya existe un período con código "${codigo}" en esta institución.`,
+    );
+}
+
+/** Both creation routes share validation, authorization, locks and audit.
+ * The public platform action intentionally activates; school creation stays DRAFT. */
+export async function createInstitutionPeriodRecord(
+  prisma: PrismaService,
+  actor: Actor,
+  school: number,
+  dto: CreateAcademicPeriodDto,
+  active: boolean,
+) {
+  const nombre = validLabel(dto.nombre, 'Nombre del período', 120);
+  const codigo = validLabel(dto.codigo, 'Código del período', 60);
+  const tipo = validType(
+    dto.tipo === undefined ? AcademicPeriodType.TERM : dto.tipo,
+  );
+  const fechaInicio = parsePeriodDate(dto.fechaInicio, 'Fecha de inicio');
+  const fechaFin = parsePeriodDate(dto.fechaFin, 'Fecha de fin');
+  assertPeriodRange(fechaInicio, fechaFin);
+  const fechaCierre =
+    dto.fechaCierre == null
+      ? null
+      : parsePeriodDate(dto.fechaCierre, 'Fecha de cierre');
+  return withInstitutionPeriodLock(prisma, actor, school, async (tx) => {
+    await assertUniqueCode(tx, school, codigo);
+    if (active) await closeOtherActivePeriods(tx, actor, school);
+    const period = await tx.academicPeriod.create({
+      data: {
+        institutionId: school,
+        nombre,
+        codigo,
+        tipo,
+        fechaInicio,
+        fechaFin,
+        fechaCierre: active ? null : fechaCierre,
+        estado: active
+          ? AcademicPeriodStatus.ACTIVE
+          : AcademicPeriodStatus.DRAFT,
+      },
+    });
+    if (active) await provisionPeriodCurriculum(tx, actor, school, period.id);
+    await tx.auditLog.create({
+      data: periodAudit(actor, school, period, 'CREATE', null),
+    });
+    return period;
+  });
+}
+
+export async function updateInstitutionPeriodRecord(
+  prisma: PrismaService,
+  actor: Actor,
+  school: number,
+  periodId: number,
+  dto: UpdateAcademicPeriodDto,
+) {
+  return withInstitutionPeriodLock(prisma, actor, school, async (tx) => {
+    const period = await tx.academicPeriod.findFirst({
+      where: { id: periodId, institutionId: school },
+    });
+    if (!period) throw new NotFoundException('Período académico no encontrado');
+    const data: Prisma.AcademicPeriodUpdateInput = {};
+    if (dto.nombre !== undefined)
+      data.nombre = validLabel(dto.nombre, 'Nombre del período', 120);
+    if (dto.codigo !== undefined) {
+      const codigo = validLabel(dto.codigo, 'Código del período', 60);
+      await assertUniqueCode(tx, school, codigo, period.id);
+      data.codigo = codigo;
+    }
+    if (dto.tipo !== undefined) data.tipo = validType(dto.tipo);
+    const start =
+      dto.fechaInicio === undefined
+        ? period.fechaInicio
+        : parsePeriodDate(dto.fechaInicio, 'Fecha de inicio');
+    const end =
+      dto.fechaFin === undefined
+        ? period.fechaFin
+        : parsePeriodDate(dto.fechaFin, 'Fecha de fin');
+    assertPeriodRange(start, end);
+    if (dto.fechaInicio !== undefined) data.fechaInicio = start;
+    if (dto.fechaFin !== undefined) data.fechaFin = end;
+    if (dto.fechaCierre !== undefined)
+      data.fechaCierre =
+        dto.fechaCierre === null
+          ? null
+          : parsePeriodDate(dto.fechaCierre, 'Fecha de cierre');
+    if (Object.keys(data).length === 0)
+      throw new BadRequestException(
+        'Indica al menos un campo para actualizar el período.',
+      );
+    const updated = await tx.academicPeriod.update({
+      where: { id: periodId, institutionId: school },
+      data,
+    });
+    await tx.auditLog.create({
+      data: periodAudit(
+        actor,
+        school,
+        updated,
+        'UPDATE',
+        periodSnapshot(period),
+      ),
+    });
+    return updated;
+  });
+}
+
 /** The caller must establish the authorized institution before calling. */
 export async function activateInstitutionPeriod(
   prisma: PrismaService,
@@ -89,6 +271,7 @@ export async function activateInstitutionPeriod(
     });
     if (!period) throw new NotFoundException('Período académico no encontrado');
 
+    assertPeriodRange(period.fechaInicio, period.fechaFin);
     await closeOtherActivePeriods(tx, actor, institutionId, periodId);
     const active =
       period.estado === AcademicPeriodStatus.ACTIVE &&
