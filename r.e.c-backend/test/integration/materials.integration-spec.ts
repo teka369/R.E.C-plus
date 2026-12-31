@@ -171,6 +171,54 @@ describe('Materials integration', () => {
     await app?.close();
   });
 
+  it('group information writes require the school’s current director', async () => {
+    const a = tenantA;
+    const b = tenantB;
+    const path = `/materials/groups/${a.group.id}/info`;
+    const write = (token: string, summary: string) =>
+      request(app!.getHttpServer())
+        .put(path)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ summary, highlights: ['Avance del grupo'] });
+
+    // A teacher with a subject assignment is not necessarily the director.
+    expect((await write(a.profesorToken, 'Sin dirección')).status).toBe(403);
+    expect((await write(b.profesorToken, 'Otro colegio')).status).toBe(404);
+    expect((await write(a.estudianteToken, 'Estudiante')).status).toBe(403);
+    expect(
+      await prisma.groupInfo.findUnique({ where: { groupId: a.group.id } }),
+    ).toBeNull();
+
+    // Fixture: the director has already been assigned by Secretaría.
+    await prisma.group.update({
+      where: { id: a.group.id },
+      data: { directorId: a.profesor.id },
+    });
+    const saved = await write(a.profesorToken, 'Resumen verificado');
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({
+      groupId: a.group.id,
+      summary: 'Resumen verificado',
+      highlights: ['Avance del grupo'],
+    });
+    expect((await write(b.profesorToken, 'Sobrescritura')).status).toBe(404);
+    await prisma.group.update({
+      where: { id: a.group.id },
+      data: { directorId: null },
+    });
+    expect((await write(a.profesorToken, 'Director anterior')).status).toBe(
+      403,
+    );
+    expect(
+      await prisma.groupInfo.findUnique({ where: { groupId: a.group.id } }),
+    ).toMatchObject({
+      summary: 'Resumen verificado',
+    });
+    expect(
+      await prisma.groupInfo.findUnique({ where: { groupId: b.group.id } }),
+    ).toBeNull();
+  });
+
   it('P0 dashboard counts all scoped materials and temarios, grade visibility and no enrollment without sending content', async () => {
     const a = tenantA,
       b = tenantB;

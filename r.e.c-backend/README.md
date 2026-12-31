@@ -151,6 +151,35 @@ Las suites comprueban fechas, autorización, aislamiento entre colegios,
 activación concurrente y rollback, materialización de ofertas y docentes,
 conservación de notas e historial. No ejecutarlas contra producción.
 
+### Entradas históricas de matrícula, dirección, currículo y notas
+
+`assign-student-to-group.js`, `assign-director-and-groupinfo.js`,
+`create-subjects-and-assign.js` y `find-teacher.js` ya no consultan ni
+crean usuarios, asignaciones o métricas. Terminan con código 1 sin abrir
+una conexión; las versiones anteriores buscaban registros sin colegio,
+usaban IDs prefijados o creaban cuentas con contraseñas de ejemplo.
+
+Usa la aplicación autenticada: Secretaría gestiona matrícula
+(`POST /academic/students/assign-group`), dirección
+(`PUT /academic/groups/:groupId/director`), materias
+(`POST /academic/subjects`, `POST /academic/group-subjects`) y usuarios
+(`POST /users`). Solo el director actualiza los datos del grupo
+(`PUT /materials/groups/:groupId/info`); nunca inventar métricas.
+Para altas locales sintéticas, se conserva la herramienta protegida
+descrita en semillas de usuarios.
+
+`backfill-academic-v2.ts` también está retirado: antes recorría todos los
+colegios, asignaba políticas por defecto y reclasificaba definitivas según
+un promedio simple, sin considerar la ponderación o la procedencia de
+la decisión académica. No existe reemplazo automático. Mantener los
+registros sin cambios hasta revisar la evidencia y el SIEE de cada colegio;
+las ediciones vigentes deben usar las operaciones autorizadas con sus
+reglas. No ejecutar la versión antigua, ni siquiera como prueba.
+
+Las suites desechables `academic`, `security-fixes`, `materials`,
+`users` y `local-account-seed` cubren los flujos vigentes y los límites
+de autorización; no certifican ni ejecutan reparaciones de notas históricas.
+
 ### E2E backend
 
 Usa otra base desechable local `recedu_e2e` y el flujo protegido descrito en [Pruebas](../docs/quality/pruebas.md). Las guardias verifican tanto las URLs como el destino PostgreSQL real.

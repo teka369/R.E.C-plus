@@ -14,6 +14,13 @@ const paths = Object.freeze({
   'seed-active-period-miranda':
     'period-integrity.integration-spec.ts academic.integration-spec.ts',
   'fix-ta-missing-offering': 'academic.integration-spec.ts',
+  'assign-student-to-group':
+    'academic.integration-spec.ts security-fixes.integration-spec.ts',
+  'assign-director-and-groupinfo':
+    'security-fixes.integration-spec.ts materials.integration-spec.ts',
+  'create-subjects-and-assign': 'academic.integration-spec.ts',
+  'find-teacher':
+    'users.integration-spec.ts local-account-seed.integration-spec.ts',
 });
 
 const alternatives = Object.freeze({
@@ -21,6 +28,14 @@ const alternatives = Object.freeze({
     'Para un período real, use Secretaría: crear y activar el período del colegio mediante la aplicación autenticada. No reasigne historial sin evidencia.',
   'seed-active-period-miranda':
     'Para un período real, use Secretaría: crear y activar el período del colegio mediante la aplicación autenticada. No reasigne historial sin evidencia.',
+  'assign-student-to-group':
+    'Use Secretaría: matrícula del estudiante en el grupo y período vigentes del colegio mediante la aplicación autenticada.',
+  'assign-director-and-groupinfo':
+    'Use Secretaría para asignar director; el director actualiza la información de su grupo mediante la aplicación autenticada. No invente métricas.',
+  'create-subjects-and-assign':
+    'Use Secretaría para crear materias y asociarlas al grupo del colegio mediante la aplicación autenticada.',
+  'find-teacher':
+    'Use el directorio de Secretaría mediante la aplicación autenticada. Para usuarios sintéticos locales, use seed:json o create-teacher.js con las guardias del README.',
   'fix-ta-missing-offering':
     'Para una asignación vigente, use Secretaría: configure la materia del grupo y la asignación docente desde la aplicación autenticada. Las relaciones históricas requieren revisión específica.',
 });
