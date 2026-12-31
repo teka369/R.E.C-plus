@@ -42,6 +42,7 @@ describe('Local-only legacy account CLI preflight', () => {
       'PGSERVICEFILE',
       'PGSYSCONFDIR',
       'PGOPTIONS',
+      'REC_TEST_POSTGRES_CONTAINER_ID',
     ])
       delete env[key];
     const result = spawnSync(
@@ -74,6 +75,16 @@ describe('Local-only legacy account CLI preflight', () => {
       expect(run([valid], override)).toContain('bases locales');
     },
   );
+
+  it('rejects a spoofed CI service identity outside the verified CI runner', () => {
+    expect(
+      run([valid], {
+        REC_TEST_POSTGRES_CONTAINER_ID: 'a'.repeat(64),
+        GITHUB_ACTIONS: 'false',
+        CI: 'false',
+      }),
+    ).toContain('verificar el servicio PostgreSQL');
+  });
 
   it.each(['', '0', '-1', '1.5', '1e2'])(
     'requires a positive explicit school ID (%s)',

@@ -35,7 +35,9 @@ existen las operaciones autenticadas de Secretaría y de aprovisionamiento.
 
 - Configura `DATABASE_URL` para PostgreSQL local (`rec_db`, `recedu_test` o
   `recedu_e2e`); en QA se exige además `E2E_DATABASE=1` y una base desechable. Se
-  comprueba la conexión efectiva, no solo el texto de la URL.
+  comprueba la conexión efectiva, no solo el texto de la URL. En GitHub CI
+  solo se admite la IP del contenedor PostgreSQL desechable identificado y
+  verificado por el guard oficial del repositorio.
 - Define `INSTITUTION_ID` explícitamente. Debe ser un colegio local activo,
   existente y no archivado; nunca se elige automáticamente el primero.
 - `seed:json` exige la ruta explícita de un JSON sintético de 1–200 objetos con

@@ -6,6 +6,14 @@ const bcrypt = require('bcryptjs');
 const { isEmail } = require('class-validator');
 const { createPrismaClient } = require('./create-prisma-client');
 const { assertExactPassword } = require('./password-policy');
+// CI fixtures use the same verified service-container network identity as
+// the existing PostgreSQL integration/E2E safety guard; no private-IP allowlist.
+const {
+  withCiPostgresService,
+} = require('../test/helpers/ci-postgres-service.ts');
+const {
+  assertConnectedDatabaseTarget,
+} = require('../test/helpers/disposable-database.ts');
 
 const ROLES = new Set(['SECRETARIA', 'PROFESOR', 'ESTUDIANTE']);
 const TARGETS = new Set(['rec_db', 'recedu_test', 'recedu_e2e']);
@@ -56,24 +64,37 @@ function readLocalTarget(env) {
       'Define INSTITUTION_ID explícitamente con el ID del colegio local.',
     );
   }
-  return {
+  const target = {
     connectionString: url.toString(),
+    host: url.hostname.replace(/^\[|\]$/g, ''),
     database,
+    schema: 'public',
     port: Number(url.port || 5432),
     institutionId: id,
   };
+  if (env.REC_TEST_POSTGRES_CONTAINER_ID) {
+    if (database === 'rec_db' || env.NODE_ENV !== 'test') {
+      throw new SeedError(
+        'La identidad Docker solo se verifica para QA desechable.',
+      );
+    }
+    try {
+      return withCiPostgresService(target, env);
+    } catch {
+      throw new SeedError(
+        'No se pudo verificar el servicio PostgreSQL desechable de CI.',
+      );
+    }
+  }
+  return target;
 }
 
 async function assertConnection(client, target) {
   const [actual] = await client.$queryRaw`SELECT current_database() AS database,
     host(inet_server_addr()) AS host, inet_server_port() AS port, current_schema() AS schema`;
-  if (
-    !actual ||
-    actual.database !== target.database ||
-    !['127.0.0.1', '::1'].includes(actual.host) ||
-    actual.port !== target.port ||
-    actual.schema !== 'public'
-  ) {
+  try {
+    assertConnectedDatabaseTarget(target, actual);
+  } catch {
     throw new SeedError(
       'La conexión PostgreSQL real no coincide con el destino local autorizado.',
     );
