@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { UserRole } from '../users/dto/user-role.enum';
 import { matchesAuthVersion } from './institution-auth-version';
 import { isSessionFamilyId } from './session-family.util';
+import { hasValidRoleInstitution } from './role-institution.util';
 
 export type AccessIdentity = {
   userId: number;
@@ -33,6 +34,7 @@ function isCurrent(identity: AccessIdentity, user?: CurrentUser | null) {
       isSessionFamilyId(identity.sessionFamilyId)) &&
     user &&
     !user.deletedAt &&
+    hasValidRoleInstitution(user.role, user.institutionId) &&
     user.id === identity.userId &&
     matchesAuthVersion(user.authVersion, identity.userAuthVersion) &&
     String(user.role) === String(identity.role) &&

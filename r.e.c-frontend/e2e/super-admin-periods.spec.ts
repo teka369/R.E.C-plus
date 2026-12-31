@@ -36,6 +36,16 @@ test('P0 superadmin: configura período desde móvil, recupera errores y habilit
   const old = panel.getByRole('listitem').filter({hasText:fixture.rollover.oldPeriod});
   await expect(old.getByText('Activo',{exact:true})).toBeVisible();
   await expect(old.getByRole('button',{name:'Eliminar borrador'})).toHaveCount(0);
+  // Editing an existing period from the mobile panel uses the validated route.
+  await old.getByRole('button',{name:'Editar'}).click();
+  const editor=old.locator('form');
+  await editor.getByLabel('Fecha de fin').fill('2027-03-30');
+  const saved=page.waitForResponse(r=>r.request().method()==='PATCH'&&/\/institutions\/[^/]+\/periods\/\d+$/.test(new URL(r.url()).pathname));
+  await editor.getByRole('button',{name:'Guardar cambios'}).click();
+  expect((await saved).status()).toBe(200);
+  await expect(panel.getByRole('status').filter({hasText:'Período actualizado'})).toBeVisible();
+  await expect(old.getByText(/30\/0?3\/2027/)).toBeVisible();
+
 
   await panel.getByLabel('Nombre del período').fill('Rollover nuevo E2E');
   await panel.getByLabel('Código',{exact:true}).fill('ROLL-NEW');

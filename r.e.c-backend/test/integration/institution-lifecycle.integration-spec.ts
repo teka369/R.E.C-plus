@@ -1,5 +1,6 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { JwtService } from '@nestjs/jwt';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../../src/app.module';
@@ -217,7 +218,7 @@ describe('Platform institution lifecycle', () => {
       ).toBe(400);
     }
     // Historic malformed linked platform identities cannot perform lifecycle
-    // operations, even if their JWT was issued by the login service.
+    // operations: neither a new login nor a previously issued malformed JWT.
     const linkedAdmin = await prisma.user.create({
       data: {
         institutionId: other.id,
@@ -228,15 +229,35 @@ describe('Platform institution lifecycle', () => {
         role: 'SUPER_ADMIN',
       },
     });
-    const linkedToken = await login(linkedAdmin.email);
-    expect((await remove(inst, linkedToken)).status).toBe(403);
+    expect(
+      (
+        await request(app.getHttpServer())
+          .post('/auth/login')
+          .send({ email: linkedAdmin.email, password })
+      ).status,
+    ).toBe(401);
+    const linkedToken = await app.get(JwtService).signAsync(
+      {
+        sub: linkedAdmin.id,
+        email: linkedAdmin.email,
+        role: linkedAdmin.role,
+        institutionId: other.id,
+        institutionAuthVersion: other.authVersion,
+        userAuthVersion: linkedAdmin.authVersion,
+      },
+      {
+        issuer: process.env.JWT_ISSUER,
+        audience: process.env.JWT_AUDIENCE,
+      },
+    );
+    expect((await remove(inst, linkedToken)).status).toBe(401);
     expect((await update(inst, { activa: false }, linkedToken)).status).toBe(
-      403,
+      401,
     );
     expect(
       (await update({ publicId: 'no-existe' }, { activa: false }, linkedToken))
         .status,
-    ).toBe(403);
+    ).toBe(401);
     expect((await remove({ ...inst, nombre: 'Incorrecto' })).status).toBe(409);
     expect((await update(inst, { nombre: 'Colegio renombrado' })).status).toBe(
       200,

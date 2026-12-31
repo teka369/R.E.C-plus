@@ -7,11 +7,10 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import {
   activateInstitutionPeriod,
-  closeOtherActivePeriods,
   closeInstitutionPeriod,
   deleteUnusedInstitutionPeriod,
-  periodAudit,
-  withInstitutionPeriodLock,
+  createInstitutionPeriodRecord,
+  updateInstitutionPeriodRecord,
 } from '../common/academic-period-activation';
 import { CreateInstitutionDto } from './dto/create-institution.dto';
 import { UpdateInstitutionDto } from './dto/update-institution.dto';
@@ -28,7 +27,10 @@ import {
 } from '../auth/platform-admin-lock';
 import { assertNewPassword } from '../auth/password-policy.util';
 import { DeleteInstitutionDto } from './dto/delete-institution.dto';
-import { provisionPeriodCurriculum } from '../common/academic-period-curriculum';
+import {
+  CreateInstitutionPeriodDto,
+  UpdateInstitutionPeriodDto,
+} from '../common/dto/academic-period.dto';
 import {
   PaginationQuery,
   paginateParams,
@@ -407,14 +409,9 @@ export class InstitutionsService {
   async createPeriodByPublicId(
     actor: Actor,
     publicId: string,
-    dto: {
-      nombre: string;
-      codigo: string;
-      tipo?: string;
-      fechaInicio: string;
-      fechaFin: string;
-    },
+    dto: CreateInstitutionPeriodDto,
   ) {
+    assertGlobalPlatformIdentity(actor);
     const internalId = await this.resolveInternalId(publicId);
     return this.createPeriod(actor, internalId, dto);
   }
@@ -438,18 +435,14 @@ export class InstitutionsService {
   }
 
   async updatePeriodByPublicId(
+    actor: Actor,
     publicId: string,
     periodId: number,
-    dto: {
-      nombre?: string;
-      codigo?: string;
-      tipo?: string;
-      fechaInicio?: string;
-      fechaFin?: string;
-    },
+    dto: UpdateInstitutionPeriodDto,
   ) {
+    assertGlobalPlatformIdentity(actor);
     const internalId = await this.resolveInternalId(publicId);
-    return this.updatePeriod(internalId, periodId, dto);
+    return this.updatePeriod(actor, internalId, periodId, dto);
   }
 
   async deletePeriodByPublicId(
@@ -478,50 +471,14 @@ export class InstitutionsService {
   async createPeriod(
     actor: Actor,
     institutionId: number,
-    dto: {
-      nombre: string;
-      codigo: string;
-      tipo?: string;
-      fechaInicio: string;
-      fechaFin: string;
-    },
+    dto: CreateInstitutionPeriodDto,
   ) {
-    return withInstitutionPeriodLock(
+    return createInstitutionPeriodRecord(
       this.prisma,
       actor,
       institutionId,
-      async (tx) => {
-        const existing = await tx.academicPeriod.findUnique({
-          where: {
-            institutionId_codigo: { institutionId, codigo: dto.codigo },
-          },
-        });
-        if (existing) {
-          throw new BadRequestException(
-            `Ya existe un periodo con codigo "${dto.codigo}" en esta institucion`,
-          );
-        }
-
-        // The platform action is explicitly "Crear periodo activo".
-        // Closing previous periods and creating the replacement are atomic.
-        await closeOtherActivePeriods(tx, actor, institutionId);
-        const period = await tx.academicPeriod.create({
-          data: {
-            institutionId,
-            nombre: dto.nombre,
-            codigo: dto.codigo,
-            tipo: (dto.tipo ?? 'TERM') as 'TERM' | 'RECOVERY' | 'INTERSESSION',
-            estado: AcademicPeriodStatus.ACTIVE,
-            fechaInicio: new Date(dto.fechaInicio),
-            fechaFin: new Date(dto.fechaFin),
-          },
-        });
-        await provisionPeriodCurriculum(tx, actor, institutionId, period.id);
-        await tx.auditLog.create({
-          data: periodAudit(actor, institutionId, period, 'CREATE', null),
-        });
-        return period;
-      },
+      dto,
+      true,
     );
   }
 
@@ -539,33 +496,18 @@ export class InstitutionsService {
   }
 
   async updatePeriod(
+    actor: Actor,
     institutionId: number,
     periodId: number,
-    dto: {
-      nombre?: string;
-      codigo?: string;
-      tipo?: string;
-      fechaInicio?: string;
-      fechaFin?: string;
-    },
+    dto: UpdateInstitutionPeriodDto,
   ) {
-    const period = await this.prisma.academicPeriod.findFirst({
-      where: { id: periodId, institutionId },
-    });
-    if (!period) throw new NotFoundException('Periodo no encontrado');
-
-    return this.prisma.academicPeriod.update({
-      where: { id: periodId },
-      data: {
-        ...(dto.nombre !== undefined ? { nombre: dto.nombre } : {}),
-        ...(dto.codigo !== undefined ? { codigo: dto.codigo } : {}),
-        ...(dto.tipo !== undefined
-          ? { tipo: dto.tipo as 'TERM' | 'RECOVERY' | 'INTERSESSION' }
-          : {}),
-        ...(dto.fechaInicio ? { fechaInicio: new Date(dto.fechaInicio) } : {}),
-        ...(dto.fechaFin ? { fechaFin: new Date(dto.fechaFin) } : {}),
-      },
-    });
+    return updateInstitutionPeriodRecord(
+      this.prisma,
+      actor,
+      institutionId,
+      periodId,
+      dto,
+    );
   }
 
   async deletePeriod(actor: Actor, institutionId: number, periodId: number) {

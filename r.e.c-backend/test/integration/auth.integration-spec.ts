@@ -158,6 +158,88 @@ describe('Auth integration', () => {
       expect((await me(old.access_token)).status).toBe(401);
     });
 
+    it('P0 identity: linked platform and detached teacher cannot login or refresh legacy sessions', async () => {
+      const { user, institution } = await createAuthTestData();
+      const platformAdmin = await prisma.user.create({
+        data: {
+          nombres: 'Super',
+          apellidos: 'Admin',
+          email: 'invalid-scope-platform@test.edu',
+          password: HASHED_PASSWORD,
+          role: 'SUPER_ADMIN',
+        },
+      });
+      const platformTokens = await login(platformAdmin.email);
+      const teacherTokens = await login(user.email);
+      // Model pre-existing inconsistent rows without changing production data.
+      await prisma.user.update({
+        where: { id: platformAdmin.id },
+        data: { institutionId: institution.id },
+      });
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { institutionId: null },
+      });
+      const jwt = app!.get(JwtService);
+      for (const [account, scope, tokens] of [
+        [platformAdmin, institution.id, platformTokens],
+        [user, null, teacherTokens],
+      ] as const) {
+        const initialCount = await prisma.authSession.count({
+          where: { userId: account.id },
+        });
+        expect(
+          (
+            await request(app!.getHttpServer()).post('/auth/login').send({
+              email: account.email,
+              password: TEST_PASSWORD,
+            })
+          ).status,
+        ).toBe(401);
+        expect(
+          (
+            await request(app!.getHttpServer()).post('/auth/refresh').send({
+              refresh_token: tokens.refresh_token,
+            })
+          ).status,
+        ).toBe(401);
+        // Previously issued JWTs matching the inconsistent database row
+        // must fail before the route guard, with or without a live family.
+        const session = await prisma.authSession.findFirstOrThrow({
+          where: { userId: account.id, revokedAt: null },
+        });
+        expect(session.familyId).not.toBeNull();
+        for (const familyId of [undefined, session.familyId!]) {
+          const historical = await jwt.signAsync(
+            {
+              sub: account.id,
+              role: account.role,
+              email: account.email,
+              institutionId: scope,
+              userAuthVersion: account.authVersion,
+              institutionAuthVersion: scope
+                ? institution.authVersion
+                : undefined,
+              sessionFamilyId: familyId,
+            },
+            {
+              issuer: process.env.JWT_ISSUER,
+              audience: process.env.JWT_AUDIENCE,
+            },
+          );
+          expect((await me(historical)).status).toBe(401);
+          expect((await me(historical, true)).status).toBe(401);
+        }
+        expect(
+          await prisma.authSession.count({ where: { userId: account.id } }),
+        ).toBe(initialCount);
+      }
+      const valid = await createAuthTestData();
+      expect(
+        (await me((await login(valid.user.email)).access_token)).status,
+      ).toBe(200);
+    });
+
     it('P0 access: legacy JWT without version works only before first suspension', async () => {
       const { user, institution } = await createAuthTestData();
       const jwt = app!.get(JwtService);

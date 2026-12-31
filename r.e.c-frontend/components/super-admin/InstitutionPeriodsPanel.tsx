@@ -29,6 +29,18 @@ function formatDay(value: string) {
   return new Date(value).toLocaleDateString("es-CO", { timeZone: "UTC" });
 }
 
+function periodFormError(form: PeriodForm) {
+  if (!form.nombre.trim() || !form.codigo.trim()) return "Completa el nombre y el código.";
+  if ([...form.nombre.trim()].length > 120 || [...form.codigo.trim()].length > 60) return "El nombre admite hasta 120 caracteres y el código hasta 60.";
+  if (!form.fechaInicio || !form.fechaFin) return "Selecciona las fechas de inicio y fin.";
+  if (form.fechaInicio > form.fechaFin) return "La fecha de fin no puede ser anterior a la fecha de inicio.";
+  return null;
+}
+
+function invalidRange(period: AcademicPeriod) {
+  return new Date(period.fechaInicio).getTime() > new Date(period.fechaFin).getTime();
+}
+
 function PeriodFields({ form, onChange, disabled }: {
   form: PeriodForm;
   onChange: (form: PeriodForm) => void;
@@ -38,11 +50,11 @@ function PeriodFields({ form, onChange, disabled }: {
     <fieldset disabled={disabled} className="grid min-w-0 gap-3 sm:grid-cols-2">
       <label className="grid min-w-0 gap-1 text-sm font-medium text-rec-text-secondary">
         Nombre del período
-        <input className={inputClass} required value={form.nombre} placeholder="Ej. Primer período" onChange={e => onChange({ ...form, nombre: e.target.value })} />
+        <input className={inputClass} required maxLength={120} value={form.nombre} placeholder="Ej. Primer período" onChange={e => onChange({ ...form, nombre: e.target.value })} />
       </label>
       <label className="grid min-w-0 gap-1 text-sm font-medium text-rec-text-secondary">
         Código
-        <input className={inputClass} required value={form.codigo} placeholder="Ej. 2027-1" onChange={e => onChange({ ...form, codigo: e.target.value })} />
+        <input className={inputClass} required maxLength={60} value={form.codigo} placeholder="Ej. 2027-1" onChange={e => onChange({ ...form, codigo: e.target.value })} />
       </label>
       <label className="grid min-w-0 gap-1 text-sm font-medium text-rec-text-secondary">
         Fecha de inicio
@@ -136,8 +148,9 @@ export default function InstitutionPeriodsPanel({ institutionId, institutionName
     event.preventDefault();
     const nombre = form.nombre.trim();
     const codigo = form.codigo.trim();
-    if (!nombre || !codigo || form.fechaInicio > form.fechaFin) {
-      setActionError("Completa el nombre, código y fechas en orden.");
+    const validation = periodFormError(form);
+    if (validation) {
+      setActionError(validation);
       return;
     }
     if (!window.confirm(activationMessage(nombre))) return;
@@ -150,8 +163,9 @@ export default function InstitutionPeriodsPanel({ institutionId, institutionName
     event.preventDefault();
     if (!editing) return;
     const updated = { ...editing.form, nombre: editing.form.nombre.trim(), codigo: editing.form.codigo.trim() };
-    if (!updated.nombre || !updated.codigo || updated.fechaInicio > updated.fechaFin) {
-      setActionError("Completa el nombre, código y fechas en orden.");
+    const validation = periodFormError(updated);
+    if (validation) {
+      setActionError(validation);
       return;
     }
     void mutate(() => api.patch(`${endpoint}/${editing.id}`, updated), "Período actualizado.", () => setEditing(null));
@@ -188,10 +202,11 @@ export default function InstitutionPeriodsPanel({ institutionId, institutionName
                   <span className={`rounded-full px-2 py-1 text-xs font-semibold ${statusClass[period.estado]}`}>{statusLabel[period.estado]}</span>
                 </div>
                 <p className="break-words text-xs text-rec-text-muted">{period.codigo} · {formatDay(period.fechaInicio)} – {formatDay(period.fechaFin)}</p>
+                {invalidRange(period) && <p className="text-xs text-rec-danger-text">Fechas inconsistentes. Edita el período para corregirlas antes de activarlo.</p>}
               </div>
               <div className="flex flex-wrap gap-2">
                 {period.estado !== "ACTIVE" ? (
-                  <button type="button" className={primaryClass} disabled={locked}
+                  <button type="button" className={primaryClass} disabled={locked || invalidRange(period)}
                     onClick={() => {
                       if (window.confirm(activationMessage(period.nombre)))
                         void mutate(() => api.patch(`${endpoint}/${period.id}/activate`), "Período activado. Las materias y asignaciones docentes vigentes están disponibles.");

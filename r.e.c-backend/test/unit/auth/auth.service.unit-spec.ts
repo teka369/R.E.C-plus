@@ -244,6 +244,25 @@ describe('AuthService (unit)', () => {
       ).rejects.toThrow(UnauthorizedException);
     });
 
+    it.each([
+      { role: 'SUPER_ADMIN', institutionId: 2 },
+      { role: 'SECRETARIA', institutionId: null },
+      { role: 'PROFESOR', institutionId: null },
+      { role: 'ESTUDIANTE', institutionId: null },
+    ])('rejects invalid role/school at login: %j', async (scope) => {
+      prisma.user.findUnique.mockResolvedValue({
+        ...fakeUser,
+        ...scope,
+        institution: scope.institutionId ? fakeUser.institution : null,
+      });
+      compareMock.mockResolvedValue(true);
+      await expect(
+        service.login(fakeUser.email, 'Password!', tr),
+      ).rejects.toThrow('Credenciales inválidas');
+      expect(jwt.signAsync).not.toHaveBeenCalled();
+      expect(prisma.authSession.create).not.toHaveBeenCalled();
+    });
+
     it('mapea usuario sin institución correctamente', async () => {
       prisma.user.findUnique.mockResolvedValue({
         ...fakeUser,
@@ -303,6 +322,30 @@ describe('AuthService (unit)', () => {
       const updateCall = prisma.authSession.updateMany.mock.calls[0][0];
       expect(updateCall.where.id).toBe(50);
       expect(updateCall.data.revokedAt).toBeInstanceOf(Date);
+    });
+
+    it.each([
+      { role: 'SUPER_ADMIN', institutionId: 2 },
+      { role: 'PROFESOR', institutionId: null },
+    ])('rejects refresh for invalid role/school: %j', async (scope) => {
+      jwt.verifyAsync.mockResolvedValue({
+        sub: 10,
+        type: 'refresh',
+        jti: JTI,
+        exp: expires(),
+      });
+      prisma.authSession.findUnique.mockResolvedValue(oldSession);
+      compareMock.mockResolvedValue(true);
+      prisma.user.findUnique.mockResolvedValue({
+        ...fakeUser,
+        ...scope,
+        institution: scope.institutionId ? fakeUser.institution : null,
+      });
+      await expect(service.refresh('old-refresh-token')).rejects.toThrow(
+        UnauthorizedException,
+      );
+      expect(jwt.signAsync).not.toHaveBeenCalled();
+      expect(prisma.authSession.create).not.toHaveBeenCalled();
     });
 
     it('rechaza token con type distinto de refresh', async () => {
