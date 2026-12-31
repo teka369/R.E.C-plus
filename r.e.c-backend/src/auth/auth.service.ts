@@ -26,6 +26,7 @@ import {
 import { isSessionFamilyId, sameSessionFamily } from './session-family.util';
 import { lockUserSecurity, revokeUserCredentials } from './user-security-lock';
 import { assertNewPassword, verifyPassword } from './password-policy.util';
+import { hasValidRoleInstitution } from './role-institution.util';
 
 type AuthInstitution = {
   id: number;
@@ -225,6 +226,7 @@ export class AuthService {
         if (
           !current ||
           current.deletedAt ||
+          !hasValidRoleInstitution(current.role, current.institutionId) ||
           current.institutionId !== (user.institutionId ?? null) ||
           String(current.role) !== String(user.role) ||
           current.email !== user.email ||
@@ -320,7 +322,8 @@ export class AuthService {
       user.password,
       user.passwordExact,
     );
-    if (!valid) throw new UnauthorizedException('Credenciales inválidas');
+    if (!valid || !hasValidRoleInstitution(user.role, user.institutionId))
+      throw new UnauthorizedException('Credenciales inválidas');
     if (user.institution && user.institution.activa === false) {
       throw new UnauthorizedException('La institución está inactiva');
     }
@@ -431,6 +434,10 @@ export class AuthService {
     });
     if (!user || user.deletedAt) {
       throw new UnauthorizedException('Usuario no encontrado');
+    }
+
+    if (!hasValidRoleInstitution(user.role, user.institutionId)) {
+      throw new UnauthorizedException('Sesión inválida');
     }
 
     // Bloquear refresh si la institución fue inactivada
