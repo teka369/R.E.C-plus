@@ -57,6 +57,13 @@ export async function resetSyntheticInstitution(
       );
       await tx.user.deleteMany({ where: { institutionId: existing.id } });
       await tx.grade.deleteMany({ where: { institutionId: existing.id } });
+      await tx.subject.deleteMany({ where: { institutionId: existing.id } });
+      await tx.academicPeriod.deleteMany({
+        where: { institutionId: existing.id },
+      });
+      await tx.institutionGradingPolicy.deleteMany({
+        where: { institutionId: existing.id },
+      });
       await tx.institution.delete({ where: { id: existing.id, slug } });
     },
     { timeout: 30000 },

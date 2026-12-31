@@ -251,6 +251,9 @@ describe('AppController (e2e)', () => {
       }
 
       if (institutionId) {
+        await prisma.institutionGradingPolicy.deleteMany({
+          where: { institutionId },
+        });
         await prisma.institution.deleteMany({
           where: { id: institutionId },
         });

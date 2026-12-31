@@ -12,6 +12,8 @@ describe('InstitutionsService (unit)', () => {
       create: jest.fn(),
       findMany: jest.fn(),
       findUnique: jest.fn(),
+      findUniqueOrThrow: jest.fn(),
+      findFirst: jest.fn(),
       update: jest.fn(),
       delete: jest.fn(),
     },
@@ -36,34 +38,19 @@ describe('InstitutionsService (unit)', () => {
     $queryRaw: jest.fn(),
     $executeRaw: jest.fn(),
     auditLog: { create: jest.fn(), createMany: jest.fn() },
-    // Modelos para delete cascade
-    message: { deleteMany: jest.fn() },
-    notification: { deleteMany: jest.fn() },
-    feedback: { deleteMany: jest.fn() },
-    authSession: { deleteMany: jest.fn(), updateMany: jest.fn() },
-    recoveryMessage: { deleteMany: jest.fn() },
-    recoveryRequest: { findMany: jest.fn(), deleteMany: jest.fn() },
-    recoveryActivity: { findMany: jest.fn(), deleteMany: jest.fn() },
-    recoveryActivityAttachment: { deleteMany: jest.fn() },
-    group: { findMany: jest.fn(), deleteMany: jest.fn() },
-    studentGroup: { deleteMany: jest.fn() },
-    teacherAssignment: { deleteMany: jest.fn() },
-    weeklyScheduleEntry: { deleteMany: jest.fn() },
-    scheduleNote: { deleteMany: jest.fn() },
-    scheduleEvent: { deleteMany: jest.fn() },
-    studyMaterial: { deleteMany: jest.fn() },
-    academicOffering: { findMany: jest.fn(), deleteMany: jest.fn() },
-    academicEvaluation: { deleteMany: jest.fn() },
-    gradePerformance: { deleteMany: jest.fn() },
-    studentAcademicRecord: { deleteMany: jest.fn() },
-    groupSubject: { deleteMany: jest.fn() },
-    groupInfo: { deleteMany: jest.fn() },
-    subject: { deleteMany: jest.fn() },
-    grade: { deleteMany: jest.fn() },
+    authSession: { updateMany: jest.fn(), findFirst: jest.fn() },
   };
 
   let service: InstitutionsService;
   const actor = { userId: 99, role: UserRole.SUPER_ADMIN, institutionId: null };
+  const platformActor = {
+    ...actor,
+    sessionFamilyId: 'a1a468ca-b38b-48d1-8c19-bad155d7ba08',
+  };
+  function mockPlatformTransaction() {
+    mockPeriodTransaction();
+    prisma.authSession.findFirst.mockResolvedValue({ id: 10 });
+  }
   function mockPeriodTransaction() {
     prisma.$transaction.mockImplementation((fn) => fn(prisma));
     prisma.$queryRaw.mockImplementation((strings: TemplateStringsArray) => {
@@ -119,10 +106,12 @@ describe('InstitutionsService (unit)', () => {
 
   describe('findAll', () => {
     it('retorna instituciones con conteo de usuarios', async () => {
-      prisma.institution.findMany.mockResolvedValue([
-        { id: 1, nombre: 'C1' },
-        { id: 2, nombre: 'C2' },
-      ]);
+      prisma.institution.findMany
+        .mockResolvedValueOnce([
+          { id: 1, nombre: 'C1' },
+          { id: 2, nombre: 'C2' },
+        ])
+        .mockResolvedValueOnce([{ id: 2 }]);
       prisma.user.groupBy.mockResolvedValue([
         { institutionId: 1, _count: { _all: 50 } },
       ]);
@@ -132,6 +121,8 @@ describe('InstitutionsService (unit)', () => {
       expect(result).toHaveLength(2);
       expect(result[0].usersCount).toBe(50);
       expect(result[1].usersCount).toBe(0);
+      expect(result[0].canDelete).toBe(false);
+      expect(result[1].canDelete).toBe(true);
     });
   });
 
@@ -158,23 +149,23 @@ describe('InstitutionsService (unit)', () => {
 
   describe('update', () => {
     beforeEach(() => {
-      prisma.$transaction.mockImplementation((fn) => fn(prisma));
-      prisma.$queryRaw.mockResolvedValue([
-        { id: 1, activa: true, maxUsers: 500 },
-      ]);
+      mockPlatformTransaction();
     });
     it('actualiza la institución', async () => {
-      prisma.institution.findUnique.mockResolvedValue({
-        id: 1,
+      prisma.institution.findUnique.mockResolvedValue({ id: 1 });
+      prisma.institution.findUniqueOrThrow.mockResolvedValue({
+        publicId: 'uuid',
         nombre: 'C1',
       });
       prisma.user.count.mockResolvedValue(10);
       prisma.institution.update.mockResolvedValue({
-        id: 1,
+        publicId: 'uuid',
         nombre: 'C1 Updated',
       });
 
-      const result = await service.update(1, { nombre: 'C1 Updated' });
+      const result = await service.updateByPublicId(platformActor, 'uuid', {
+        nombre: 'C1 Updated',
+      });
 
       expect(result.nombre).toBe('C1 Updated');
     });
@@ -373,9 +364,23 @@ describe('InstitutionsService (unit)', () => {
 
   describe('delete', () => {
     it('lanza si la institución no existe', async () => {
-      prisma.institution.findUnique.mockResolvedValue(null);
-
-      await expect(service.delete(999)).rejects.toThrow(NotFoundException);
+      mockPlatformTransaction();
+      prisma.$queryRaw
+        .mockResolvedValueOnce([
+          {
+            id: 99,
+            role: UserRole.SUPER_ADMIN,
+            institutionId: null,
+            authVersion: 0,
+            deletedAt: null,
+          },
+        ])
+        .mockResolvedValueOnce([]);
+      await expect(
+        service.deleteByPublicId(platformActor, 'missing', {
+          confirmationName: 'Colegio',
+        }),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 });

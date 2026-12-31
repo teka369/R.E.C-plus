@@ -19,6 +19,7 @@ import { InstitutionsService } from './institutions.service';
 import { CreateInstitutionDto } from './dto/create-institution.dto';
 import { UpdateInstitutionDto } from './dto/update-institution.dto';
 import { ProvisionInstitutionDto } from './dto/provision-institution.dto';
+import { DeleteInstitutionDto } from './dto/delete-institution.dto';
 
 @Controller('institutions')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -47,13 +48,21 @@ export class InstitutionsController {
   }
 
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateInstitutionDto) {
-    return this.institutions.updateByPublicId(id, dto);
+  update(
+    @Req() req: { user: Actor },
+    @Param('id') id: string,
+    @Body() dto: UpdateInstitutionDto,
+  ) {
+    return this.institutions.updateByPublicId(req.user, id, dto);
   }
 
   @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.institutions.deleteByPublicId(id);
+  remove(
+    @Req() req: { user: Actor },
+    @Param('id') id: string,
+    @Body() dto: DeleteInstitutionDto,
+  ) {
+    return this.institutions.deleteByPublicId(req.user, id, dto);
   }
 
   @Get(':id/periods')

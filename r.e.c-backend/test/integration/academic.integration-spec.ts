@@ -358,7 +358,7 @@ describe('Academic integration', () => {
       ).toBe(0);
     });
 
-    it('uses the target institution for platform catalog operations; empty-school removal remains ordered', async () => {
+    it('uses the target institution for platform catalog operations; eliminate unused structure explicitly before deleting an empty school', async () => {
       const school = await prisma.institution.create({
         data: {
           nombre: 'Colegio vacío sintético',
@@ -428,19 +428,26 @@ describe('Academic integration', () => {
           )
         ).status,
       ).toBe(403);
-      // Existing explicit platform removal of a school with no users or
-      // history must not fail merely because the empty grade has a group.
-      expect((await deleteAs('/institutions/' + school.publicId)).status).toBe(
-        200,
-      );
-      expect(
-        await prisma.institution.findUnique({ where: { id: school.id } }),
-      ).toBeNull();
+      // Empty configuration is not an implicit cascade. Explicitly remove
+      // the remaining unused group and grade before the school itself.
+      const removeSchool = () =>
+        deleteAs('/institutions/' + school.publicId).send({
+          confirmationName: school.nombre,
+        });
+      expect((await removeSchool()).status).toBe(409);
       expect(
         await prisma.grade.findUnique({ where: { id: grade.id } }),
-      ).toBeNull();
+      ).not.toBeNull();
       expect(
         await prisma.group.findUnique({ where: { id: second.id } }),
+      ).not.toBeNull();
+      expect((await deleteAs('/academic/groups/' + second.id)).status).toBe(
+        200,
+      );
+      expect((await deleteAs('/academic/grades/' + grade.id)).status).toBe(200);
+      expect((await removeSchool()).status).toBe(200);
+      expect(
+        await prisma.institution.findUnique({ where: { id: school.id } }),
       ).toBeNull();
       expect(
         await prisma.institution.findUnique({

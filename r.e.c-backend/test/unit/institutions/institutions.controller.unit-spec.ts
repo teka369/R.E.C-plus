@@ -14,9 +14,7 @@ describe('InstitutionsController', () => {
       findAll: jest.fn(),
       findOne: jest.fn(),
       findOneByPublicId: jest.fn(),
-      update: jest.fn(),
       updateByPublicId: jest.fn(),
-      delete: jest.fn(),
       deleteByPublicId: jest.fn(),
       listPeriods: jest.fn(),
       listPeriodsByPublicId: jest.fn(),
@@ -58,13 +56,22 @@ describe('InstitutionsController', () => {
 
   it('update delegates', () => {
     const dto = { nombre: 'Updated' } as any;
-    controller.update('uuid-inst-5', dto);
-    expect(service.updateByPublicId).toHaveBeenCalledWith('uuid-inst-5', dto);
+    controller.update(req, 'uuid-inst-5', dto);
+    expect(service.updateByPublicId).toHaveBeenCalledWith(
+      req.user,
+      'uuid-inst-5',
+      dto,
+    );
   });
 
   it('remove delegates', () => {
-    controller.remove('uuid-inst-5');
-    expect(service.deleteByPublicId).toHaveBeenCalledWith('uuid-inst-5');
+    const dto = { confirmationName: 'Colegio' };
+    controller.remove(req, 'uuid-inst-5', dto);
+    expect(service.deleteByPublicId).toHaveBeenCalledWith(
+      req.user,
+      'uuid-inst-5',
+      dto,
+    );
   });
 
   it('listPeriods delegates', () => {

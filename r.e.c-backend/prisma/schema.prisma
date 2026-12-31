@@ -171,7 +171,7 @@ model User {
   authSessions       AuthSession[]
   passwordResetTokens PasswordResetToken[]
   pushTokens          PushToken[]
-  institution         Institution? @relation(fields: [institutionId], references: [id], onDelete: SetNull)
+  institution         Institution? @relation(fields: [institutionId], references: [id], onDelete: Restrict)
 
   @@index([institutionId])
   @@index([publicId])
@@ -231,7 +231,7 @@ model InstitutionGradingPolicy {
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
-  institution          Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  institution          Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict)
   gradingMode        GradingMode @default(SIMPLE)
   competencyWeights  Json        @default("{\"COGNITIVE\":30,\"PROCEDURAL\":30,\"ATTITUDINAL\":30,\"SELF_EVAL\":5,\"CO_EVAL\":5}")
 }
@@ -258,7 +258,7 @@ model AcademicPeriod {
   recoveryConfigs   RecoveryConfig[]    @relation("RecoveryConfigPeriod")
   recoverySchedules RecoverySchedule[]  @relation("RecoverySchedulePeriod")
   syllabi           Syllabus[]
-  institution       Institution         @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  institution       Institution         @relation(fields: [institutionId], references: [id], onDelete: Restrict)
 
   @@unique([institutionId, codigo])
   @@index([institutionId])
@@ -273,7 +273,7 @@ model Grade {
   groups    Group[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict)
 
   @@unique([institutionId, nombre])
   @@index([institutionId])
@@ -304,7 +304,7 @@ model Group {
   academicRecords    StudentAcademicRecord[]
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
-  institution        Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  institution        Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict)
 
   @@unique([nombre, gradeId])
   // FK checks when deleting an unused grade must not scan all groups.
@@ -355,7 +355,7 @@ model Subject {
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
   deletedAt          DateTime?
-  institution        Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  institution        Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict)
 
   @@unique([institutionId, nombre])
   @@index([institutionId])
