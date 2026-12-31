@@ -1,6 +1,10 @@
 "use client";
 
 import { LegacyAcademicRecords } from "@/components/LegacyAcademicRecords";
+import {
+  computeAverage, displayAverage, gradeLabel, gradeSummary, legacySlot,
+  normalizeEvaluations, parseWeight, simulateGrades, type NormalizedEval,
+} from "@/lib/academicGrades";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
@@ -27,16 +31,6 @@ import {
 const COBERTURA_MATERIA_TOOLTIP =
   "100%: esta materia tiene al menos una nota en el corte seleccionado. 0%: aún no hay notas registradas en ese corte.";
 
-// ── Normalización evaluaciones (v2 title/grade/weight o v1 titulo/nota) ───────
-
-type NormalizedEval = {
-  title: string;
-  grade: number;
-  weight: number | null;
-  termSlot: number | null;
-  updatedAt?: string;
-};
-
 /** Evaluaciones para boletín COMPETENCY (respeta filtro de corte). */
 function mapCompetencyEvaluations(
   record: StudentAcademicRecord,
@@ -61,12 +55,7 @@ function mapCompetencyEvaluations(
       const v = e as AcademicEvaluationGrade;
       titulo = v.titulo;
       nota = typeof v.nota === "number" ? v.nota : null;
-      termSlot =
-        typeof v.termSlot === "number"
-          ? v.termSlot
-          : v.orden >= 1 && v.orden <= 4
-            ? v.orden
-            : null;
+      termSlot = legacySlot(v);
       competencyCategory = v.competencyCategory ?? null;
     } else continue;
 
@@ -79,63 +68,6 @@ function mapCompetencyEvaluations(
   return out;
 }
 
-function normalizeEvaluations(record: StudentAcademicRecord): NormalizedEval[] {
-  const raw = record.evaluaciones ?? [];
-  const out: NormalizedEval[] = [];
-  for (const e of raw) {
-    if (e && typeof e === "object" && "grade" in e && typeof (e as { grade: unknown }).grade === "number") {
-      const v = e as StudentEvaluationV2;
-      out.push({
-        title: v.title,
-        grade: v.grade,
-        weight: v.weight ?? null,
-        termSlot: typeof v.termSlot === "number" ? v.termSlot : null,
-        updatedAt: v.updatedAt,
-      });
-      continue;
-    }
-    if (e && typeof e === "object" && "nota" in e) {
-      const v = e as AcademicEvaluationGrade;
-      if (typeof v.nota !== "number") continue;
-      out.push({
-        title: v.titulo,
-        grade: v.nota,
-        weight: v.porcentaje,
-        termSlot:
-          typeof v.termSlot === "number"
-            ? v.termSlot
-            : v.orden >= 1 && v.orden <= 4
-              ? v.orden
-              : null,
-      });
-    }
-  }
-  return out;
-}
-
-function computeAverage(values: Array<number | null | undefined>): number | null {
-  const valid = values.filter((v): v is number => v != null && !Number.isNaN(v));
-  if (!valid.length) return null;
-  return Number((valid.reduce((a, b) => a + b, 0) / valid.length).toFixed(2));
-}
-
-/** Promedio ponderado si todas las notas tienen peso &gt; 0; si no, simple. */
-function averageFromEvals(evals: NormalizedEval[]): number | null {
-  if (!evals.length) return null;
-  const withW = evals.filter((e) => e.weight != null && e.weight > 0);
-  if (withW.length === evals.length) {
-    let sum = 0;
-    let wsum = 0;
-    for (const e of withW) {
-      const w = e.weight as number;
-      sum += e.grade * w;
-      wsum += w;
-    }
-    if (wsum > 0) return Number((sum / wsum).toFixed(2));
-  }
-  return computeAverage(evals.map((e) => e.grade));
-}
-
 function getRecordAbsences(record: StudentAcademicRecord): { justificadas: number; injustificadas: number } {
   return {
     justificadas: record.inasistenciasJustificadas ?? 0,
@@ -145,28 +77,6 @@ function getRecordAbsences(record: StudentAcademicRecord): { justificadas: numbe
 
 function getTermSlotFilterLabel(termSlotFilter: string): string {
   return termSlotFilter === "all" ? "Todos los cortes" : `Corte ${termSlotFilter}`;
-}
-
-function getSubjectDisplayAverage(
-  record: StudentAcademicRecord,
-  termSlotFilter: string,
-  evals: NormalizedEval[],
-): number | null {
-  if (termSlotFilter === "all") {
-    return record.notaFinal ?? record.promedioMateria ?? averageFromEvals(evals);
-  }
-  const slot = Number(termSlotFilter);
-  const inSlot = evals.filter((e) => e.termSlot === slot);
-  if (inSlot.length > 0) return averageFromEvals(inSlot);
-  return record.notaFinal ?? null;
-}
-
-function getRecordPeriodAverage(
-  record: StudentAcademicRecord,
-  termSlotFilter: string,
-  evals: NormalizedEval[],
-): number | null {
-  return getSubjectDisplayAverage(record, termSlotFilter, evals);
 }
 
 function groupEvalsBySlot(evals: NormalizedEval[]): Map<number | "none", NormalizedEval[]> {
@@ -190,55 +100,18 @@ function formatEvalLine(ev: NormalizedEval): string {
   return parts.join(" — ");
 }
 
-function gradeColor(value: number | null | undefined): string {
+function gradeColor(value: number | null | undefined, passingThreshold: number): string {
   if (value == null) return "text-rec-text-subtle";
-  if (value >= 4.0) return "text-rec-primary";
-  if (value >= 3.0) return "text-rec-warning-text";
+  if (value >= Math.max(4, passingThreshold)) return "text-rec-primary";
+  if (value >= passingThreshold) return "text-rec-warning-text";
   return "text-rec-danger-text";
 }
 
-function gradeBadgeClass(value: number | null | undefined): string {
+function gradeBadgeClass(value: number | null | undefined, passingThreshold: number): string {
   if (value == null) return "bg-rec-bg-muted text-rec-text-subtle";
-  if (value >= 4.0) return "bg-rec-success-bg-muted text-rec-success-text";
-  if (value >= 3.0) return "bg-rec-warning-bg text-rec-warning-text";
+  if (value >= Math.max(4, passingThreshold)) return "bg-rec-success-bg-muted text-rec-success-text";
+  if (value >= passingThreshold) return "bg-rec-warning-bg text-rec-warning-text";
   return "bg-rec-danger-bg-strong text-rec-danger-text";
-}
-
-function gradeLabel(value: number | null | undefined): string {
-  if (value == null) return "Sin nota";
-  if (value >= 4.0) return "Aprobado";
-  if (value >= 3.0) return "Suficiente";
-  return "En riesgo";
-}
-
-/** Misma regla que en vista docente: evaluación en el corte o nota final (en “todos”). */
-function recordCountsForProgress(record: StudentAcademicRecord, termSlotFilter: string): boolean {
-  if (termSlotFilter === "all") {
-    return (record.evaluaciones?.length ?? 0) > 0 || record.notaFinal != null;
-  }
-  const slot = Number(termSlotFilter);
-  const evals = record.evaluaciones;
-  if (!evals?.length) return false;
-  for (const e of evals) {
-    if (e && typeof e === "object" && "grade" in e && typeof (e as { grade: unknown }).grade === "number") {
-      const v = e as StudentEvaluationV2;
-      if (v.termSlot === slot) return true;
-    } else if (e && typeof e === "object" && "nota" in e) {
-      const v = e as AcademicEvaluationGrade;
-      const ts =
-        typeof v.termSlot === "number"
-          ? v.termSlot
-          : v.orden >= 1 && v.orden <= 4
-            ? v.orden
-            : null;
-      if (ts === slot && typeof v.nota === "number") return true;
-    }
-  }
-  return false;
-}
-
-function subjectCoveragePercent(record: StudentAcademicRecord, termSlotFilter: string): number {
-  return recordCountsForProgress(record, termSlotFilter) ? 100 : 0;
 }
 
 // ── Page ──────────────────────────────────────────────────────────────────────
@@ -296,13 +169,13 @@ export default function EstudianteGestionAcademicaPage() {
   const promedioFiltrado = useMemo(
     () =>
       computeAverage(
-        recordsWithEvals.map(({ record, evals }) => getRecordPeriodAverage(record, termSlotFilter, evals)),
+        recordsWithEvals.map(({ record, evals }) => displayAverage(record, termSlotFilter, evals)),
       ),
     [recordsWithEvals, termSlotFilter],
   );
 
   const materiasConRegistroFiltradas = useMemo(
-    () => recordsWithEvals.filter(({ record }) => recordCountsForProgress(record, termSlotFilter)).length,
+    () => recordsWithEvals.filter(({ record, evals }) => displayAverage(record, termSlotFilter, evals) != null).length,
     [recordsWithEvals, termSlotFilter],
   );
 
@@ -418,10 +291,10 @@ export default function EstudianteGestionAcademicaPage() {
                 Aprobación: mínimo{" "}
                 <span className="font-semibold text-rec-text-primary">{passingThreshold.toFixed(2)}</span>
               </span>
-              {globalPassing ? (
+              {termSlotFilter !== "all" ? null : globalPassing ? (
                 <span className="text-rec-success-text font-semibold flex items-center gap-1">
                   <FiCheckCircle className="w-4 h-4" />
-                  ¡Ya tienes promedio aprobatorio!
+                  Tu promedio general alcanza el mínimo.
                 </span>
               ) : globalPromedio != null ? (
                 <span className="text-rec-text-subtle text-xs">
@@ -432,9 +305,8 @@ export default function EstudianteGestionAcademicaPage() {
           </div>
 
           <p id="tour-est-ges-kpis" className="text-sm text-rec-text-secondary">
-            {termSlotFilter === "all" ? "Promedio general" : `Promedio ${getTermSlotFilterLabel(termSlotFilter).toLowerCase()}`} {promedioFiltrado != null ? promedioFiltrado.toFixed(2) : "—"} ({gradeLabel(promedioFiltrado)}) · {materiasConRegistroFiltradas} materias con nota · cobertura {periodProgress}% · {totalAbsences} inasistencias
+            {termSlotFilter === "all" ? "Promedio general" : `Promedio ${getTermSlotFilterLabel(termSlotFilter).toLowerCase()}`} {promedioFiltrado != null ? promedioFiltrado.toFixed(2) : "—"} ({gradeLabel(promedioFiltrado, passingThreshold)}) · {materiasConRegistroFiltradas} materias con nota · cobertura {periodProgress}% · {totalAbsences} inasistencias acumuladas
           </p>
-
 
           <div id="tour-est-ges-grupo" className="bg-rec-bg-elevated rounded-2xl border border-rec-border-default shadow-sm px-5 py-4 flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[var(--rec-primary)] to-[var(--rec-primary-strong)] flex items-center justify-center text-rec-text-on-media shrink-0">
@@ -473,7 +345,7 @@ export default function EstudianteGestionAcademicaPage() {
                   key={record.id}
                   record={record}
                   termSlotFilter={termSlotFilter}
-                  termSlotsAvailable={termSlotsAvailable}
+
                   gradeScaleMax={gradeScaleMax}
                   passingThreshold={passingThreshold}
                 />
@@ -494,13 +366,13 @@ type SimGrade = { label: string; value: string; weight: string };
 function StudentSubjectCard({
   record,
   termSlotFilter,
-  termSlotsAvailable,
+
   gradeScaleMax,
   passingThreshold,
 }: {
   record: StudentAcademicRecord;
   termSlotFilter: string;
-  termSlotsAvailable: number[];
+
   gradeScaleMax: number;
   passingThreshold: number;
 }) {
@@ -508,8 +380,6 @@ function StudentSubjectCard({
   const titleId = useId();
   const detailsId = `${titleId}-details`;
   const summaryId = `${titleId}-summary`;
-  const [simMode, setSimMode] = useState(false);
-  const [simGrades, setSimGrades] = useState<SimGrade[]>([]);
 
   const evals = useMemo(() => normalizeEvaluations(record), [record]);
 
@@ -519,107 +389,23 @@ function StudentSubjectCard({
     return evals.filter((e) => e.termSlot === slot);
   }, [evals, termSlotFilter]);
 
-  const slotsWithEval = useMemo(() => {
-    const s = new Set<number>();
-    for (const e of evals) {
-      if (e.termSlot != null && e.termSlot >= 1 && e.termSlot <= 4) s.add(e.termSlot);
-    }
-    return s;
-  }, [evals]);
-
-  const pendingSlots = useMemo(
-    () => termSlotsAvailable.filter((slot) => !slotsWithEval.has(slot)),
-    [termSlotsAvailable, slotsWithEval],
-  );
-
-  const enterSimMode = () => {
-    setSimGrades(
-      visibleEvals.map((g) => ({
-        label: g.title,
-        value: String(g.grade),
-        weight: g.weight != null && g.weight > 0 ? String(g.weight) : "",
-      })),
-    );
-    setSimMode(true);
-  };
-
-  const exitSimMode = () => {
-    setSimMode(false);
-    setSimGrades([]);
-  };
-
-  const toNum = (v: string) => {
-    const n = Number(v.trim());
-    return Number.isNaN(n) || v.trim() === "" ? null : n;
-  };
-
-  const nota = getSubjectDisplayAverage(record, termSlotFilter, evals);
-  const coberturaPct = subjectCoveragePercent(record, termSlotFilter);
+  const nota = displayAverage(record, termSlotFilter, evals);
+  const coberturaPct = nota == null ? 0 : 100;
   const absences = getRecordAbsences(record);
-
-  const simParsed = useMemo(() => {
-    return simGrades
-      .map((g) => ({
-        grade: toNum(g.value),
-        weight: toNum(g.weight),
-      }))
-      .filter((x): x is { grade: number; weight: number | null } => x.grade != null);
-  }, [simGrades]);
-
-  const simAvg = (() => {
-    if (!simParsed.length) return null;
-    const withW = simParsed.filter((x) => x.weight != null && x.weight > 0);
-    if (withW.length === simParsed.length) {
-      let sum = 0;
-      let wsum = 0;
-      for (const x of withW) {
-        sum += x.grade * (x.weight as number);
-        wsum += x.weight as number;
-      }
-      if (wsum > 0) return Number((sum / wsum).toFixed(2));
-    }
-    return computeAverage(simParsed.map((x) => x.grade));
-  })();
-
-  const neededOnPending = useMemo(() => {
-    const n = evals.length;
-    const S = evals.reduce((acc, e) => acc + e.grade, 0);
-    const m = pendingSlots.length;
-    const T = passingThreshold;
-    if (m <= 0) return null;
-    const x = (T * (n + m) - S) / m;
-    return Number(x.toFixed(2));
-  }, [evals, pendingSlots, passingThreshold]);
-
-  const simNeededMessage = useMemo(() => {
-    if (!simMode || simGrades.length === 0) return null;
-    const n = simParsed.length;
-    const S = simParsed.reduce((acc, x) => acc + x.grade, 0);
-    const m = pendingSlots.length;
-    const T = passingThreshold;
-    if (m <= 0) {
-      if (simAvg != null && simAvg >= T) return { kind: "ok" as const };
-      return { kind: "no_pending" as const };
-    }
-    const x = (T * (n + m) - S) / m;
-    const rounded = Number(x.toFixed(2));
-    if (rounded > gradeScaleMax) return { kind: "impossible" as const, x: rounded };
-    if (rounded < 0) return { kind: "already" as const };
-    return { kind: "need" as const, x: rounded };
-  }, [simMode, simGrades.length, simParsed, pendingSlots, passingThreshold, simAvg, gradeScaleMax]);
+  const excluded = gradeSummary(visibleEvals).excluded;
 
   const totalAbs = absences.justificadas + absences.injustificadas;
 
   const iconBg =
-    nota == null ? "bg-rec-bg-muted" : nota >= 4.0 ? "bg-rec-success-bg-muted" : nota >= 3.0 ? "bg-rec-warning-bg" : "bg-rec-danger-bg-strong";
+    nota == null ? "bg-rec-bg-muted" : nota >= Math.max(4, passingThreshold) ? "bg-rec-success-bg-muted" : nota >= passingThreshold ? "bg-rec-warning-bg" : "bg-rec-danger-bg-strong";
   const iconColor =
-    nota == null ? "text-rec-text-subtle" : nota >= 4.0 ? "text-rec-primary" : nota >= 3.0 ? "text-rec-warning-text" : "text-rec-danger-text";
+    nota == null ? "text-rec-text-subtle" : nota >= Math.max(4, passingThreshold) ? "text-rec-primary" : nota >= passingThreshold ? "text-rec-warning-text" : "text-rec-danger-text";
   const notaFinalBg =
     nota == null
       ? "bg-rec-bg-base border-rec-border-default"
-      : nota >= 4.0
+      : nota >= Math.max(4, passingThreshold)
         ? "bg-rec-success-bg border-rec-success-border"
-        : nota >= 3.0
+        : nota >= passingThreshold
           ? "bg-rec-warning-bg border-rec-warning-border"
           : "bg-rec-danger-bg border-rec-danger-border";
 
@@ -652,16 +438,16 @@ function StudentSubjectCard({
             </span>
             <span id={summaryId} className="flex items-center gap-3 mt-0.5 text-xs text-rec-text-subtle flex-wrap">
               {nota != null ? (
-                <span className={`font-semibold ${gradeColor(nota)}`}>
-                  {nota.toFixed(2)} · {gradeLabel(nota)}
+                <span className={`font-semibold ${gradeColor(nota, passingThreshold)}`}>
+                  {nota.toFixed(2)} · {gradeLabel(nota, passingThreshold)}
                 </span>
               ) : <span>Sin nota aún</span>}
-              {totalAbs > 0 && <span className="text-rec-warning-text">{totalAbs} ausencias</span>}
+              {totalAbs > 0 && <span className="text-rec-warning-text">{totalAbs} ausencias acumuladas</span>}
             </span>
           </span>
           {nota != null && (
-            <span className={`hidden sm:inline text-xs font-semibold px-2.5 py-1 rounded-full shrink-0 ${gradeBadgeClass(nota)}`}>
-              {gradeLabel(nota)}
+            <span className={`hidden sm:inline text-xs font-semibold px-2.5 py-1 rounded-full shrink-0 ${gradeBadgeClass(nota, passingThreshold)}`}>
+              {gradeLabel(nota, passingThreshold)}
             </span>
           )}
           {expanded ? (
@@ -698,12 +484,17 @@ function StudentSubjectCard({
             <p className="text-xs font-semibold uppercase tracking-wide text-rec-text-subtle mb-2">
               Mis evaluaciones
             </p>
+            {excluded > 0 && (
+              <p className="mb-2 text-sm text-rec-warning-text">
+                Hay {excluded} nota(s) sin peso positivo. El promedio ponderado solo incluye las que tienen peso mayor que cero.
+              </p>
+            )}
             {visibleEvals.length === 0 ? (
               <p className="text-xs text-rec-text-subtle italic">
                 {termSlotFilter === "all"
                   ? "Aún no hay evaluaciones registradas."
                   : `No hay evaluaciones en ${getTermSlotFilterLabel(termSlotFilter).toLowerCase()}.`}
-                {record.notaFinal != null && (
+                {termSlotFilter === "all" && record.notaFinal != null && (
                   <span className="block mt-1 text-rec-text-subtle">
                     Nota final registrada: {record.notaFinal.toFixed(2)} (sin detalle por evaluación).
                   </span>
@@ -715,13 +506,13 @@ function StudentSubjectCard({
                   const list = grouped.get(slot);
                   if (!list?.length) return null;
                   const slotLabel = slot === "none" ? "Sin corte asignado" : `Corte ${slot}`;
-                  const slotAvg = averageFromEvals(list);
+                  const slotAvg = gradeSummary(list).average;
                   return (
                     <div key={String(slot)} className="rounded-xl border border-rec-border-default bg-rec-bg-base/80 p-3">
                       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                         <span className="text-xs font-bold uppercase text-rec-text-muted">{slotLabel}</span>
                         {slotAvg != null && (
-                          <span className={`text-xs font-semibold ${gradeColor(slotAvg)}`}>
+                          <span className={`text-xs font-semibold ${gradeColor(slotAvg, passingThreshold)}`}>
                             Promedio corte: {slotAvg.toFixed(2)}
                           </span>
                         )}
@@ -769,8 +560,8 @@ function StudentSubjectCard({
               <p className="text-xs mb-1 text-rec-text-subtle">
                 {termSlotFilter === "all" ? "Nota final / resumen" : `Promedio ${getTermSlotFilterLabel(termSlotFilter).toLowerCase()}`}
               </p>
-              <p className={`text-2xl font-black ${gradeColor(nota)}`}>{nota != null ? nota.toFixed(2) : "—"}</p>
-              <p className={`text-xs font-semibold mt-0.5 ${gradeColor(nota)}`}>{gradeLabel(nota)}</p>
+              <p className={`text-2xl font-black ${gradeColor(nota, passingThreshold)}`}>{nota != null ? nota.toFixed(2) : "—"}</p>
+              <p className={`text-xs font-semibold mt-0.5 ${gradeColor(nota, passingThreshold)}`}>{gradeLabel(nota, passingThreshold)}</p>
               {record.finalSource === "OVERRIDE" && record.finalOverride != null && termSlotFilter === "all" && (
                 <p className="text-[10px] text-rec-text-secondary mt-1 font-semibold">
                   Ajuste docente: {record.finalOverride.toFixed(2)}
@@ -784,39 +575,8 @@ function StudentSubjectCard({
             </div>
           </div>
 
-          {!simMode && neededOnPending != null && (
-            <div
-              className={`rounded-xl border px-4 py-3 text-sm ${
-                neededOnPending > gradeScaleMax
-                  ? "bg-rec-warning-bg border-rec-warning-border text-rec-warning-text"
-                  : neededOnPending < 0
-                    ? "bg-rec-success-bg border-rec-success-border text-rec-success-text"
-                    : "bg-rec-bg-base border-rec-border-default text-rec-text-secondary"
-              }`}
-            >
-              {neededOnPending > gradeScaleMax ? (
-                <p>
-                  Con los cortes pendientes ({pendingSlots.length}), alcanzar {passingThreshold.toFixed(2)} podría
-                  requerir notas por encima de la escala máxima ({gradeScaleMax}). Habla con tu docente.
-                </p>
-              ) : neededOnPending < 0 ? (
-                <p className="font-semibold">¡Ya tienes promedio aprobatorio en esta materia (vista actual)!</p>
-              ) : (
-                <p>
-                  Necesitas un promedio de al menos{" "}
-                  <span className="font-black text-base">{neededOnPending.toFixed(2)}</span> en{" "}
-                  {pendingSlots.length === 1
-                    ? "la evaluación restante"
-                    : `las ${pendingSlots.length} evaluaciones restantes (cortes pendientes)`}{" "}
-                  para llegar a <span className="font-semibold">{passingThreshold.toFixed(2)}</span> (promedio simple
-                  asumiendo mismas notas en lo pendiente).
-                </p>
-              )}
-            </div>
-          )}
-
           <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-rec-text-subtle mb-2">Inasistencias</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-rec-text-subtle mb-2">Inasistencias de la materia · todos los cortes</p>
             <div className="grid grid-cols-3 gap-2 text-center">
               <div className="rounded-xl bg-rec-warning-bg border border-rec-warning-border p-3">
                 <p className="text-xs text-rec-text-subtle mb-1">Justificadas</p>
@@ -840,155 +600,13 @@ function StudentSubjectCard({
             </div>
           )}
 
-          <div className="rounded-2xl border border-rec-border-default bg-rec-bg-muted overflow-hidden">
-            <div className="flex items-center justify-between px-4 py-3">
-              <div className="flex items-center gap-2">
-                <FiZap className="w-4 h-4 text-rec-text-secondary" />
-                <p className="text-sm font-semibold text-rec-text-secondary">Simulador (no guarda)</p>
-              </div>
-              {!simMode ? (
-                <button
-                  type="button"
-                  onClick={enterSimMode}
-                  className="text-xs font-semibold text-rec-text-secondary hover:text-rec-text-primary px-3 py-1 rounded-lg bg-rec-bg-elevated hover:bg-rec-bg-subtle transition-colors"
-                >
-                  Simular
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={exitSimMode}
-                  className="text-xs font-semibold text-rec-text-subtle hover:text-rec-text-secondary px-3 py-1 rounded-lg bg-rec-bg-elevated hover:bg-rec-bg-base transition-colors"
-                >
-                  Salir
-                </button>
-              )}
-            </div>
-
-            {simMode && (
-              <div className="px-4 pb-4 space-y-4 border-t border-rec-border-default pt-3">
-                <p className="text-xs text-rec-text-secondary">
-                  Ajusta notas o pesos (%). Escala máxima {gradeScaleMax}. Umbral aprobación {passingThreshold.toFixed(2)}.
-                </p>
-
-                <div className="space-y-2">
-                  {simGrades.map((g, i) => (
-                    <div key={i} className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-rec-text-muted flex-1 min-w-[100px] truncate">{g.label}</span>
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        placeholder="%"
-                        className="w-14 rounded-xl border border-rec-border-default bg-rec-bg-elevated px-2 py-1.5 text-xs text-center"
-                        value={g.weight}
-                        onChange={(e) =>
-                          setSimGrades((prev) =>
-                            prev.map((item, idx) => (idx === i ? { ...item, weight: e.target.value } : item)),
-                          )
-                        }
-                      />
-                      <input
-                        type="number"
-                        step="0.01"
-                        min={0}
-                        max={gradeScaleMax}
-                        className={`w-24 rounded-xl border px-3 py-1.5 text-sm text-center font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--rec-primary)] transition-colors ${
-                          toNum(g.value) == null
-                            ? "border-rec-border-default bg-rec-bg-elevated"
-                            : (toNum(g.value) ?? 0) >= 4.0
-                              ? "border-rec-success-border bg-rec-success-bg text-rec-success-text"
-                              : (toNum(g.value) ?? 0) >= 3.0
-                                ? "border-rec-warning-border bg-rec-warning-bg text-rec-warning-text"
-                                : "border-rec-danger-border bg-rec-danger-bg text-rec-danger-text"
-                        }`}
-                        value={g.value}
-                        onChange={(e) =>
-                          setSimGrades((prev) =>
-                            prev.map((item, idx) => (idx === i ? { ...item, value: e.target.value } : item)),
-                          )
-                        }
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setSimGrades((prev) => prev.filter((_, idx) => idx !== i))}
-                        className="w-7 h-7 rounded-lg bg-rec-bg-elevated hover:bg-rec-danger-bg border border-rec-border-default flex items-center justify-center text-rec-text-subtle hover:text-rec-danger-text"
-                      >
-                        <FiMinus className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    setSimGrades((prev) => [
-                      ...prev,
-                      { label: `Hipotética ${prev.length + 1}`, value: "", weight: "" },
-                    ])
-                  }
-                  className="flex items-center gap-1 text-xs font-semibold text-rec-text-secondary hover:text-rec-text-primary"
-                >
-                  <FiPlus className="w-3.5 h-3.5" /> Agregar nota hipotética
-                </button>
-
-                {simGrades.length > 0 && (
-                  <div
-                    className={`rounded-xl border px-4 py-3 flex items-center justify-between ${
-                      simAvg == null
-                        ? "bg-rec-bg-elevated border-rec-border-default"
-                        : simAvg >= passingThreshold
-                          ? "bg-rec-success-bg border-rec-success-border"
-                          : "bg-rec-danger-bg border-rec-danger-border"
-                    }`}
-                  >
-                    <div>
-                      <p className="text-xs text-rec-text-subtle">Promedio simulado</p>
-                      <p className={`text-2xl font-black mt-0.5 ${gradeColor(simAvg)}`}>
-                        {simAvg != null ? simAvg.toFixed(2) : "—"}
-                      </p>
-                    </div>
-                    {simAvg != null && (
-                      <span className={`text-xs font-semibold px-3 py-1 rounded-full ${gradeBadgeClass(simAvg)}`}>
-                        {gradeLabel(simAvg)}
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {simNeededMessage && (
-                  <div className="rounded-xl border border-rec-border-default bg-rec-bg-elevated px-3 py-2 text-sm">
-                    {simNeededMessage.kind === "ok" && (
-                      <p className="text-rec-success-text font-semibold">¡Ya tienes promedio aprobatorio en el simulador!</p>
-                    )}
-                    {simNeededMessage.kind === "no_pending" && (
-                      <p className="text-rec-text-muted">
-                        No hay cortes pendientes en esta materia; sube las notas mostradas o habla con tu docente.
-                      </p>
-                    )}
-                    {simNeededMessage.kind === "already" && (
-                      <p className="text-rec-success-text font-semibold">
-                        Con esta simulación ya superas el mínimo para aprobar.
-                      </p>
-                    )}
-                    {simNeededMessage.kind === "impossible" && (
-                      <p className="text-rec-warning-text">
-                        Harían falta ~{simNeededMessage.x.toFixed(2)} de promedio en lo pendiente, por encima del máximo (
-                        {gradeScaleMax}). Revisa estrategia con tu docente.
-                      </p>
-                    )}
-                    {simNeededMessage.kind === "need" && (
-                      <p className="text-rec-text-secondary">
-                        Necesitas ~<span className="font-black">{simNeededMessage.x.toFixed(2)}</span> de promedio en{" "}
-                        {pendingSlots.length === 1 ? "la evaluación restante" : "las evaluaciones restantes"} para
-                        alcanzar {passingThreshold.toFixed(2)} (aprox., promedio simple).
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+          <GradeSimulator
+            key={termSlotFilter}
+            scope={getTermSlotFilterLabel(termSlotFilter)}
+            visibleEvals={visibleEvals}
+            gradeScaleMax={gradeScaleMax}
+            passingThreshold={passingThreshold}
+          />
 
           <p className="text-xs text-rec-text-subtle">
             Última actualización:{" "}
@@ -1001,6 +619,184 @@ function StudentSubjectCard({
         </div>
       )}
       </div>
+    </div>
+  );
+}
+
+function GradeSimulator({ scope, visibleEvals, gradeScaleMax, passingThreshold }: {
+  scope: string;
+  visibleEvals: NormalizedEval[];
+  gradeScaleMax: number;
+  passingThreshold: number;
+}) {
+  const [simMode, setSimMode] = useState(false);
+  const [simGrades, setSimGrades] = useState<SimGrade[]>([]);
+  const enterSimMode = () => {
+    setSimGrades(
+      visibleEvals.map((g) => ({
+        label: g.title,
+        value: String(g.grade),
+        weight: g.weight != null ? String(g.weight) : "",
+      })),
+    );
+    setSimMode(true);
+  };
+
+  const exitSimMode = () => {
+    setSimMode(false);
+    setSimGrades([]);
+  };
+
+  const toNum = (v: string) => {
+    const n = Number(v.trim());
+    return Number.isNaN(n) || v.trim() === "" ? null : n;
+  };
+
+  const result = simulateGrades(simGrades.map(g => ({
+    grade: toNum(g.value), weight: parseWeight(g.weight),
+  })), passingThreshold, gradeScaleMax);
+  const simAvg = result.average;
+
+  return (
+    <div className="rounded-2xl border border-rec-border-default bg-rec-bg-muted overflow-hidden">
+      <div className="flex items-center justify-between px-4 py-3">
+        <div className="flex items-center gap-2">
+          <FiZap className="w-4 h-4 text-rec-text-secondary" />
+          <p className="text-sm font-semibold text-rec-text-secondary">Simulador (no guarda)</p>
+        </div>
+        {!simMode ? (
+          <button
+            type="button"
+            onClick={enterSimMode}
+            className="text-xs font-semibold text-rec-text-secondary hover:text-rec-text-primary px-3 py-1 rounded-lg bg-rec-bg-elevated hover:bg-rec-bg-subtle transition-colors"
+          >
+            Simular
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={exitSimMode}
+            className="text-xs font-semibold text-rec-text-subtle hover:text-rec-text-secondary px-3 py-1 rounded-lg bg-rec-bg-elevated hover:bg-rec-bg-base transition-colors"
+          >
+            Salir
+          </button>
+        )}
+      </div>
+
+      {simMode && (
+        <div className="px-4 pb-4 space-y-4 border-t border-rec-border-default pt-3">
+          <p className="text-xs text-rec-text-secondary">
+            {scope} · Escala de 0 a {gradeScaleMax}. Meta {passingThreshold.toFixed(2)}.
+            Agrega una fila por cada actividad pendiente y deja su nota vacía para estimar la meta.
+            Si usas pesos, indica todos los porcentajes. Esta simulación no modifica tu definitiva.
+          </p>
+
+          <div className="space-y-2">
+            {simGrades.map((g, i) => (
+              <div key={i} className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-rec-text-muted flex-1 min-w-[100px] truncate">{g.label}</span>
+                <input
+                  type="text"
+                  aria-label={"Peso simulado de " + g.label}
+                  inputMode="decimal"
+                  placeholder="%"
+                  className="w-14 rounded-xl border border-rec-border-default bg-rec-bg-elevated px-2 py-1.5 text-xs text-center"
+                  value={g.weight}
+                  onChange={(e) =>
+                    setSimGrades((prev) =>
+                      prev.map((item, idx) => (idx === i ? { ...item, weight: e.target.value } : item)),
+                    )
+                  }
+                />
+                <input
+                  type="number"
+                  aria-label={"Nota simulada de " + g.label}
+                  step="0.01"
+                  min={0}
+                  max={gradeScaleMax}
+                  className={`w-24 rounded-xl border px-3 py-1.5 text-sm text-center font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--rec-primary)] transition-colors ${
+                    toNum(g.value) == null
+                      ? "border-rec-border-default bg-rec-bg-elevated"
+                      : (toNum(g.value) ?? 0) >= Math.max(4, passingThreshold)
+                        ? "border-rec-success-border bg-rec-success-bg text-rec-success-text"
+                        : (toNum(g.value) ?? 0) >= passingThreshold
+                          ? "border-rec-warning-border bg-rec-warning-bg text-rec-warning-text"
+                          : "border-rec-danger-border bg-rec-danger-bg text-rec-danger-text"
+                  }`}
+                  value={g.value}
+                  onChange={(e) =>
+                    setSimGrades((prev) =>
+                      prev.map((item, idx) => (idx === i ? { ...item, value: e.target.value } : item)),
+                    )
+                  }
+                />
+                <button
+                  type="button"
+                  onClick={() => setSimGrades((prev) => prev.filter((_, idx) => idx !== i))}
+                  className="w-7 h-7 rounded-lg bg-rec-bg-elevated hover:bg-rec-danger-bg border border-rec-border-default flex items-center justify-center text-rec-text-subtle hover:text-rec-danger-text"
+                >
+                  <FiMinus className="w-3 h-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              setSimGrades((prev) => [
+                ...prev,
+                { label: `Hipotética ${prev.length + 1}`, value: "", weight: "" },
+              ])
+            }
+            className="flex items-center gap-1 text-xs font-semibold text-rec-text-secondary hover:text-rec-text-primary"
+          >
+            <FiPlus className="w-3.5 h-3.5" /> Agregar nota hipotética
+          </button>
+
+          {simGrades.length > 0 && (
+            <div
+              className={`rounded-xl border px-4 py-3 flex items-center justify-between ${
+                simAvg == null
+                  ? "bg-rec-bg-elevated border-rec-border-default"
+                  : simAvg >= passingThreshold
+                    ? "bg-rec-success-bg border-rec-success-border"
+                    : "bg-rec-danger-bg border-rec-danger-border"
+              }`}
+            >
+              <div>
+                <p className="text-xs text-rec-text-subtle">Promedio simulado</p>
+                <p className={`text-2xl font-black mt-0.5 ${gradeColor(simAvg, passingThreshold)}`}>
+                  {simAvg != null ? simAvg.toFixed(2) : "—"}
+                </p>
+              </div>
+              {simAvg != null && (
+                <span className={`text-xs font-semibold px-3 py-1 rounded-full ${gradeBadgeClass(simAvg, passingThreshold)}`}>
+                  {gradeLabel(simAvg, passingThreshold)}
+                </span>
+              )}
+            </div>
+          )}
+
+          <div role="status" className="text-sm text-rec-text-secondary">
+            {result.kind === "invalid" && (
+              <p>Revisa los datos. Usa notas entre 0 y {gradeScaleMax} y pesos entre 0 y 100.</p>
+            )}
+            {result.kind === "mixed" && (
+              <p>Faltan pesos positivos. El promedio de las notas registradas solo usa pesos positivos cuando los hay. Completa los pesos o bórralos todos para estimar la meta.</p>
+            )}
+            {result.kind === "impossible" && (
+              <p>Con estos pesos y notas, el máximo posible es {result.maximum.toFixed(2)}. Consulta las opciones de apoyo con tu docente.</p>
+            )}
+            {result.kind === "needed" && (
+              <p>Con este escenario, {result.needed.toFixed(2)} en cada actividad pendiente ({result.count}) alcanza la meta de {passingThreshold.toFixed(2)}.</p>
+            )}
+            {result.kind === "current" && (
+              <p>Para estimar lo que falta, agrega las actividades pendientes. Los cortes disponibles no indican cuántas quedan.</p>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

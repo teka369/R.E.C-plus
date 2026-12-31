@@ -1,0 +1,34 @@
+import { expect, test } from '@playwright/test';
+import { gradeLabel, gradeSummary, parseWeight, simulateGrades } from '../lib/academicGrades';
+
+test('La vista previa y la simulación respetan los mismos pesos que la definitiva', () => {
+  const scenarios = [
+    [50, 50, 3], [80, 20, 2.4], [20, 80, 3.6], [null, null, 3],
+    [80, null, 2], [null, 20, 4], [100, 0, 2], [0, 0, 3],
+  ] as const;
+  for (const [a, b, expected] of scenarios) {
+    const rows = [{ grade: 2, weight: a }, { grade: 4, weight: b }];
+    expect(gradeSummary(rows).average).toBe(expected);
+    expect(simulateGrades(rows, 3, 5).average).toBe(expected);
+  }
+  expect(gradeSummary([{ grade: 0, weight: 20 }, { grade: null, weight: 80 }]).average).toBe(0);
+  expect(gradeSummary([]).average).toBeNull();
+  expect(gradeLabel(3.2, 3.5)).toBe('En riesgo');
+  expect(gradeLabel(3.5, 3.5)).toBe('Suficiente');
+  expect(parseWeight('')).toBeNull();
+  expect(parseWeight('12,5')).toBe(12.5);
+  expect(parseWeight('101')).toBeNaN();
+});
+
+test('La proyección requiere pendientes explícitos y refleja la escala y el redondeo', () => {
+  const known = { grade: 2, weight: 80 };
+  const next = { grade: null, weight: 20 };
+  expect(simulateGrades([known], 3, 5).kind).toBe('current');
+  expect(simulateGrades([known, next], 3, 5)).toMatchObject({ kind: 'impossible', maximum: 2.6 });
+  expect(simulateGrades([known, { ...next, weight: null }], 3, 5).kind).toBe('mixed');
+  expect(simulateGrades([{ ...known, grade: 6 }], 3, 5).kind).toBe('invalid');
+  expect(simulateGrades([{ grade: 2, weight: 40 }, { grade: null, weight: 60 }], 3, 5))
+    .toMatchObject({ kind: 'needed', needed: 3.67, count: 1 });
+  expect(simulateGrades([{ grade: 2, weight: null }, { grade: null, weight: null }], 3, 5))
+    .toMatchObject({ kind: 'needed', needed: 4, count: 1 });
+});

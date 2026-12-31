@@ -517,6 +517,70 @@ describe('PerformanceService (unit)', () => {
       expect(result.records[0].evaluaciones).toHaveLength(1);
     });
 
+    it('v2 pondera igual en el grupo y el estudiante sin una definitiva guardada', async () => {
+      prisma.user.findUnique.mockResolvedValue({ id: 20, institutionId: 100 });
+      prisma.studentGroup.findFirst.mockResolvedValue({
+        id: 100,
+        studentId: 20,
+        groupId: 10,
+        group: { id: 10, nombre: '1A', grade: { id: 1, nombre: 'Primero' } },
+      });
+      prisma.studentAcademicRecord.findMany.mockResolvedValue([
+        {
+          studentId: 20,
+          subjectId: 1,
+          notaFinal: null,
+          academicOfferingId: 200,
+          subject: { id: 1, nombre: 'Matemáticas' },
+          inasistenciasJustificadas: 0,
+          inasistenciasInjustificadas: 0,
+        },
+      ]);
+      prisma.academicPeriod.findFirst.mockResolvedValue({ id: 5, estado: 'ACTIVE' });
+      prisma.academicOffering.findMany.mockResolvedValue([{ id: 200 }]);
+      (prisma as any).institutionGradingPolicy = { findUnique: jest.fn() };
+      (prisma as any).institutionGradingPolicy.findUnique.mockResolvedValue({
+        gradingMode: 'SIMPLE',
+        gradeScaleMax: 5,
+        passingThreshold: 3.5,
+      });
+      const entries = [2, 4].map((nota, i) => ({
+        studentGroupId: 100,
+        nota,
+        academicEvaluation: {
+          id: 300 + i,
+          academicOfferingId: 200,
+          orden: i + 1,
+          titulo: 'Parcial ' + (i + 1),
+          tipo: 'PARCIAL',
+          termSlot: 1,
+          porcentaje: i === 0 ? 80 : 20,
+        },
+      }));
+      prisma.evaluationGrade.findMany.mockResolvedValue(entries);
+      const weighted = await service.getStudentAcademic(estudianteActor, 20, 2);
+      expect(weighted.records[0].promedioMateria).toBe(2.4);
+      expect(weighted.summary.promedioGeneral).toBe(2.4);
+      prisma.group.findFirst.mockResolvedValue({ id: 10 });
+      prisma.group.findUnique.mockResolvedValue({
+        id: 10,
+        nombre: '1A',
+        institutionId: 100,
+        grade: { id: 1, nombre: 'Primero' },
+        subjects: [{ subject: { id: 1, nombre: 'Matemáticas' } }],
+      });
+      prisma.studentGroup.findMany.mockResolvedValue([
+        { id: 100, studentId: 20, student: { id: 20 } },
+      ]);
+      const group = await service.getGroupAcademicOverview(secretariaActor, 10, 2);
+      expect(group.students[0].records[0].promedioMateria).toBe(2.4);
+      expect(group.stats).toMatchObject({
+        groupAverage: 2.4,
+        passingThreshold: 3.5,
+        approvedCount: 0,
+      });
+    });
+
     it('rechaza ESTUDIANTE viendo otro estudiante', async () => {
       await expect(
         service.getStudentAcademic(estudianteActor, 999),

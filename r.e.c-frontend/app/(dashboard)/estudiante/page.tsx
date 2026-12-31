@@ -152,10 +152,7 @@ export default function EstudiantePanel() {
               {group.subjects.map((subject) => {
                 const count = countsBySubject.get(subject.id);
                 const academicRecord = records.get(subject.id);
-                const promedio =
-                  academicRecord?.promedioMateria ??
-                  academicRecord?.notaFinal ??
-                  null;
+                const promedio = academicRecord?.notaFinal ?? academicRecord?.promedioMateria ?? null;
                 return (
                   <li
                     key={subject.id}
@@ -169,7 +166,7 @@ export default function EstudiantePanel() {
                         {count?.materials ?? 0} materiales ·{" "}
                         {count?.syllabi ?? 0} temarios de tu grupo
                         {promedio !== null
-                          ? ` · promedio ${promedio.toFixed(1)}`
+                          ? " · " + (academicRecord?.notaFinal != null ? "definitiva " : "promedio ") + promedio.toFixed(2)
                           : ""}
                       </p>
                     </div>

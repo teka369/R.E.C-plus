@@ -1,6 +1,9 @@
 "use client";
 
 import { getErrorMessage } from "@/lib/errors";
+import {
+  computeAverage, displayAverage, gradeLabel, gradeSummary, legacySlot, parseWeight,
+} from "@/lib/academicGrades";
 import { LegacyAcademicRecords } from "@/components/LegacyAcademicRecords";
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
@@ -33,21 +36,12 @@ import {
 } from "react-icons/fi";
 
 const COBERTURA_GRUPO_TOOLTIP =
-  "Porcentaje de estudiantes con al menos una nota registrada en el período seleccionado.";
+  "Porcentaje de estudiantes con al menos una nota registrada en el corte seleccionado.";
 
 const COBERTURA_ESTUDIANTE_TOOLTIP =
-  "Porcentaje de materias con al menos una nota registrada en el período seleccionado (respecto al total de materias asignadas al docente en este grupo).";
+  "Porcentaje de materias con al menos una nota registrada en el corte seleccionado (respecto al total de materias asignadas al docente en este grupo).";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
-
-type PeriodAbsenceEntry = {
-  justificadas: string;
-  injustificadas: string;
-};
-
-type PeriodAbsenceMap = Record<number, PeriodAbsenceEntry>;
-
-const PERIOD_NUMBERS = [1, 2, 3, 4] as const;
 
 type EvaluationEditorRow = {
   clientId: string;
@@ -65,7 +59,8 @@ type RemovedPersistedEvaluation = { evaluationId: number; title: string };
 type SubjectFormState = {
   evaluations: EvaluationEditorRow[];
   removedPersisted: RemovedPersistedEvaluation[];
-  periodAbsences: PeriodAbsenceMap;
+  justificadas: string;
+  injustificadas: string;
   observaciones: string;
 };
 
@@ -76,60 +71,11 @@ function newClientId(): string {
   return `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-function computeAverage(values: Array<number | null | undefined>): number | null {
-  const valid = values.filter((v): v is number => v != null && !Number.isNaN(v));
-  if (!valid.length) return null;
-  return Number((valid.reduce((a, b) => a + b, 0) / valid.length).toFixed(2));
-}
-
 function toNum(value: string): number | undefined {
   const t = value.trim();
   if (!t) return undefined;
   const n = Number(t);
   return Number.isNaN(n) ? undefined : n;
-}
-
-function toNonNegativeInt(value: unknown): number {
-  if (typeof value !== "number" || Number.isNaN(value) || value < 0) return 0;
-  return Math.trunc(value);
-}
-
-function createEmptyPeriodAbsenceMap(): PeriodAbsenceMap {
-  return {
-    1: { justificadas: "0", injustificadas: "0" },
-    2: { justificadas: "0", injustificadas: "0" },
-    3: { justificadas: "0", injustificadas: "0" },
-    4: { justificadas: "0", injustificadas: "0" },
-  };
-}
-
-function buildPeriodAbsenceMapFromTotals(
-  fallbackJustified: number,
-  fallbackUnjustified: number,
-): PeriodAbsenceMap {
-  const map = createEmptyPeriodAbsenceMap();
-  if (fallbackJustified > 0 || fallbackUnjustified > 0) {
-    map[1] = {
-      justificadas: String(fallbackJustified),
-      injustificadas: String(fallbackUnjustified),
-    };
-  }
-  return map;
-}
-
-function getAbsenceTotalsFromMap(map: PeriodAbsenceMap): {
-  justificadas: number;
-  injustificadas: number;
-} {
-  return PERIOD_NUMBERS.reduce(
-    (acc, period) => {
-      const entry = map[period];
-      acc.justificadas += toNonNegativeInt(Number(entry.justificadas));
-      acc.injustificadas += toNonNegativeInt(Number(entry.injustificadas));
-      return acc;
-    },
-    { justificadas: 0, injustificadas: 0 },
-  );
 }
 
 function fromRecord(record: StudentAcademicRecord | undefined): SubjectFormState {
@@ -153,8 +99,7 @@ function fromRecord(record: StudentAcademicRecord | undefined): SubjectFormState
       evaluationId: v.evaluationId,
       templateUpdatedAt: v.templateUpdatedAt,
       title: v.titulo,
-      termSlot:
-        typeof v.termSlot === "number" && v.termSlot >= 1 && v.termSlot <= 4 ? v.termSlot : null,
+      termSlot: legacySlot(v),
       weight: v.porcentaje == null ? "" : String(v.porcentaje),
       grade: typeof v.nota === "number" ? String(v.nota) : "",
     };
@@ -163,33 +108,24 @@ function fromRecord(record: StudentAcademicRecord | undefined): SubjectFormState
   return {
     evaluations,
     removedPersisted: [],
-    periodAbsences: buildPeriodAbsenceMapFromTotals(
-      record?.inasistenciasJustificadas ?? 0,
-      record?.inasistenciasInjustificadas ?? 0,
-    ),
+    justificadas: String(record?.inasistenciasJustificadas ?? 0),
+    injustificadas: String(record?.inasistenciasInjustificadas ?? 0),
     observaciones: record?.observaciones ?? "",
   };
 }
 
-function gradeColor(value: number | null | undefined): string {
+function gradeColor(value: number | null | undefined, passingThreshold: number): string {
   if (value == null) return "text-rec-text-subtle";
-  if (value >= 4.0) return "text-[color:var(--rec-primary)]";
-  if (value >= 3.0) return "text-rec-warning-text";
+  if (value >= Math.max(4, passingThreshold)) return "text-[color:var(--rec-primary)]";
+  if (value >= passingThreshold) return "text-rec-warning-text";
   return "text-rec-danger-text";
 }
 
-function gradeBadgeClass(value: number | null | undefined): string {
+function gradeBadgeClass(value: number | null | undefined, passingThreshold: number): string {
   if (value == null) return "bg-rec-bg-muted text-rec-text-subtle";
-  if (value >= 4.0) return "bg-[color:var(--rec-soft)] text-[color:var(--rec-primary-strong)]";
-  if (value >= 3.0) return "bg-rec-warning-bg text-rec-warning-text";
+  if (value >= Math.max(4, passingThreshold)) return "bg-[color:var(--rec-soft)] text-[color:var(--rec-primary-strong)]";
+  if (value >= passingThreshold) return "bg-rec-warning-bg text-rec-warning-text";
   return "bg-rec-danger-bg-strong text-rec-danger-text";
-}
-
-function gradeLabel(value: number | null | undefined): string {
-  if (value == null) return "Sin nota";
-  if (value >= 4.0) return "Aprobado";
-  if (value >= 3.0) return "Suficiente";
-  return "En riesgo";
 }
 
 function getRecordAbsences(record: StudentAcademicRecord): {
@@ -220,48 +156,14 @@ function getStudentAbsenceTotals(records: StudentAcademicRecord[]): {
 }
 
 function getTermSlotFilterLabel(termSlotFilter: string): string {
-  return termSlotFilter === "all" ? "Todos los períodos" : `Período ${termSlotFilter}`;
-}
-
-function filterEvalNotesBySlot(
-  evaluaciones: StudentAcademicRecord["evaluaciones"],
-  slot: number,
-): number[] {
-  if (!evaluaciones?.length) return [];
-  const out: number[] = [];
-  for (const e of evaluaciones) {
-    if (e && typeof e === "object" && "grade" in e && typeof (e as { grade: unknown }).grade === "number") {
-      const v = e as StudentEvaluationV2;
-      if (v.termSlot === slot) out.push(v.grade);
-    } else if (e && typeof e === "object" && "nota" in e) {
-      const v = e as AcademicEvaluationGrade;
-      const ts =
-        typeof v.termSlot === "number"
-          ? v.termSlot
-          : v.orden >= 1 && v.orden <= 4
-            ? v.orden
-            : null;
-      if (ts === slot && typeof v.nota === "number") out.push(v.nota);
-    }
-  }
-  return out;
-}
-
-function getRecordPeriodAverage(record: StudentAcademicRecord, termSlotFilter: string): number | null {
-  if (termSlotFilter === "all") {
-    return record.notaFinal ?? record.promedioMateria;
-  }
-  const slot = Number(termSlotFilter);
-  const notes = filterEvalNotesBySlot(record.evaluaciones, slot);
-  if (notes.length > 0) return computeAverage(notes);
-  return null;
+  return termSlotFilter === "all" ? "Todos los cortes" : `Corte ${termSlotFilter}`;
 }
 
 function getStudentAverageForFilter(
   records: StudentAcademicRecord[],
   termSlotFilter: string,
 ): number | null {
-  return computeAverage(records.map((r) => getRecordPeriodAverage(r, termSlotFilter)));
+  return computeAverage(records.map((r) => displayAverage(r, termSlotFilter)));
 }
 
 function filterRecordsForTeacher(
@@ -272,32 +174,8 @@ function filterRecordsForTeacher(
   return records.filter((r) => subjectIds.has(r.subjectId));
 }
 
-function recordCountsForProgress(
-  record: StudentAcademicRecord,
-  termSlotFilter: string,
-): boolean {
-  if (termSlotFilter === "all") {
-    return (record.evaluaciones?.length ?? 0) > 0 || record.notaFinal != null;
-  }
-  const slot = Number(termSlotFilter);
-  const evals = record.evaluaciones;
-  if (!evals?.length) return false;
-  for (const e of evals) {
-    if (e && typeof e === "object" && "grade" in e && typeof (e as { grade: unknown }).grade === "number") {
-      const v = e as StudentEvaluationV2;
-      if (v.termSlot === slot) return true;
-    } else if (e && typeof e === "object" && "nota" in e) {
-      const v = e as AcademicEvaluationGrade;
-      const ts =
-        typeof v.termSlot === "number"
-          ? v.termSlot
-          : v.orden >= 1 && v.orden <= 4
-            ? v.orden
-            : null;
-      if (ts === slot && typeof v.nota === "number") return true;
-    }
-  }
-  return false;
+function recordCountsForProgress(record: StudentAcademicRecord, filter: string) {
+  return displayAverage(record, filter) != null;
 }
 
 function resolveCannotSaveGradesReason(overview: GroupAcademicOverview | null): string | null {
@@ -389,40 +267,24 @@ export default function DocenteGestionAcademicaPage() {
   }, [selectedStudent, termSlotFilter, subjectIdsAssignedToTeacher]);
 
   const groupStats = useMemo(() => {
-    if (!overview) return null;
+    if (!overview?.stats) return null;
     const stats = overview.stats;
-    if (!stats) return null;
-    const enRiesgo = overview.students.filter((s) => {
-      const recs = filterRecordsForTeacher(s.records, subjectIdsAssignedToTeacher);
-      const avg = getStudentAverageForFilter(recs, termSlotFilter);
-      return avg != null && avg < stats.passingThreshold;
-    }).length;
+    const total = stats.totalStudents;
+    const averages = overview.students.map(({ records }) =>
+      getStudentAverageForFilter(filterRecordsForTeacher(records, subjectIdsAssignedToTeacher), termSlotFilter),
+    ).filter((avg): avg is number => avg != null);
+    // Keep the same denominator (all enrolled students) as the server.
+    const all = termSlotFilter === "all";
+    const aprobados = all ? stats.approvedCount : averages.filter(avg => avg >= passingThreshold).length;
+    const coverage = all ? stats.coverageCount : averages.length;
     return {
-      total: stats.totalStudents,
-      promedio: stats.groupAverage,
-      pctAprobados: Math.round(stats.approvalRate),
-      aprobados: stats.approvedCount,
-      enRiesgo,
-      coverage: stats.coverageCount,
+      total, aprobados, coverage,
+      promedio: all ? stats.groupAverage : computeAverage(averages),
+      pctAprobados: total ? Math.round(100 * aprobados / total) : 0,
+      pctCobertura: total ? Math.round(100 * coverage / total) : 0,
+      enRiesgo: averages.filter(avg => avg < passingThreshold).length,
     };
-  }, [overview, termSlotFilter, subjectIdsAssignedToTeacher]);
-
-  /** Cobertura: con "todos los períodos" usa el conteo canónico del backend; con período N, cuenta en frontend. */
-  const groupCoverageDisplay = useMemo(() => {
-    if (!overview?.stats) return { count: 0, pct: 0 };
-    const total = overview.stats.totalStudents;
-    if (total === 0) return { count: 0, pct: 0 };
-    if (termSlotFilter === "all") {
-      const count = overview.stats.coverageCount;
-      return { count, pct: Math.round((count / total) * 100) };
-    }
-    const count = overview.students.filter((s) =>
-      filterRecordsForTeacher(s.records, subjectIdsAssignedToTeacher).some((r) =>
-        recordCountsForProgress(r, termSlotFilter),
-      ),
-    ).length;
-    return { count, pct: Math.round((count / total) * 100) };
-  }, [overview, termSlotFilter, subjectIdsAssignedToTeacher]);
+  }, [overview, termSlotFilter, subjectIdsAssignedToTeacher, passingThreshold]);
 
   useEffect(() => {
     const run = async () => {
@@ -504,7 +366,11 @@ export default function DocenteGestionAcademicaPage() {
       return;
     }
 
-    const totals = getAbsenceTotalsFromMap(form.periodAbsences);
+    const invalidWeight = form.evaluations.find(ev => Number.isNaN(parseWeight(ev.weight)));
+    if (invalidWeight) {
+      setError('Revisa el peso de “' + (invalidWeight.title || "Evaluación") + '”. Usa un número de 0 a 100 o deja el campo vacío.');
+      return;
+    }
     const evaluationPayload = [
       ...form.evaluations.map((ev) => ({
         evaluationId: ev.evaluationId,
@@ -513,7 +379,7 @@ export default function DocenteGestionAcademicaPage() {
         termSlot: ev.termSlot,
         updateMetadata: ev.evaluationId == null || Boolean(ev.metadataEdited),
         expectedTemplateUpdatedAt: ev.templateUpdatedAt,
-        weight: toNum(ev.weight),
+        weight: parseWeight(ev.weight),
         grade: toNum(ev.grade) ?? null,
       })),
       ...form.removedPersisted.map((r) => ({
@@ -527,8 +393,8 @@ export default function DocenteGestionAcademicaPage() {
     const payload: UpsertStudentAcademicInput = {
       expectedAcademicPeriodId: overview?.academicPeriod?.id,
       evaluations: evaluationPayload,
-      inasistenciasJustificadas: totals.justificadas,
-      inasistenciasInjustificadas: totals.injustificadas,
+      inasistenciasJustificadas: Number(form.justificadas),
+      inasistenciasInjustificadas: Number(form.injustificadas),
       observaciones: form.observaciones.trim() || undefined,
     };
 
@@ -556,7 +422,7 @@ export default function DocenteGestionAcademicaPage() {
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi jornada</p>
             <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Gestión académica</h1>
             <p className="mt-1 text-sm text-rec-text-muted">
-              Evaluaciones por período, inasistencias y observaciones por estudiante y materia.
+              Evaluaciones por corte, inasistencias y observaciones por estudiante y materia.
             </p>
             {overview?.academicPeriod != null ? (
               <p className="mt-2 text-sm text-rec-text-secondary">
@@ -624,7 +490,7 @@ export default function DocenteGestionAcademicaPage() {
               </label>
               <label className="block">
                 <span className="text-xs font-semibold uppercase tracking-wide text-rec-text-subtle mb-2 block">
-                  Período (filtro)
+                  Corte (filtro)
                 </span>
                 <select
                   className="w-full rounded-xl border px-4 py-2.5 text-sm font-medium text-rec-text-primary focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
@@ -632,10 +498,10 @@ export default function DocenteGestionAcademicaPage() {
                   value={termSlotFilter}
                   onChange={(e) => setTermSlotFilter(e.target.value)}
                 >
-                  <option value="all">Todos los períodos</option>
+                  <option value="all">Todos los cortes</option>
                   {[1, 2, 3, 4].map((n) => (
                     <option key={n} value={String(n)}>
-                      Período {n}
+                      Corte {n}
                       {slotsWithData.has(n) ? " · con datos" : ""}
                     </option>
                   ))}
@@ -673,9 +539,9 @@ export default function DocenteGestionAcademicaPage() {
 
           {groupStats && !loadingOverview && (
             <p id="tour-ges-kpis" className="text-sm text-rec-text-secondary">
-              {groupStats.total} estudiantes · promedio {groupStats.promedio != null ? groupStats.promedio.toFixed(2) : "—"} · aprobación {groupStats.pctAprobados}% ({groupStats.aprobados} de {groupStats.total}) · cobertura {groupCoverageDisplay.pct}% ({groupCoverageDisplay.count}/{groupStats.total}, {getTermSlotFilterLabel(termSlotFilter)})
+          {getTermSlotFilterLabel(termSlotFilter)} · {groupStats.total} estudiantes · promedio {groupStats.promedio?.toFixed(2) ?? "—"} · aprobación {groupStats.coverage ? groupStats.pctAprobados + "%" : "—"} ({groupStats.aprobados} de {groupStats.total}) · cobertura {groupStats.pctCobertura}% ({groupStats.coverage}/{groupStats.total})
               <InfoTooltip text={COBERTURA_GRUPO_TOOLTIP} label="Información sobre cobertura del grupo" />
-              {" "}· {groupStats.enRiesgo} en riesgo bajo {passingThreshold.toFixed(1)}
+              {" "}· {groupStats.enRiesgo} en riesgo bajo {passingThreshold.toFixed(2)}
             </p>
           )}
 
@@ -732,12 +598,12 @@ export default function DocenteGestionAcademicaPage() {
                               </p>
                               <p className="text-xs text-rec-text-subtle">
                                 {totalAbs > 0
-                                  ? `${totalAbs} inasistencias en la materia`
+                              ? `${totalAbs} inasistencias acumuladas`
                                   : "Sin inasistencias"}
                               </p>
                             </div>
                             <div className="flex flex-col items-end gap-0.5 flex-shrink-0">
-                              <span className={`text-sm font-bold ${gradeColor(studentAvg)}`}>
+                              <span className={`text-sm font-bold ${gradeColor(studentAvg, passingThreshold)}`}>
                                 {studentAvg != null ? studentAvg.toFixed(2) : "—"}
                               </span>
                               {atRisk && <FiAlertTriangle className="w-3 h-3 text-rec-danger-text" />}
@@ -849,6 +715,7 @@ export default function DocenteGestionAcademicaPage() {
                               disabled={!editable}
                               saving={savingSubjectId === subject.id}
                               termSlotFilter={termSlotFilter}
+                      passingThreshold={passingThreshold}
                               cannotSaveGradesReason={cannotSaveGradesReason}
                               recordFinal={{
                                 notaFinal: record?.notaFinal ?? null,
@@ -924,13 +791,13 @@ function StudentSummaryCard({
           </div>
         </div>
         <div className="flex flex-col items-end gap-1.5">
-          <span className={`text-3xl font-black ${gradeColor(promedioGeneral)}`}>
+          <span className={`text-3xl font-black ${gradeColor(promedioGeneral, passingThreshold)}`}>
             {promedioGeneral != null ? promedioGeneral.toFixed(2) : "—"}
           </span>
           <span
-            className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${gradeBadgeClass(promedioGeneral)}`}
+            className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${gradeBadgeClass(promedioGeneral, passingThreshold)}`}
           >
-            {gradeLabel(promedioGeneral)}
+            {gradeLabel(promedioGeneral, passingThreshold)}
           </span>
         </div>
       </div>
@@ -955,11 +822,11 @@ function StudentSummaryCard({
         </div>
         <div className="rounded-xl bg-rec-warning-bg px-3 py-3">
           <p className="text-xl font-bold text-rec-warning-text">{totalJust}</p>
-          <p className="text-xs text-rec-text-subtle mt-0.5">Inas. justificadas</p>
+          <p className="text-xs text-rec-text-subtle mt-0.5">Justificadas acumuladas</p>
         </div>
         <div className="rounded-xl bg-rec-danger-bg px-3 py-3">
           <p className="text-xl font-bold text-rec-danger-text">{totalInjust}</p>
-          <p className="text-xs text-rec-text-subtle mt-0.5">Inas. injustificadas</p>
+          <p className="text-xs text-rec-text-subtle mt-0.5">Injustificadas acumuladas</p>
         </div>
       </div>
 
@@ -993,6 +860,7 @@ function SubjectEditor({
   disabled,
   saving,
   termSlotFilter,
+  passingThreshold,
   cannotSaveGradesReason,
   recordFinal,
   onSave,
@@ -1003,6 +871,7 @@ function SubjectEditor({
   disabled: boolean;
   saving: boolean;
   termSlotFilter: string;
+  passingThreshold: number;
   cannotSaveGradesReason: string | null;
   recordFinal: {
     notaFinal: number | null;
@@ -1026,48 +895,29 @@ function SubjectEditor({
     });
   }, [form.evaluations, termSlotFilter]);
 
-  const scopedForAverage = useMemo(() => {
-    return termSlotFilter === "all" ? form.evaluations : visibleEvaluations;
-  }, [form.evaluations, termSlotFilter, visibleEvaluations]);
-
-  const gradeValuesScoped = scopedForAverage.map((e) => toNum(e.grade) ?? null);
-  const autoPromedioScoped = computeAverage(gradeValuesScoped);
-
-  const gradeValuesAll = form.evaluations.map((e) => toNum(e.grade) ?? null);
-  const autoPromedioAll = computeAverage(gradeValuesAll);
-
-  const headerPreview =
-    termSlotFilter === "all" ? autoPromedioAll : (autoPromedioScoped ?? autoPromedioAll);
-
-  const termFromFilter = termSlotFilter === "all" ? null : Number(termSlotFilter);
-  const currentPeriodAbsences =
-    termFromFilter != null ? form.periodAbsences[termFromFilter] : null;
-  const totals = getAbsenceTotalsFromMap(form.periodAbsences);
-  const totalAbs = totals.justificadas + totals.injustificadas;
-  const periodAbsJustified = currentPeriodAbsences
-    ? toNonNegativeInt(Number(currentPeriodAbsences.justificadas))
-    : 0;
-  const periodAbsUnjustified = currentPeriodAbsences
-    ? toNonNegativeInt(Number(currentPeriodAbsences.injustificadas))
-    : 0;
-  const periodAbsTotal = periodAbsJustified + periodAbsUnjustified;
-  const canEditPeriodAbsences = !disabled && termFromFilter != null;
+  const summary = gradeSummary(visibleEvaluations.map(ev => ({
+    grade: toNum(ev.grade) ?? null,
+    weight: parseWeight(ev.weight),
+  })));
+  const invalidWeight = visibleEvaluations.some(ev => Number.isNaN(parseWeight(ev.weight)));
+  const headerPreview = invalidWeight ? null : summary.average;
+  const totalAbs = Number(form.justificadas) + Number(form.injustificadas);
 
   const iconBg =
     headerPreview == null
       ? "bg-rec-bg-muted"
-      : headerPreview >= 4.0
+      : headerPreview >= Math.max(4, passingThreshold)
         ? "bg-rec-success-bg-muted"
-        : headerPreview >= 3.0
+        : headerPreview >= passingThreshold
           ? "bg-rec-warning-bg"
           : "bg-rec-danger-bg-strong";
 
   const iconColor =
     headerPreview == null
       ? "text-rec-text-subtle"
-      : headerPreview >= 4.0
+      : headerPreview >= Math.max(4, passingThreshold)
         ? "text-rec-primary"
-        : headerPreview >= 3.0
+        : headerPreview >= passingThreshold
           ? "text-rec-warning-text"
           : "text-rec-danger-text";
 
@@ -1154,33 +1004,22 @@ function SubjectEditor({
           </span>
           <span id={summaryId} className="flex items-center gap-3 mt-0.5 text-xs text-rec-text-subtle flex-wrap">
             {headerPreview != null ? (
-              <span className={`font-semibold ${gradeColor(headerPreview)}`}>
-                {headerPreview.toFixed(2)} · {gradeLabel(headerPreview)}
+              <span className={`font-semibold ${gradeColor(headerPreview, passingThreshold)}`}>
+                Vista previa {headerPreview.toFixed(2)} · {gradeLabel(headerPreview, passingThreshold)}
               </span>
-            ) : null}
-            {termFromFilter != null ? (
-              periodAbsTotal > 0 ? (
-                <span className="text-rec-warning-text">
-                  {periodAbsTotal} ausencias en {getTermSlotFilterLabel(termSlotFilter)}
-                </span>
-              ) : (
-                <span className="text-rec-text-subtle">
-                  Sin ausencias en {getTermSlotFilterLabel(termSlotFilter)}
-                </span>
-              )
-            ) : totalAbs > 0 ? (
-              <span className="text-rec-warning-text">{totalAbs} ausencias</span>
-            ) : null}
-            {headerPreview == null && form.evaluations.length === 0 && (
-              <span>Sin evaluaciones aún</span>
+            ) : (
+              <span>{invalidWeight ? "Revisa los pesos" : termSlotFilter === "all" ? "Sin notas" : "Sin notas en este corte"}</span>
+            )}
+            {totalAbs > 0 && (
+              <span className="text-rec-warning-text">{totalAbs} ausencias acumuladas</span>
             )}
           </span>
         </span>
         {headerPreview != null && (
           <span
-            className={`hidden sm:inline text-xs font-semibold px-2.5 py-1 rounded-full flex-shrink-0 ${gradeBadgeClass(headerPreview)}`}
+            className={`hidden sm:inline text-xs font-semibold px-2.5 py-1 rounded-full flex-shrink-0 ${gradeBadgeClass(headerPreview, passingThreshold)}`}
           >
-            {gradeLabel(headerPreview)}
+            {gradeLabel(headerPreview, passingThreshold)}
           </span>
         )}
         {expanded ? (
@@ -1229,7 +1068,7 @@ function SubjectEditor({
             {visibleEvaluations.length === 0 && (
               <p className="text-xs text-rec-text-subtle italic mb-2">
                 {termSlotFilter === "all"
-                  ? "No hay evaluaciones. Añade una con el botón superior o guarda desde otro período."
+                  ? "No hay evaluaciones. Añade una con el botón superior o guarda desde otro corte."
                   : `No hay evaluaciones en ${getTermSlotFilterLabel(termSlotFilter)}.`}
               </p>
             )}
@@ -1238,7 +1077,7 @@ function SubjectEditor({
               {visibleEvaluations.map((ev) => (
                 <div key={ev.clientId} className="flex flex-wrap items-center gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-1 rounded-lg bg-rec-bg-muted text-rec-text-muted whitespace-nowrap">
-                    {ev.termSlot != null ? `Período ${ev.termSlot}` : "Sin período"}
+                    {ev.termSlot != null ? `Corte ${ev.termSlot}` : "Sin corte"}
                   </span>
                   <select
                     className="w-28 rounded-xl border px-2 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)] disabled:opacity-60"
@@ -1251,11 +1090,11 @@ function SubjectEditor({
                     }
                     disabled={disabled}
                   >
-                    <option value="">Sin período</option>
-                    <option value="1">Período 1</option>
-                    <option value="2">Período 2</option>
-                    <option value="3">Período 3</option>
-                    <option value="4">Período 4</option>
+                    <option value="">Sin corte</option>
+                    <option value="1">Corte 1</option>
+                    <option value="2">Corte 2</option>
+                    <option value="3">Corte 3</option>
+                    <option value="4">Corte 4</option>
                   </select>
                   <input
                     type="text"
@@ -1273,7 +1112,9 @@ function SubjectEditor({
                     className="w-16 rounded-xl border px-2 py-2 text-xs text-center focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)] disabled:opacity-60"
                     style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)" }}
                     placeholder="%"
-                    title="Peso (opcional)"
+                      title="Peso opcional, de 0 a 100"
+                      aria-label={'Peso de ' + (ev.title || 'la evaluación')}
+                      aria-invalid={Number.isNaN(parseWeight(ev.weight))}
                     value={ev.weight}
                     onChange={(e) => updateEvaluation(ev.clientId, { weight: e.target.value })}
                     disabled={disabled}
@@ -1286,9 +1127,9 @@ function SubjectEditor({
                     className={`w-24 rounded-xl border px-3 py-2 text-sm text-center font-semibold focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)] disabled:opacity-60 transition-colors ${
                       toNum(ev.grade) == null
                         ? "border-rec-border-default bg-rec-bg-base"
-                        : (toNum(ev.grade) ?? 0) >= 4.0
+                        : (toNum(ev.grade) ?? 0) >= Math.max(4, passingThreshold)
                           ? "border-rec-success-border bg-rec-success-bg text-rec-success-text"
-                          : (toNum(ev.grade) ?? 0) >= 3.0
+                          : (toNum(ev.grade) ?? 0) >= passingThreshold
                             ? "border-rec-warning-border bg-rec-warning-bg text-rec-warning-text"
                             : "border-rec-danger-border bg-rec-danger-bg text-rec-danger-text"
                     }`}
@@ -1311,24 +1152,32 @@ function SubjectEditor({
               ))}
             </div>
 
-            {scopedForAverage.length > 1 && autoPromedioScoped != null && (
+            {invalidWeight && (
+              <p role="alert" className="mt-2 text-sm text-rec-danger-text">
+                Usa un peso de 0 a 100 o deja el campo vacío.
+              </p>
+            )}
+            {!invalidWeight && summary.excluded > 0 && (
+              <p className="mt-2 text-sm text-rec-warning-text">
+                Notas excluidas del promedio por tener peso cero o sin asignar: {summary.excluded}.
+              </p>
+            )}
+            {visibleEvaluations.length > 1 && headerPreview != null && (
               <div
                 className={`mt-3 rounded-xl px-4 py-3 flex items-center justify-between border ${
-                  autoPromedioScoped >= 4.0
+                  headerPreview >= Math.max(4, passingThreshold)
                     ? "bg-rec-success-bg border-rec-success-border"
-                    : autoPromedioScoped >= 3.0
+                    : headerPreview >= passingThreshold
                       ? "bg-rec-warning-bg border-rec-warning-border"
                       : "bg-rec-danger-bg border-rec-danger-border"
                 }`}
               >
                 <div>
                   <p className="text-xs text-rec-text-subtle">
-                    {termSlotFilter === "all"
-                      ? "Promedio simple (vista actual)"
-                      : `Promedio del ${getTermSlotFilterLabel(termSlotFilter)}`}
+                      {summary.weighted ? "Promedio ponderado" : "Promedio simple"} · {getTermSlotFilterLabel(termSlotFilter)}
                   </p>
-                  <p className={`text-xl font-black mt-0.5 ${gradeColor(autoPromedioScoped)}`}>
-                    {autoPromedioScoped.toFixed(2)}
+                  <p className={`text-xl font-black mt-0.5 ${gradeColor(headerPreview, passingThreshold)}`}>
+                    {headerPreview.toFixed(2)}
                   </p>
                 </div>
               </div>
@@ -1337,15 +1186,15 @@ function SubjectEditor({
 
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-rec-text-subtle mb-1">
-              Nota final (servidor)
+              Definitiva guardada · todos los cortes
             </p>
             <div
               className={`w-full rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${
                 recordFinal.notaFinal == null
                   ? "border-rec-border-default bg-rec-bg-base text-rec-text-subtle"
-                  : recordFinal.notaFinal >= 4.0
+                  : recordFinal.notaFinal >= Math.max(4, passingThreshold)
                     ? "border-rec-success-border bg-rec-success-bg text-rec-success-text"
-                    : recordFinal.notaFinal >= 3.0
+                    : recordFinal.notaFinal >= passingThreshold
                       ? "border-rec-warning-border bg-rec-warning-bg text-rec-warning-text"
                       : "border-rec-danger-border bg-rec-danger-bg text-rec-danger-text"
               }`}
@@ -1368,101 +1217,44 @@ function SubjectEditor({
               )}
             </div>
             <p className="text-[11px] text-rec-text-subtle mt-1">
-              El valor definitivo lo calcula el backend al guardar (ponderado si hay pesos).
+              La vista previa corresponde a las actividades visibles. La definitiva guardada incluye todos los cortes y conserva los ajustes manuales.
             </p>
             {termSlotFilter !== "all" && recordFinal.notaFinal != null && (
               <p className="text-[11px] text-rec-text-subtle mt-1">
-                Nota final de la materia: {recordFinal.notaFinal.toFixed(2)} (todos los períodos)
+                Nota final de la materia: {recordFinal.notaFinal.toFixed(2)} (todos los cortes)
               </p>
             )}
           </div>
 
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-rec-text-subtle mb-2">
-              Inasistencias en esta materia
+          <fieldset className="min-w-0" disabled={disabled || saving || !!cannotSaveGradesReason}>
+            <legend className="text-xs font-semibold uppercase tracking-wide text-rec-text-subtle">
+              Inasistencias acumuladas de la materia
+            </legend>
+            <p id={titleId + "-attendance"} className="my-2 text-xs text-rec-text-secondary">
+              Registra el total del período académico. Es el mismo para todos los cortes y se guarda sin desglose.
             </p>
-            {termFromFilter == null && (
-              <p className="text-xs text-rec-text-subtle mb-2">
-                Selecciona un período para editar inasistencias por período (1–4).
-              </p>
-            )}
             <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="text-xs text-rec-text-subtle mb-1 block">Justificadas</label>
-                <input
-                  type="number"
-                  min={0}
-                  step={1}
-                  className="w-full rounded-xl border border-rec-warning-border bg-rec-warning-bg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)] disabled:opacity-60"
-                  value={
-                    termFromFilter != null
-                      ? form.periodAbsences[termFromFilter]?.justificadas ?? "0"
-                      : String(totals.justificadas)
-                  }
-                  onChange={(e) =>
-                    setForm((prev) => {
-                      if (termFromFilter == null) return prev;
-                      return {
-                        ...prev,
-                        periodAbsences: {
-                          ...prev.periodAbsences,
-                          [termFromFilter]: {
-                            ...prev.periodAbsences[termFromFilter],
-                            justificadas: e.target.value,
-                          },
-                        },
-                      };
-                    })
-                  }
-                  disabled={!canEditPeriodAbsences}
-                />
-              </div>
-              <div>
-                <label className="text-xs text-rec-text-subtle mb-1 block">Injustificadas</label>
-                <input
-                  type="number"
-                  min={0}
-                  step={1}
-                  className="w-full rounded-xl border border-rec-danger-border bg-rec-danger-bg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--rec-danger-text)] disabled:opacity-60"
-                  value={
-                    termFromFilter != null
-                      ? form.periodAbsences[termFromFilter]?.injustificadas ?? "0"
-                      : String(totals.injustificadas)
-                  }
-                  onChange={(e) =>
-                    setForm((prev) => {
-                      if (termFromFilter == null) return prev;
-                      return {
-                        ...prev,
-                        periodAbsences: {
-                          ...prev.periodAbsences,
-                          [termFromFilter]: {
-                            ...prev.periodAbsences[termFromFilter],
-                            injustificadas: e.target.value,
-                          },
-                        },
-                      };
-                    })
-                  }
-                  disabled={!canEditPeriodAbsences}
-                />
-              </div>
+              {(["justificadas", "injustificadas"] as const).map(field => (
+                <label key={field} className="min-w-0 text-xs text-rec-text-secondary">
+                  {field === "justificadas" ? "Justificadas" : "Injustificadas"}
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    required
+                    aria-describedby={titleId + "-attendance"}
+                    className="mt-1 w-full rounded-xl border border-rec-border-default bg-rec-bg-base px-3 py-2 text-sm text-rec-text-primary disabled:opacity-60"
+                    value={form[field]}
+                    onChange={e => {
+                      const value = e.target.value;
+                      setForm(prev => ({ ...prev, [field]: value }));
+                    }}
+                  />
+                </label>
+              ))}
             </div>
-            {(termFromFilter != null ? periodAbsTotal : totalAbs) > 0 && (
-              <p className="text-xs mt-1.5 text-rec-text-subtle">
-                Total {termFromFilter != null ? `en ${getTermSlotFilterLabel(termSlotFilter)}` : "general"}:{" "}
-                <span
-                  className={
-                    (termFromFilter != null ? periodAbsTotal : totalAbs) >= 5
-                      ? "font-bold text-rec-danger-text"
-                      : "font-semibold text-rec-warning-text"
-                  }
-                >
-                  {termFromFilter != null ? periodAbsTotal : totalAbs} inasistencias
-                </span>
-              </p>
-            )}
-          </div>
+            <p className="mt-2 text-xs text-rec-text-secondary">Total acumulado: {totalAbs}</p>
+          </fieldset>
 
           <div>
             <label className="text-xs text-rec-text-subtle mb-1.5 block">Observaciones pedagógicas</label>
