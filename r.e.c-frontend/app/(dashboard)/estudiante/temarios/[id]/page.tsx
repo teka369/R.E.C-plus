@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
-import { materialsApi, type Syllabus } from "@/lib/materialsApi";
-import { academicApi, type Subject, type Group, type Grade } from "@/lib/academicApi";
+import { useCallback } from "react";
+import { useAuth } from "@/hooks/useAuth";
+import { useKeyedQuery } from "@/hooks/useKeyedQuery";
+import { materialsApi } from "@/lib/materialsApi";
 import { FiTarget, FiBookOpen, FiClipboard, FiCheckSquare, FiLink, FiFileText } from "react-icons/fi";
 import type { IconType } from "react-icons";
 
@@ -18,54 +19,7 @@ const formatDate = (value?: string) => {
   });
 };
 
-const STATUS_OPTIONS = [
-  { value: "BORRADOR", label: "Borrador" },
-  { value: "ACTIVO", label: "Activo" },
-  { value: "ARCHIVADO", label: "Archivado" },
-] as const;
-
-type SyllabusSections = {
-  objetivos: string;
-  contenidos: string;
-  actividades: string;
-  evaluacion: string;
-  recursos: string;
-  notas: string;
-};
-
-const EMPTY_SECTIONS: SyllabusSections = {
-  objetivos: "",
-  contenidos: "",
-  actividades: "",
-  evaluacion: "",
-  recursos: "",
-  notas: "",
-};
-
-const normalizeHeader = (value: string) =>
-  value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .trim()
-    .toLowerCase();
-
-const HEADER_TO_KEY: Record<string, keyof SyllabusSections> = {
-  objetivos: "objetivos",
-  contenidos: "contenidos",
-  actividades: "actividades",
-  evaluacion: "evaluacion",
-  recursos: "recursos",
-  notas: "notas",
-};
-
-const SECTION_TITLES: Record<keyof SyllabusSections, string> = {
-  objetivos: "Objetivos",
-  contenidos: "Contenidos",
-  actividades: "Actividades",
-  evaluacion: "Evaluacion",
-  recursos: "Recursos",
-  notas: "Notas",
-};
+import { EMPTY_SECTIONS, SECTION_TITLES, parseSyllabusContent, hasStructuredSyllabusContent, type SyllabusSections } from "@/lib/syllabus-content";
 
 const SECTION_ICONS: Record<keyof SyllabusSections, IconType> = {
   objetivos: FiTarget,
@@ -76,93 +30,20 @@ const SECTION_ICONS: Record<keyof SyllabusSections, IconType> = {
   notas: FiFileText,
 };
 
-const parseSyllabusContent = (content?: string | null): SyllabusSections => {
-  if (!content?.trim()) return { ...EMPTY_SECTIONS };
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
-  const sections: SyllabusSections = { ...EMPTY_SECTIONS };
-  let current: keyof SyllabusSections | null = null;
-  let foundHeaders = false;
-
-  for (const line of lines) {
-    const headerMatch = line.match(/^##\s+(.+)$/);
-    if (headerMatch) {
-      const mapped = HEADER_TO_KEY[normalizeHeader(headerMatch[1])];
-      if (mapped) {
-        current = mapped;
-        foundHeaders = true;
-        continue;
-      }
-    }
-
-    if (current) {
-      sections[current] = sections[current] ? `${sections[current]}\n${line}` : line;
-    } else {
-      sections.notas = sections.notas ? `${sections.notas}\n${line}` : line;
-    }
-  }
-
-  if (!foundHeaders) return { ...EMPTY_SECTIONS, notas: content.trim() };
-  (Object.keys(sections) as Array<keyof SyllabusSections>).forEach((key) => {
-    sections[key] = sections[key].trim();
-  });
-  return sections;
-};
-
-const hasStructuredSyllabusContent = (content?: string | null): boolean => {
-  if (!content?.trim()) return false;
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
-  return lines.some((line) => {
-    const headerMatch = line.match(/^##\s+(.+)$/);
-    if (!headerMatch) return false;
-    return Boolean(HEADER_TO_KEY[normalizeHeader(headerMatch[1])]);
-  });
-};
-
 export default function EstudianteSyllabusDetailPage() {
   const params = useParams<{ id: string }>();
   const id = Number(params?.id);
 
-  const [syllabus, setSyllabus] = useState<Syllabus | null>(null);
-  const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [groups, setGroups] = useState<Array<Group & { grade?: Grade }>>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const load = async () => {
-      if (!Number.isFinite(id) || id <= 0) {
-        setError("ID de temario invalido");
-        setLoading(false);
-        return;
-      }
-      try {
-        setLoading(true);
-        setError(null);
-        const [syllabusData, subjectsData, groupsData] = await Promise.all([
-          materialsApi.getSyllabus(id),
-          academicApi.listSubjects(),
-          academicApi.listGroups(),
-        ]);
-        setSyllabus(syllabusData);
-        setSubjects(subjectsData);
-        setGroups(groupsData);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "No se pudo cargar el temario");
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    void load();
-  }, [id]);
-
-  const subjectName = syllabus
-    ? subjects.find((subject) => subject.id === syllabus.subjectId)?.nombre ?? `Materia #${syllabus.subjectId}`
-    : "";
-
-  const groupName = syllabus
-    ? groups.find((group) => group.id === syllabus.groupId)?.nombre ?? `Grupo #${syllabus.groupId}`
-    : "";
+  const { user } = useAuth();
+  const validId = Number.isSafeInteger(id) && id > 0;
+  const load = useCallback((signal: AbortSignal) => materialsApi.getSyllabus(id, signal), [id]);
+  const query = useKeyedQuery(validId && user?.id ? `student-syllabus:${user.id}:${id}` : null, load);
+  const syllabus = query.data;
+  const loading = validId && (!user?.id || query.loading);
+  const error = !validId ? "El identificador del temario no es válido." :
+    query.error ? "No se pudo abrir este temario. Puede estar archivado, sin publicar o fuera de tu grupo." : null;
+  const subjectName = syllabus?.subjectName ?? (syllabus ? `Materia #${syllabus.subjectId}` : "");
+  const groupName = syllabus?.groupName ?? (syllabus ? `Grupo #${syllabus.groupId}` : "");
 
   const hasStructuredContent = hasStructuredSyllabusContent(syllabus?.content);
   const sections = hasStructuredContent ? parseSyllabusContent(syllabus?.content) : { ...EMPTY_SECTIONS };
@@ -185,7 +66,7 @@ export default function EstudianteSyllabusDetailPage() {
         {loading ? (
           <div className="rounded-xl border border-rec-border-default bg-rec-bg-elevated p-4 text-sm text-rec-text-muted">Cargando temario...</div>
         ) : error ? (
-          <div className="rounded-xl border border-rec-danger-border bg-rec-danger-bg p-4 text-sm text-rec-danger-text">{error}</div>
+          <div role="alert" className="rounded-xl border border-rec-danger-border bg-rec-danger-bg p-4 text-sm text-rec-danger-text">{error}{validId && <button type="button" onClick={query.reload} className="ml-2 underline">Reintentar</button>}</div>
         ) : syllabus ? (
           <article className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 shadow-sm space-y-4">
             <header>
@@ -196,7 +77,7 @@ export default function EstudianteSyllabusDetailPage() {
             <div id="tour-tem-det-meta" className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
               <div className="rounded-lg border border-rec-border-default p-3">
                 <p className="text-xs uppercase tracking-wide text-rec-text-subtle">Periodo</p>
-                <p className="mt-1 font-medium text-rec-text-primary">{syllabus.period?.trim() || "No definido"}</p>
+                <p className="mt-1 font-medium text-rec-text-primary">{syllabus.period?.trim() || "Sin período vinculado"}</p>
               </div>
               <div className="rounded-lg border border-rec-border-default p-3">
                 <p className="text-xs uppercase tracking-wide text-rec-text-subtle">Duración</p>
@@ -204,7 +85,7 @@ export default function EstudianteSyllabusDetailPage() {
               </div>
               <div className="rounded-lg border border-rec-border-default p-3">
                 <p className="text-xs uppercase tracking-wide text-rec-text-subtle">Estado</p>
-                <p className="mt-1 font-medium text-rec-text-primary">{STATUS_OPTIONS.find((s) => s.value === (syllabus.status ?? "BORRADOR"))?.label ?? "Borrador"}</p>
+                <p className="mt-1 font-medium text-rec-text-primary">Publicado</p>
               </div>
             </div>
 

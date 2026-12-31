@@ -64,7 +64,7 @@ export const EST_TEMARIOS_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Guía: Temarios",
       description:
-        "Consulta los temarios de tus materias: estado, periodo, filtros avanzados y enlace al detalle de cada uno.",
+        "Consulta los temarios publicados de tu grupo y materias: período cuando esté vinculado, filtros y enlace al detalle.",
       align: "center",
     },
     voice:
@@ -87,7 +87,7 @@ export const EST_TEMARIOS_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Filtros",
       description:
-        "Materia, estado, periodo, contenido, duración, orden y búsqueda rápida. Muestra u oculta el bloque y limpia cuando quieras ver todo otra vez.",
+        "Materia, período, contenido, duración, orden y búsqueda rápida. Muestra u oculta el bloque y limpia cuando quieras ver todo otra vez.",
       side: "top",
       align: "start",
     },
@@ -99,7 +99,7 @@ export const EST_TEMARIOS_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Listado",
       description:
-        "Cada temario muestra título, materia, estado, periodo y un extracto del contenido. Usa «Ver detalle» o el enlace dedicado para leer el plan completo.",
+        "Cada temario publicado muestra título, materia, período si existe y un extracto del contenido. Usa «Ver detalle» o el enlace dedicado para leer el plan completo.",
       side: "top",
       align: "start",
     },

@@ -35,6 +35,7 @@ jest.mock('node:crypto', () => {
 describe('MaterialsService (unit)', () => {
   const prisma = {
     $queryRaw: jest.fn(),
+    $transaction: jest.fn(),
     studentGroup: { findFirst: jest.fn() },
     group: { findFirst: jest.fn(), findMany: jest.fn() },
     studyMaterial: {
@@ -50,6 +51,7 @@ describe('MaterialsService (unit)', () => {
     syllabus: {
       create: jest.fn(),
       findUnique: jest.fn(),
+      findFirst: jest.fn(),
       findMany: jest.fn(),
       update: jest.fn(),
       delete: jest.fn(),
@@ -94,6 +96,9 @@ describe('MaterialsService (unit)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     prisma.$queryRaw.mockReset().mockResolvedValue([]);
+    prisma.$transaction.mockImplementation(
+      (callback: (tx: typeof prisma) => Promise<unknown>) => callback(prisma),
+    );
     service = new MaterialsService(prisma as never);
   });
 
@@ -547,7 +552,30 @@ describe('MaterialsService (unit)', () => {
   // ======================================================
   // Syllabus
   // ======================================================
+  function mockSyllabusWriter() {
+    // Real lock result shapes: principal/auth version, then school state.
+    prisma.$queryRaw
+      .mockResolvedValueOnce([
+        {
+          id: profesor.userId,
+          institutionId: profesor.institutionId,
+          role: profesor.role,
+          deletedAt: null,
+          authVersion: 0,
+        },
+      ])
+      .mockResolvedValueOnce([
+        {
+          id: profesor.institutionId,
+          activa: true,
+          authVersion: 0,
+          deletedAt: null,
+        },
+      ]);
+  }
+
   describe('createSyllabus', () => {
+    beforeEach(mockSyllabusWriter);
     it('crea temario', async () => {
       prisma.$queryRaw.mockResolvedValue([
         { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
@@ -579,6 +607,7 @@ describe('MaterialsService (unit)', () => {
   });
 
   describe('updateSyllabus', () => {
+    beforeEach(mockSyllabusWriter);
     it('actualiza temario propio', async () => {
       prisma.$queryRaw.mockResolvedValue([
         { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
@@ -647,7 +676,8 @@ describe('MaterialsService (unit)', () => {
   });
 
   describe('deleteSyllabus', () => {
-    it('elimina temario propio', async () => {
+    beforeEach(mockSyllabusWriter);
+    it('archiva temario propio sin borrar el registro', async () => {
       prisma.$queryRaw.mockResolvedValue([
         { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
       ]);
@@ -658,11 +688,17 @@ describe('MaterialsService (unit)', () => {
         teacherId: profesor.userId,
         group: { institutionId: profesor.institutionId },
       });
-      prisma.syllabus.delete.mockResolvedValue({});
+      prisma.syllabus.update.mockResolvedValue({ id: 1, status: 'ARCHIVADO' });
 
       const result = await service.deleteSyllabus(profesor, 1);
 
-      expect(result).toEqual({ deleted: true });
+      expect(result).toEqual({ deleted: true, archived: true });
+      expect(prisma.syllabus.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: 'ARCHIVADO' }),
+        }),
+      );
+      expect(prisma.syllabus.delete).not.toHaveBeenCalled();
     });
 
     it('lanza NotFoundException si no existe', async () => {
@@ -725,7 +761,7 @@ describe('MaterialsService (unit)', () => {
           gradeId: 2,
           nombre: 'A',
           grade: { nombre: 'Quinto' },
-          subjects: [],
+          subjects: [{ subject: { id: 3, nombre: 'Matemáticas' } }],
         },
       });
       prisma.syllabus.findMany.mockResolvedValue([]);
@@ -733,6 +769,15 @@ describe('MaterialsService (unit)', () => {
       const result = await service.listSyllabi(estudiante);
 
       expect(result).toEqual([]);
+      expect(prisma.syllabus.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            groupId: 5,
+            subjectId: { in: [3] },
+            status: 'ACTIVO',
+          }),
+        }),
+      );
     });
   });
 

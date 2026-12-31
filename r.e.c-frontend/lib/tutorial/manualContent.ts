@@ -85,7 +85,7 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
     blocks: [
       {
         type: "p",
-        text: "Los **temarios** estructuran objetivos, contenidos, actividades y evaluación por grupo y materia. Puedes trabajar en borrador, activar el que deben seguir los estudiantes o archivar versiones anteriores.",
+        text: "Los **temarios** estructuran objetivos, contenidos, actividades y evaluación por grupo y materia. Guarda borradores privados, publica para el grupo y materia asignados y archiva versiones sin perderlas. El período se vincula a la configuración académica real; un plan antiguo puede no tener período vinculado.",
       },
       {
         type: "list",
@@ -443,7 +443,7 @@ export const ESTUDIANTE_MANUAL: ManualChapter[] = [
     blocks: [
       {
         type: "p",
-        text: "Consulta los **temarios** de tus materias: periodo, estado, extracto del contenido y enlace al **detalle completo** cuando necesites leer objetivos y evaluación.",
+        text: "Consulta los **temarios publicados** para tu grupo y materias, con período cuando esté vinculado, extracto y enlace al detalle completo. Un borrador o temario archivado no está disponible para estudiantes.",
       },
       {
         type: "list",

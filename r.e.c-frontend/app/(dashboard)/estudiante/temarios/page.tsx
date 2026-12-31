@@ -5,43 +5,11 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useKeyedQuery } from "@/hooks/useKeyedQuery";
 import { useAuth } from "@/hooks/useAuth";
-import { academicApi, type GroupSubject } from "@/lib/academicApi";
 import { materialsApi, type Syllabus } from "@/lib/materialsApi";
 import { FiTarget, FiBookOpen, FiClipboard, FiCheckSquare, FiLink, FiFileText } from "react-icons/fi";
 import type { IconType } from "react-icons";
 
-const STATUS_OPTIONS = [
-  { value: "BORRADOR", label: "Borrador" },
-  { value: "ACTIVO", label: "Activo" },
-  { value: "ARCHIVADO", label: "Archivado" },
-] as const;
-
-type SyllabusSections = {
-  objetivos: string;
-  contenidos: string;
-  actividades: string;
-  evaluacion: string;
-  recursos: string;
-  notas: string;
-};
-
-const EMPTY_SECTIONS: SyllabusSections = {
-  objetivos: "",
-  contenidos: "",
-  actividades: "",
-  evaluacion: "",
-  recursos: "",
-  notas: "",
-};
-
-const SECTION_TITLES: Record<keyof SyllabusSections, string> = {
-  objetivos: "Objetivos",
-  contenidos: "Contenidos",
-  actividades: "Actividades",
-  evaluacion: "Evaluacion",
-  recursos: "Recursos",
-  notas: "Notas",
-};
+import { EMPTY_SECTIONS, SECTION_TITLES, parseSyllabusContent, hasStructuredSyllabusContent, type SyllabusSections } from "@/lib/syllabus-content";
 
 const SECTION_ICONS: Record<keyof SyllabusSections, IconType> = {
   objetivos: FiTarget,
@@ -50,67 +18,6 @@ const SECTION_ICONS: Record<keyof SyllabusSections, IconType> = {
   evaluacion: FiCheckSquare,
   recursos: FiLink,
   notas: FiFileText,
-};
-
-const normalizeHeader = (value: string) =>
-  value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .trim()
-    .toLowerCase();
-
-const HEADER_TO_KEY: Record<string, keyof SyllabusSections> = {
-  objetivos: "objetivos",
-  contenidos: "contenidos",
-  actividades: "actividades",
-  evaluacion: "evaluacion",
-  recursos: "recursos",
-  notas: "notas",
-};
-
-const parseSyllabusContent = (content?: string | null): SyllabusSections => {
-  if (!content?.trim()) return { ...EMPTY_SECTIONS };
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
-  const sections: SyllabusSections = { ...EMPTY_SECTIONS };
-  let current: keyof SyllabusSections | null = null;
-  let foundHeaders = false;
-
-  for (const line of lines) {
-    const headerMatch = line.match(/^##\s+(.+)$/);
-    if (headerMatch) {
-      const mapped = HEADER_TO_KEY[normalizeHeader(headerMatch[1])];
-      if (mapped) {
-        current = mapped;
-        foundHeaders = true;
-        continue;
-      }
-    }
-
-    if (current) {
-      sections[current] = sections[current] ? `${sections[current]}\n${line}` : line;
-    } else {
-      sections.notas = sections.notas ? `${sections.notas}\n${line}` : line;
-    }
-  }
-
-  if (!foundHeaders) {
-    return { ...EMPTY_SECTIONS, notas: content.trim() };
-  }
-
-  (Object.keys(sections) as Array<keyof SyllabusSections>).forEach((key) => {
-    sections[key] = sections[key].trim();
-  });
-  return sections;
-};
-
-const hasStructuredSyllabusContent = (content?: string | null): boolean => {
-  if (!content?.trim()) return false;
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
-  return lines.some((line) => {
-    const headerMatch = line.match(/^##\s+(.+)$/);
-    if (!headerMatch) return false;
-    return Boolean(HEADER_TO_KEY[normalizeHeader(headerMatch[1])]);
-  });
 };
 
 export default function EstudianteTemariosPage() {
@@ -122,30 +29,17 @@ export default function EstudianteTemariosPage() {
 }
 
 const EMPTY_SYLLABI: Syllabus[] = [];
-const EMPTY_SUBJECTS: GroupSubject[] = [];
+const EMPTY_SUBJECTS: { id: number; nombre: string }[] = [];
 
 function StudentSyllabi({ studentId }: { studentId: number }) {
   const params = useSearchParams();
   const querySubjectId = Number(params.get("materia")) || 0;
-  const load = useCallback(async (signal: AbortSignal) => {
-    const group = await academicApi.getStudentGroup(studentId, signal);
-    if (!group) return { groupLabel: "Sin grupo", subjects: EMPTY_SUBJECTS, syllabi: EMPTY_SYLLABI };
-    const [subjects, syllabi] = await Promise.all([
-      academicApi.listStudentSubjects(studentId, signal),
-      materialsApi.listSyllabi(signal),
-    ]);
-    return {
-      groupLabel: `${group.group.grade?.nombre ?? "Grado"} - ${group.group.nombre}`,
-      subjects,
-      syllabi: syllabi.filter((item) => item.groupId === group.group.id)
-        .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "")),
-    };
-  }, [studentId]);
+  const load = useCallback((signal: AbortSignal) => materialsApi.studentSyllabiOverview(signal), []);
   const query = useKeyedQuery(studentId ? `student-syllabi:${studentId}` : null, load);
   const syllabi = query.data?.syllabi ?? EMPTY_SYLLABI;
-  const subjects = query.data?.subjects ?? EMPTY_SUBJECTS;
-  const groupLabel = query.data?.groupLabel ?? "";
-  const selectedSubjectId = subjects.some((s) => s.subject.id === querySubjectId) ? querySubjectId : 0;
+  const subjects = query.data?.studentGroup?.subjects ?? EMPTY_SUBJECTS;
+  const groupLabel = query.data?.studentGroup ? `${query.data.studentGroup.gradeName} · ${query.data.studentGroup.groupName}` : "Sin grupo";
+  const selectedSubjectId = subjects.some((s) => s.id === querySubjectId) ? querySubjectId : 0;
   const setSelectedSubjectId = (value: number) => {
     // Client-only filter: Next integrates the native history API with
     // useSearchParams. Keep other parameters/hash and avoid a server navigation.
@@ -155,7 +49,6 @@ function StudentSyllabi({ studentId }: { studentId: number }) {
     window.history.replaceState(null, "", next);
   };
   const [search, setSearch] = useState("");
-  const [filterStatus, setFilterStatus] = useState<"ALL" | "BORRADOR" | "ACTIVO" | "ARCHIVADO">("ALL");
   const [filterPeriod, setFilterPeriod] = useState("");
   const [filterHasContent, setFilterHasContent] = useState<"all" | "with" | "without">("all");
   const [filterHasDuration, setFilterHasDuration] = useState<"all" | "with" | "without">("all");
@@ -167,7 +60,7 @@ function StudentSyllabi({ studentId }: { studentId: number }) {
 
   const subjectNameById = useMemo(() => {
     const map = new Map<number, string>();
-    subjects.forEach((item) => map.set(item.subject.id, item.subject.nombre));
+    subjects.forEach((item) => map.set(item.id, item.nombre));
     return map;
   }, [subjects]);
 
@@ -186,7 +79,6 @@ function StudentSyllabi({ studentId }: { studentId: number }) {
     const q = search.trim().toLowerCase();
     const filtered = syllabi
       .filter((item) => (selectedSubjectId ? item.subjectId === selectedSubjectId : true))
-      .filter((item) => (filterStatus === "ALL" ? true : (item.status ?? "BORRADOR") === filterStatus))
       .filter((item) => (filterPeriod ? (item.period ?? "").trim() === filterPeriod : true))
       .filter((item) => {
         if (filterHasContent === "all") return true;
@@ -217,7 +109,6 @@ function StudentSyllabi({ studentId }: { studentId: number }) {
     filterHasContent,
     filterHasDuration,
     filterPeriod,
-    filterStatus,
     search,
     selectedSubjectId,
     sortBy,
@@ -228,14 +119,13 @@ function StudentSyllabi({ studentId }: { studentId: number }) {
   const activeFiltersCount = useMemo(() => {
     let total = 0;
     if (selectedSubjectId > 0) total += 1;
-    if (filterStatus !== "ALL") total += 1;
     if (filterPeriod) total += 1;
     if (filterHasContent !== "all") total += 1;
     if (filterHasDuration !== "all") total += 1;
     if (sortBy !== "newest") total += 1;
     if (search.trim()) total += 1;
     return total;
-  }, [filterHasContent, filterHasDuration, filterPeriod, filterStatus, search, selectedSubjectId, sortBy]);
+  }, [filterHasContent, filterHasDuration, filterPeriod, search, selectedSubjectId, sortBy]);
 
   const toggleExpand = (id: number) => {
     setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -246,7 +136,7 @@ function StudentSyllabi({ studentId }: { studentId: number }) {
       <header id="tour-est-tem-header" className="border-b border-rec-border-default pb-5">
         <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi aprendizaje</p>
         <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Mis temarios</h1>
-        <p className="mt-1 text-sm text-rec-text-muted">Contenidos por materia. Puedes filtrar y abrir cada temario.</p>
+        <p className="mt-1 text-sm text-rec-text-muted">Temarios publicados por materia. Puedes filtrar y abrir cada temario.</p>
       </header>
 
       {loading && (
@@ -305,7 +195,6 @@ function StudentSyllabi({ studentId }: { studentId: number }) {
                   type="button"
                   onClick={() => {
                     setSelectedSubjectId(0);
-                    setFilterStatus("ALL");
                     setFilterPeriod("");
                     setFilterHasContent("all");
                     setFilterHasDuration("all");
@@ -331,24 +220,8 @@ function StudentSyllabi({ studentId }: { studentId: number }) {
                 >
                   <option value={0}>Todas las materias</option>
                   {subjects.map((item) => (
-                    <option key={item.id} value={item.subject.id}>
-                      {item.subject.nombre}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="text-xs text-rec-text-muted space-y-1">
-                <span className="block">Estado</span>
-                <select
-                  className="w-full border border-rec-border-strong rounded-lg p-2 text-sm text-rec-text-primary"
-                  value={filterStatus}
-                  onChange={(event) => setFilterStatus(event.target.value as "ALL" | "BORRADOR" | "ACTIVO" | "ARCHIVADO")}
-                >
-                  <option value="ALL">Todos los estados</option>
-                  {STATUS_OPTIONS.map((status) => (
-                    <option key={status.value} value={status.value}>
-                      {status.label}
+                    <option key={item.id} value={item.id}>
+                      {item.nombre}
                     </option>
                   ))}
                 </select>
@@ -441,8 +314,8 @@ function StudentSyllabi({ studentId }: { studentId: number }) {
                       <div className="min-w-0">
                         <h3 className="text-sm font-medium text-rec-text-primary">{item.title}</h3>
                         <p className="text-xs text-rec-text-muted">
-                          {subjectNameById.get(item.subjectId) ?? `Materia #${item.subjectId}`} · {STATUS_OPTIONS.find((s) => s.value === (item.status ?? "BORRADOR"))?.label ?? "Borrador"}
-                          {item.period ? ` · ${item.period}` : ""}
+                          {subjectNameById.get(item.subjectId) ?? `Materia #${item.subjectId}`} · Publicado
+                          {item.period ? ` · ${item.period}` : " · Sin período vinculado"}
                           {item.duration ? ` · ${item.duration}` : ""}
                         </p>
                       </div>

@@ -10,48 +10,23 @@ import { useDocenteTour } from "@/components/docente/DocenteTourProvider";
 import {
   TEMARIO_MODAL_CREAR_TOUR_STEPS,
   TEMARIO_MODAL_EDITAR_TOUR_STEPS,
-  TEMARIO_MODAL_ELIMINAR_TOUR_STEPS,
+  TEMARIO_MODAL_ARCHIVAR_TOUR_STEPS,
 } from "@/lib/docenteTour/subpageTourSteps";
 import { FiTarget, FiBookOpen, FiClipboard, FiCheckSquare, FiLink, FiFileText } from "react-icons/fi";
 import type { IconType } from "react-icons";
 
-type DeleteModalState = { id: number; title: string } | null;
+type ArchiveModalState = { id: number; title: string } | null;
 type ContentMode = "sections" | "single";
 
 type SyllabusFormInput = CreateSyllabusInput;
 
 const STATUS_OPTIONS = [
   { value: "BORRADOR", label: "Borrador" },
-  { value: "ACTIVO", label: "Activo" },
+  { value: "ACTIVO", label: "Publicado" },
   { value: "ARCHIVADO", label: "Archivado" },
 ] as const;
 
-type SyllabusSections = {
-  objetivos: string;
-  contenidos: string;
-  actividades: string;
-  evaluacion: string;
-  recursos: string;
-  notas: string;
-};
-
-const EMPTY_SECTIONS: SyllabusSections = {
-  objetivos: "",
-  contenidos: "",
-  actividades: "",
-  evaluacion: "",
-  recursos: "",
-  notas: "",
-};
-
-const SECTION_TITLES: Record<keyof SyllabusSections, string> = {
-  objetivos: "Objetivos",
-  contenidos: "Contenidos",
-  actividades: "Actividades",
-  evaluacion: "Evaluacion",
-  recursos: "Recursos",
-  notas: "Notas",
-};
+import { EMPTY_SECTIONS, SECTION_TITLES, parseSyllabusContent, hasStructuredSyllabusContent, type SyllabusSections, composeSyllabusContent } from "@/lib/syllabus-content";
 
 const SECTION_ICONS: Record<keyof SyllabusSections, IconType> = {
   objetivos: FiTarget,
@@ -60,77 +35,6 @@ const SECTION_ICONS: Record<keyof SyllabusSections, IconType> = {
   evaluacion: FiCheckSquare,
   recursos: FiLink,
   notas: FiFileText,
-};
-
-const normalizeHeader = (value: string) =>
-  value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .trim()
-    .toLowerCase();
-
-const HEADER_TO_KEY: Record<string, keyof SyllabusSections> = {
-  objetivos: "objetivos",
-  contenidos: "contenidos",
-  actividades: "actividades",
-  evaluacion: "evaluacion",
-  recursos: "recursos",
-  notas: "notas",
-};
-
-const parseSyllabusContent = (content?: string | null): SyllabusSections => {
-  if (!content?.trim()) return { ...EMPTY_SECTIONS };
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
-  const sections: SyllabusSections = { ...EMPTY_SECTIONS };
-  let current: keyof SyllabusSections | null = null;
-  let foundHeaders = false;
-
-  for (const line of lines) {
-    const headerMatch = line.match(/^##\s+(.+)$/);
-    if (headerMatch) {
-      const mapped = HEADER_TO_KEY[normalizeHeader(headerMatch[1])];
-      if (mapped) {
-        current = mapped;
-        foundHeaders = true;
-        continue;
-      }
-    }
-
-    if (current) {
-      sections[current] = sections[current] ? `${sections[current]}\n${line}` : line;
-    } else {
-      sections.notas = sections.notas ? `${sections.notas}\n${line}` : line;
-    }
-  }
-
-  if (!foundHeaders) {
-    return { ...EMPTY_SECTIONS, notas: content.trim() };
-  }
-
-  (Object.keys(sections) as Array<keyof SyllabusSections>).forEach((key) => {
-    sections[key] = sections[key].trim();
-  });
-  return sections;
-};
-
-const hasStructuredSyllabusContent = (content?: string | null): boolean => {
-  if (!content?.trim()) return false;
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
-  return lines.some((line) => {
-    const headerMatch = line.match(/^##\s+(.+)$/);
-    if (!headerMatch) return false;
-    return Boolean(HEADER_TO_KEY[normalizeHeader(headerMatch[1])]);
-  });
-};
-
-const composeSyllabusContent = (sections: SyllabusSections): string | undefined => {
-  const orderedKeys: Array<keyof SyllabusSections> = ["objetivos", "contenidos", "actividades", "evaluacion", "recursos", "notas"];
-  const blocks = orderedKeys
-    .map((key) => ({ key, value: sections[key].trim() }))
-    .filter((entry) => entry.value)
-    .map((entry) => `## ${SECTION_TITLES[entry.key]}\n${entry.value}`);
-  const content = blocks.join("\n\n").trim();
-  return content || undefined;
 };
 
 export default function TemariosDocentePage() {
@@ -182,8 +86,8 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
   const [editRawContent, setEditRawContent] = useState("");
   const [editContentMode, setEditContentMode] = useState<ContentMode>("sections");
 
-  const [pendingDelete, setPendingDelete] = useState<DeleteModalState>(null);
-  const [deleting, setDeleting] = useState(false);
+  const [pendingArchive, setPendingArchive] = useState<ArchiveModalState>(null);
+  const [archiving, setArchiving] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
   const [showCreateModal, setShowCreateModal] = useState(false);
 
@@ -367,7 +271,7 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
       setFormSections({ ...EMPTY_SECTIONS });
       setCreateContentMode("sections");
       setShowCreateModal(false);
-      setOk("Temario creado");
+      setOk(created.status === "ACTIVO" ? "Temario publicado." : "Temario guardado.");
     } catch (cause: unknown) {
       setError(getErrorMessage(cause, "No se pudo crear el temario"));
     } finally {
@@ -388,13 +292,13 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
       const payload: UpdateSyllabusInput = {
         title: editing.title.trim(),
         status: editing.status,
-        duration: editing.duration.trim() || undefined,
-        content: editContentMode === "single" ? editRawContent.trim() || undefined : composeSyllabusContent(editingSections),
+        duration: editing.duration.trim(),
+        content: editContentMode === "single" ? editRawContent.trim() : (composeSyllabusContent(editingSections) ?? ""),
       };
       const updated = await materialsApi.updateSyllabus(editing.id, payload);
       setSyllabi((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
       setEditing(null);
-      setOk("Temario actualizado");
+      setOk(updated.status === "ACTIVO" ? "Temario publicado o actualizado." : "Temario guardado.");
     } catch (cause: unknown) {
       setError(getErrorMessage(cause, "No se pudo actualizar"));
     } finally {
@@ -402,20 +306,20 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
     }
   };
 
-  const onConfirmDelete = async () => {
-    if (!pendingDelete) return;
-    setDeleting(true);
+  const onConfirmArchive = async () => {
+    if (!pendingArchive || archiving) return;
+    setArchiving(true);
     setError(null);
     setOk(null);
     try {
-      await materialsApi.deleteSyllabus(pendingDelete.id);
-      setSyllabi((prev) => prev.filter((item) => item.id !== pendingDelete.id));
-      setPendingDelete(null);
-      setOk("Temario eliminado");
+      const archived = await materialsApi.updateSyllabus(pendingArchive.id, { status: "ARCHIVADO" });
+      setSyllabi((prev) => prev.map((item) => item.id === archived.id ? archived : item));
+      setPendingArchive(null);
+      setOk("Temario archivado. Puedes volver a publicarlo desde Editar.");
     } catch (cause: unknown) {
-      setError(getErrorMessage(cause, "No se pudo eliminar"));
+      setError(getErrorMessage(cause, "No se pudo archivar"));
     } finally {
-      setDeleting(false);
+      setArchiving(false);
     }
   };
 
@@ -430,13 +334,13 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi jornada</p>
           <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Mis temarios</h1>
           <p className="mt-1 text-sm text-rec-text-muted">
-            {loading ? "Cargando temarios…" : loadFailed ? "No se pudo cargar la información." : `${syllabi.length} ${syllabi.length === 1 ? "temario" : "temarios"}. Materia, grupo, título y estado, cuando existen.`}
+            {loading ? "Cargando temarios…" : loadFailed ? "No se pudo cargar la información." : `${syllabi.length} ${syllabi.length === 1 ? "temario" : "temarios"}. Tus planes y los publicados de tus grupos. Solo editas los tuyos.`}
           </p>
         </div>
         <button
           id="tour-tem-btn-crear"
           type="button"
-          onClick={() => setShowCreateModal(true)}
+          onClick={() => { setError(null); setOk(null); setShowCreateModal(true); }}
           disabled={loading || loadFailed || !assignments.length}
           className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary sm:w-auto disabled:opacity-50"
         >
@@ -445,7 +349,7 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
       </header>
 
       {ok && <p className="text-sm rounded-xl px-3 py-2" style={{ color: "var(--rec-primary-strong)", background: "var(--rec-soft)", border: "1px solid var(--rec-soft)" }}>{ok}</p>}
-      {error && <div role="alert" className="text-sm text-rec-danger-text bg-rec-danger-bg border border-rec-danger-border rounded-xl px-3 py-2">
+      {error && !showCreateModal && !editing && !pendingArchive && <div role="alert" className="text-sm text-rec-danger-text bg-rec-danger-bg border border-rec-danger-border rounded-xl px-3 py-2">
         {error} {loadFailed && <button type="button" className="underline" onClick={() => {
           setLoadFailed(false); setLoading(true); setError(null); setRevision((n) => n + 1);
         }}>Reintentar temarios</button>}
@@ -646,7 +550,7 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
                             <p className="text-sm font-medium text-rec-text-primary">{item.title}</p>
                             <p className="text-xs text-rec-text-muted">
                               {labelMaps.subjectLabel.get(item.subjectId) ?? `Materia #${item.subjectId}`} · {labelMaps.groupLabel.get(item.groupId) ?? `Grupo #${item.groupId}`} · {STATUS_OPTIONS.find((s) => s.value === (item.status ?? "BORRADOR"))?.label ?? "Borrador"}
-                              {item.period ? ` · ${item.period}` : ""}
+                              {item.period ? ` · ${item.period}` : " · Sin período vinculado"}
                               {item.duration ? ` · ${item.duration}` : ""}
                             </p>
                           </div>
@@ -658,6 +562,8 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
                                 <button
                                   type="button"
                                   onClick={() => {
+                                    setError(null);
+                                    setOk(null);
                                     setEditing({
                                       id: item.id,
                                       title: item.title,
@@ -666,16 +572,16 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
                                     });
                                     setEditingSections(parseSyllabusContent(item.content));
                                     setEditRawContent(item.content ?? "");
-                                    setEditContentMode("sections");
+                                    setEditContentMode(hasStructuredSyllabusContent(item.content) ? "sections" : "single");
                                   }}
                                   className="block w-full rounded-md px-3 py-2 text-left text-sm"
                                 >
                                   Editar
                                 </button>
                               ) : null}
-                              {own ? (
-                                <button type="button" onClick={() => setPendingDelete({ id: item.id, title: item.title })} className="block w-full rounded-md px-3 py-2 text-left text-sm text-rec-danger-text">
-                                  Eliminar
+                              {own && item.status !== "ARCHIVADO" ? (
+                                <button type="button" onClick={() => { setError(null); setOk(null); setPendingArchive({ id: item.id, title: item.title }); }} className="block w-full rounded-md px-3 py-2 text-left text-sm text-rec-danger-text">
+                                  Archivar
                                 </button>
                               ) : null}
                             </div>
@@ -791,12 +697,13 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
               />
             </div>
 
-            <p className="text-xs text-rec-text-muted">El servidor vincula el temario a la oferta del período activo cuando existe. No se asigna un período escribiendo su nombre.</p>
+            <p className="text-xs text-rec-text-muted">Al guardar se vincula el período activo del colegio y su oferta si existe. Si no hay período activo, quedará sin período vinculado.</p>
 
             <div>
               <label className="block text-xs text-rec-text-muted mb-1">Estado</label>
               <select
                 className="w-full border border-rec-border-strong rounded-lg p-2 text-sm"
+                aria-label="Estado del temario"
                 value={form.status ?? "BORRADOR"}
                 onChange={(event) =>
                   setForm((prev) => ({
@@ -811,11 +718,12 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
                   </option>
                 ))}
               </select>
+              <p className="mt-1 text-xs text-rec-text-muted">Solo los temarios publicados son visibles para los estudiantes de este grupo y materia. Borrador y archivado se conservan para el autor y la institución.</p>
             </div>
 
             <div>
-              <label className="block text-xs text-rec-text-muted mb-1">Duración</label>
-              <input
+              <label htmlFor="syllabus-create-duration" className="block text-xs text-rec-text-muted mb-1">Duración</label>
+              <input id="syllabus-create-duration"
                 className="w-full border border-rec-border-strong rounded-lg p-2 text-sm"
                 value={form.duration ?? ""}
                 onChange={(event) => setForm((prev) => ({ ...prev, duration: event.target.value }))}
@@ -894,6 +802,7 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
             )}
             </div>
 
+            {error && <p role="alert" className="text-sm text-rec-danger-text bg-rec-danger-bg border border-rec-danger-border rounded-lg px-3 py-2">{error}</p>}
             <div id="tour-tem-modal-crear-actions" className="flex justify-end gap-2 pt-1">
               <button type="button" className="px-4 py-2 rounded-lg border border-rec-border-strong text-sm" onClick={() => setShowCreateModal(false)} disabled={saving}>
                 Cancelar
@@ -935,8 +844,8 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
               />
             </div>
             <div>
-              <label className="block text-xs text-rec-text-muted mb-1">Duración</label>
-              <input
+              <label htmlFor="syllabus-edit-duration" className="block text-xs text-rec-text-muted mb-1">Duración</label>
+              <input id="syllabus-edit-duration"
                 className="w-full border border-rec-border-strong rounded-lg p-2 text-sm"
                 value={editing.duration}
                 onChange={(event) => setEditing((prev) => (prev ? { ...prev, duration: event.target.value } : prev))}
@@ -947,6 +856,7 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
               <label className="block text-xs text-rec-text-muted mb-1">Estado</label>
               <select
                 className="w-full border border-rec-border-strong rounded-lg p-2 text-sm"
+                aria-label="Estado del temario"
                 value={editing.status}
                 onChange={(event) =>
                   setEditing((prev) =>
@@ -965,6 +875,7 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
                   </option>
                 ))}
               </select>
+              <p className="mt-1 text-xs text-rec-text-muted">Solo los temarios publicados son visibles para los estudiantes de este grupo y materia. Borrador y archivado se conservan para el autor y la institución.</p>
             </div>
             </div>
             <div id="tour-tem-modal-edit-modo">
@@ -1065,6 +976,7 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
               </div>
             )}
             </div>
+            {error && <p role="alert" className="text-sm text-rec-danger-text bg-rec-danger-bg border border-rec-danger-border rounded-lg px-3 py-2">{error}</p>}
             <div id="tour-tem-modal-edit-actions" className="flex justify-end gap-2 pt-1">
               <button className="px-4 py-2 rounded-lg border border-rec-border-strong text-sm" onClick={() => setEditing(null)} disabled={saving}>
                 Cancelar
@@ -1077,28 +989,31 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
         </div>
       )}
 
-      {pendingDelete && (
+      {pendingArchive && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <button className="absolute inset-0 bg-rec-ink/45" onClick={() => !deleting && setPendingDelete(null)} aria-label="Cerrar" />
-          <div className="relative w-full max-w-md rounded-2xl border border-rec-border-default bg-rec-bg-elevated shadow-2xl p-4 space-y-3">
+          <button className="absolute inset-0 bg-rec-ink/45" onClick={() => !archiving && setPendingArchive(null)} aria-label="Cerrar" />
+          <div role="dialog" aria-modal="true" aria-labelledby="syllabus-archive-title" onKeyDown={(event) => {
+            if (event.key === "Escape" && !archiving) { event.preventDefault(); setPendingArchive(null); }
+          }} className="relative w-full max-w-md rounded-2xl border border-rec-border-default bg-rec-bg-elevated shadow-2xl p-4 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <h3 className="text-lg font-bold text-rec-text-primary">Eliminar temario</h3>
+              <h3 id="syllabus-archive-title" className="text-lg font-bold text-rec-text-primary">Archivar temario</h3>
               <button
                 type="button"
-                onClick={() => runHelpTour(TEMARIO_MODAL_ELIMINAR_TOUR_STEPS)}
+                onClick={() => runHelpTour(TEMARIO_MODAL_ARCHIVAR_TOUR_STEPS)}
                 className="shrink-0 rounded-lg border border-rec-border-default bg-rec-bg-base px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-rec-primary hover:bg-rec-bg-muted"
               >
                 Guía
               </button>
             </div>
-            <p className="text-sm text-rec-text-muted">Esta accion no se puede deshacer.</p>
-            <div id="tour-tem-modal-del-titulo" className="rounded-lg border border-rec-border-default bg-rec-bg-base p-3 text-sm font-medium text-rec-text-primary">{pendingDelete.title}</div>
+            <p className="text-sm text-rec-text-muted">El temario dejará de estar visible para los estudiantes, pero se conserva en el historial. Puedes volver a publicarlo.</p>
+            <div id="tour-tem-modal-del-titulo" className="rounded-lg border border-rec-border-default bg-rec-bg-base p-3 text-sm font-medium text-rec-text-primary">{pendingArchive.title}</div>
+            {error && <p role="alert" className="text-sm text-rec-danger-text bg-rec-danger-bg border border-rec-danger-border rounded-lg px-3 py-2">{error}</p>}
             <div id="tour-tem-modal-del-actions" className="flex justify-end gap-2">
-              <button className="px-4 py-2 rounded-lg border border-rec-border-strong text-sm" onClick={() => setPendingDelete(null)} disabled={deleting}>
+              <button className="px-4 py-2 rounded-lg border border-rec-border-strong text-sm" onClick={() => setPendingArchive(null)} disabled={archiving}>
                 Cancelar
               </button>
-              <button className="px-4 py-2 rounded-lg bg-rec-danger-solid text-rec-text-on-media text-sm font-semibold disabled:opacity-50" onClick={() => void onConfirmDelete()} disabled={deleting}>
-                {deleting ? "Eliminando..." : "Eliminar"}
+              <button className="px-4 py-2 rounded-lg bg-rec-danger-solid text-rec-text-on-media text-sm font-semibold disabled:opacity-50" onClick={() => void onConfirmArchive()} disabled={archiving}>
+                {archiving ? "Archivando..." : "Archivar"}
               </button>
             </div>
           </div>

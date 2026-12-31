@@ -160,11 +160,13 @@ test('P1 syllabus group selection preserves only valid pairs and student subject
     let failOnce = true;
     let calls = 0;
     let routeNavigations = 0;
+    const studentCatalogCalls: string[] = [];
     studentPage.on('request', (request) => {
       const url = new URL(request.url());
+      if (/\/api\/rec\/academic\/(students\/\d+\/(group|subjects)|groups|subjects)$/.test(url.pathname)) studentCatalogCalls.push(url.pathname);
       if (url.pathname === '/estudiante/temarios' && (url.searchParams.has('_rsc') || request.headers().rsc === '1')) routeNavigations++;
     });
-    await studentPage.route('**/api/rec/materials/syllabi', async (route) => {
+    await studentPage.route('**/api/rec/materials/syllabi/student-overview', async (route) => {
       calls++;
       if (failOnce) {
         failOnce = false;
@@ -189,11 +191,106 @@ test('P1 syllabus group selection preserves only valid pairs and student subject
     await expect(studentPage).toHaveURL(new RegExp(`materia=${subject.id}`));
     expect(calls).toBe(before);
     expect(routeNavigations).toBe(beforeNavigation);
+    expect(studentCatalogCalls).toEqual([]);
   } finally {
     if (syllabusId) await context.request.delete(`/api/rec/materials/syllabi/${syllabusId}`);
     await staff.request.delete(`/api/rec/academic/teachers/assignments/${assignment}`);
     await staff.request.delete(`/api/rec/academic/group-subjects/${link}`);
     await staff.request.delete(`/api/rec/academic/groups/${group}`);
     await staff.close(); await student.close();
+  }
+});
+
+test('P0 student sees syllabus only after explicit publication; archive keeps teacher history and detail has no catalog requests', async ({ page, context, browser }) => {
+  test.setTimeout(150_000);
+  const teacherId = await login(context, 'profesor');
+  const student = await browser.newContext();
+  await login(student, 'estudiante');
+  const assignments = await (await context.request.get(`/api/rec/academic/teachers/${teacherId}/assignments`)).json();
+  const { group, subject } = assignments[0];
+  const title = 'C37 Publicación explícita';
+  let id: number | undefined;
+  try {
+    const response = await context.request.post('/api/rec/materials/syllabi', {
+      data: { groupId: group.id, subjectId: subject.id, title, content: '## Objetivos\nContenido de prueba', status: 'BORRADOR', duration: '2 semanas' },
+    });
+    expect(response.status()).toBe(201);
+    const draft = await response.json();
+    id = draft.id;
+    expect(draft.status).toBe('BORRADOR');
+    expect(draft.content).toBe('## Objetivos\nContenido de prueba');
+    const studentPage = await student.newPage();
+    const catalogCalls: string[] = [];
+    let overviewCalls = 0;
+    studentPage.on('request', (request) => {
+      const path = new URL(request.url()).pathname;
+      if (/\/api\/rec\/academic\/(students\/\d+\/(group|subjects)|groups|subjects)$/.test(path)) catalogCalls.push(path);
+      if (path === '/api/rec/materials/syllabi/student-overview') overviewCalls++;
+    });
+    await studentPage.goto('/estudiante/temarios');
+    await dismissWelcomeIfPresent(studentPage);
+    await expect(studentPage.getByRole('heading', { name: 'Mis temarios' })).toBeVisible();
+    await expect.poll(() => overviewCalls).toBeGreaterThan(0);
+    await expect(studentPage.getByRole('button', { name: 'Mostrar filtros' })).toBeVisible();
+    await expect(studentPage.getByText(title, { exact: true })).toHaveCount(0);
+    await studentPage.goto(`/estudiante/temarios/${id}`);
+    await expect(studentPage.getByText(/No se pudo abrir este temario/)).toBeVisible();
+    await expect(studentPage.getByText('Contenido de prueba', { exact: true })).toHaveCount(0);
+
+    await page.goto('/docente/temarios');
+    await dismissWelcomeIfPresent(page);
+    const row = page.getByRole('listitem').filter({ has: page.getByText(title, { exact: true }) });
+    await expect(row).toBeVisible();
+    await row.getByText('Acciones', { exact: true }).click();
+    await row.getByRole('button', { name: 'Editar', exact: true }).click();
+    await page.getByLabel('Estado del temario').selectOption('ACTIVO');
+    const published = page.waitForResponse((res) => new URL(res.url()).pathname === `/api/rec/materials/syllabi/${id}` && res.request().method() === 'PUT');
+    await page.getByRole('button', { name: 'Guardar cambios' }).click();
+    expect((await published).status()).toBe(200);
+    await expect(row).toContainText('Publicado');
+    await studentPage.getByRole('button', { name: 'Reintentar', exact: true }).click();
+    await expect(studentPage.getByRole('heading', { name: title, exact: true }).first()).toBeVisible();
+    await expect(studentPage.getByText('Contenido de prueba', { exact: true })).toBeVisible();
+    await expect(studentPage.getByText('Publicado', { exact: true })).toBeVisible();
+    for (const width of [320, 390, 768, 1024, 1440]) {
+      await studentPage.setViewportSize({ width, height: 900 });
+      await expect.poll(() => studentPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    }
+    await studentPage.getByRole('link', { name: 'Volver al listado' }).click();
+    await expect(studentPage).toHaveURL(/\/estudiante\/temarios$/);
+    await expect(studentPage.getByRole('heading', { name: title, exact: true, level: 3 })).toBeVisible();
+    await studentPage.getByRole('button', { name: 'Mostrar filtros' }).click();
+    await expect(studentPage.getByRole('combobox', { name: 'Estado', exact: true })).toHaveCount(0);
+    expect(catalogCalls).toEqual([]);
+
+    // A failed archive stays in the confirmation, does not pretend success,
+    // and succeeds when the teacher explicitly retries.
+    let failArchive = true;
+    await page.route(`**/api/rec/materials/syllabi/${id}`, async (route) => {
+      if (route.request().method() === 'PUT' && failArchive) {
+        failArchive = false;
+        await route.fulfill({ status: 502, contentType: 'application/json', body: '{"message":"Fallo temporal de archivo"}' });
+      } else await route.continue();
+    });
+    const archiveAction = row.getByRole('button', { name: 'Archivar', exact: true });
+    if (!(await archiveAction.isVisible())) await row.getByText('Acciones', { exact: true }).click();
+    await archiveAction.click();
+    const archiveDialog = page.getByRole('dialog', { name: 'Archivar temario' });
+    await archiveDialog.getByRole('button', { name: 'Archivar', exact: true }).click();
+    await expect(archiveDialog.getByRole('alert')).toContainText('Fallo temporal de archivo');
+    await expect(row).toContainText('Publicado');
+    expect((await student.request.get(`/api/rec/materials/syllabi/${id}`)).status()).toBe(200);
+    await archiveDialog.getByRole('button', { name: 'Archivar', exact: true }).click();
+    await expect(row).toContainText('Archivado');
+    await expect(page.getByText('Temario archivado. Puedes volver a publicarlo desde Editar.')).toBeVisible();
+    await studentPage.reload();
+    await expect(studentPage.getByRole('button', { name: 'Mostrar filtros' })).toBeVisible();
+    await expect(studentPage.getByText(title, { exact: true })).toHaveCount(0);
+    await studentPage.goto(`/estudiante/temarios/${id}`);
+    await expect(studentPage.getByText(/No se pudo abrir este temario/)).toBeVisible();
+    expect((await context.request.get(`/api/rec/materials/syllabi/${id}`)).status()).toBe(200);
+  } finally {
+    if (id) await context.request.delete(`/api/rec/materials/syllabi/${id}`);
+    await student.close();
   }
 });

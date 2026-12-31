@@ -168,6 +168,13 @@ export class MaterialsController {
     return this.materials.listSyllabi(req.user);
   }
 
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ESTUDIANTE)
+  @Get('syllabi/student-overview')
+  studentSyllabiOverview(@Req() req: AuthenticatedRequest) {
+    return this.materials.studentSyllabiOverview(req.user);
+  }
+
   @UseGuards(JwtAuthGuard)
   @Get('syllabi/:id')
   getSyllabus(
