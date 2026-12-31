@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import BackgroundCarousel from "@/components/ui/BackgroundCarousel";
+import AcademicJourney from "@/components/public/AcademicJourney";
+import heroStyles from "@/components/public/AcademicJourney.module.css";
 import Footer from "@/components/layouts/Footer";
 import HeroActions from "@/components/ui/HeroActions";
 import Navbar from "@/components/layouts/Navbar";
@@ -37,48 +38,12 @@ export default function Home() {
       <main className="min-h-screen text-[color:var(--rec-ink)]">
         <Navbar />
 
-        <header className="relative overflow-hidden border-b border-[color:var(--rec-soft)]">
-          <BackgroundCarousel />
-          <div className="absolute inset-0 rec-hero-overlay" />
-
-          <section className="relative z-10 mx-auto max-w-6xl px-6 py-20 md:py-28">
-            <div className="grid items-center gap-10 lg:grid-cols-[1.1fr_.9fr]">
+        <header className={heroStyles.hero} data-testid="public-hero">
+          <div aria-hidden="true" className={heroStyles.horizon} />
+          <section className="relative z-10 mx-auto max-w-6xl px-5 py-12 sm:px-6 sm:py-16 lg:py-24">
+            <div className="grid min-w-0 items-center gap-10 lg:grid-cols-[1.02fr_.98fr] lg:gap-12">
               <HeroActions />
-
-              <div className="rec-glass relative overflow-hidden rounded-3xl p-5 shadow-2xl">
-                <div className="absolute -right-10 -top-10 h-44 w-44 rounded-full bg-[color:var(--rec-earth)]/22 blur-3xl" />
-                <div className="absolute -bottom-10 -left-10 h-44 w-44 rounded-full bg-[color:var(--rec-leaf)]/25 blur-3xl" />
-                <div className="relative">
-                  <div className="mb-4 flex items-center gap-3 sm:gap-4">
-                    <Image
-                      src="/logo.webp"
-                      alt="Logo REC"
-                      width={160}
-                      height={160}
-                      className="rec-logo-on-dark h-16 w-16 shrink-0 object-contain sm:h-[4.75rem] sm:w-[4.75rem]"
-                      priority
-                    />
-                    <div className="min-w-0 self-center">
-                      <p className="text-sm font-semibold leading-snug text-[color:var(--rec-title)]">Así se organiza el día</p>
-                      <p className="mt-0.5 text-xs leading-snug text-rec-text-muted">No es una institución conectada ni un tablero en vivo.</p>
-                    </div>
-                  </div>
-
-                  <div className="space-y-3">
-                    {[
-                      "Seguimiento por periodos, materias y grupos.",
-                      "Comunicacion docente-estudiante mas clara.",
-                      "Gestion de recuperaciones y horarios con trazabilidad.",
-                      "Vista institucional con enfoque en resultados.",
-                    ].map((item) => (
-                      <div key={item} className="flex items-start gap-2 rounded-xl bg-rec-bg-elevated/80 p-3">
-                        <IconCheck className="mt-0.5 h-4 w-4 text-[color:var(--rec-leaf)]" />
-                        <p className="text-sm text-rec-text-secondary">{item}</p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
+              <AcademicJourney />
             </div>
           </section>
         </header>
@@ -335,13 +300,6 @@ function IconSpark(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-function IconCheck(props: SVGProps<SVGSVGElement>) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}>
-      <path d="M20 6L9 17l-5-5" />
-    </svg>
-  );
-}
 
 function IconFolder(props: SVGProps<SVGSVGElement>) {
   return (
