@@ -83,17 +83,19 @@ describe('TenantBoundaryGuard', () => {
     ).resolves.toBe(true);
   });
 
-  it('debe rechazar actor tenant sin institutionId', async () => {
-    await expect(
-      guard.canActivate(
-        buildContext({
-          userId: 2,
-          role: UserRole.SECRETARIA,
-          institutionId: null,
-        }),
-      ),
-    ).rejects.toThrow(ForbiddenException);
-  });
+  it.each([
+    { role: UserRole.SECRETARIA, institutionId: null },
+    { role: UserRole.SUPER_ADMIN, institutionId: 10 },
+    { role: UserRole.PROFESOR, institutionId: 0 },
+  ])(
+    'rejects malformed identities before any tenant lookup: %j',
+    async (scope) => {
+      await expect(
+        guard.canActivate(buildContext({ userId: 2, ...scope })),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(mockPrisma.institution.findUnique).not.toHaveBeenCalled();
+    },
+  );
 
   it('debe permitir actor tenant con institutionId', async () => {
     await expect(
