@@ -203,24 +203,33 @@ describe('Auth integration', () => {
             })
           ).status,
         ).toBe(401);
-        // A previously issued JWT matching the inconsistent database row
-        // must also fail, even before the route's role/tenant guard.
-        const historical = await jwt.signAsync(
-          {
-            sub: account.id,
-            role: account.role,
-            email: account.email,
-            institutionId: scope,
-            userAuthVersion: account.authVersion,
-            institutionAuthVersion: scope ? institution.authVersion : undefined,
-          },
-          {
-            issuer: process.env.JWT_ISSUER,
-            audience: process.env.JWT_AUDIENCE,
-          },
-        );
-        expect((await me(historical)).status).toBe(401);
-        expect((await me(historical, true)).status).toBe(401);
+        // Previously issued JWTs matching the inconsistent database row
+        // must fail before the route guard, with or without a live family.
+        const session = await prisma.authSession.findFirstOrThrow({
+          where: { userId: account.id, revokedAt: null },
+        });
+        expect(session.familyId).not.toBeNull();
+        for (const familyId of [undefined, session.familyId!]) {
+          const historical = await jwt.signAsync(
+            {
+              sub: account.id,
+              role: account.role,
+              email: account.email,
+              institutionId: scope,
+              userAuthVersion: account.authVersion,
+              institutionAuthVersion: scope
+                ? institution.authVersion
+                : undefined,
+              sessionFamilyId: familyId,
+            },
+            {
+              issuer: process.env.JWT_ISSUER,
+              audience: process.env.JWT_AUDIENCE,
+            },
+          );
+          expect((await me(historical)).status).toBe(401);
+          expect((await me(historical, true)).status).toBe(401);
+        }
         expect(
           await prisma.authSession.count({ where: { userId: account.id } }),
         ).toBe(initialCount);

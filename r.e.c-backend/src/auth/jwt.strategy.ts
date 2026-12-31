@@ -7,6 +7,7 @@ import { extractAccessTokenFromRequest } from './jwt-from-request.util';
 import { UserRole } from '../users/dto/user-role.enum';
 import { AccessIdentityService } from './access-identity.service';
 import { isSessionFamilyId } from './session-family.util';
+import { hasValidRoleInstitution } from './role-institution.util';
 
 type JwtPayload = {
   sub: number;
@@ -48,6 +49,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       !Number.isSafeInteger(payload.sub) ||
       payload.sub <= 0 ||
       !Object.values(UserRole).includes(payload.role) ||
+      !hasValidRoleInstitution(payload.role, payload.institutionId ?? null) ||
       typeof payload.exp !== 'number' ||
       !Number.isFinite(payload.exp) ||
       payload.type === 'refresh' ||
