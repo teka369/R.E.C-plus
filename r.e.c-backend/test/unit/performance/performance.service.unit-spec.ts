@@ -301,8 +301,10 @@ describe('PerformanceService (unit)', () => {
       });
       prisma.academicPeriod.findFirst.mockResolvedValue(null);
 
-      await expect(service.getByGroup(secretariaActor, 10)).rejects.toThrow(
-        NotFoundException,
+      const result = service.getByGroup(secretariaActor, 10);
+      await expect(result).rejects.toThrow(NotFoundException);
+      await expect(result).rejects.toThrow(
+        'No hay período académico activo. Contacta a Secretaría.',
       );
     });
 

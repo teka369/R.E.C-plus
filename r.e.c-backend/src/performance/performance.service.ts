@@ -362,7 +362,7 @@ export class PerformanceService extends TenantScopedService {
     });
     if (!activePeriod) {
       throw new NotFoundException(
-        'No hay período académico activo. Ejecute seed-active-period.js primero.',
+        'No hay período académico activo. Contacta a Secretaría.',
       );
     }
     const previous = await this.getPersistedGroupPerformance(
