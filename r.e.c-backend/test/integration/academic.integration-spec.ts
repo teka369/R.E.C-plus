@@ -2560,6 +2560,12 @@ describe('Academic integration', () => {
       'P0 rollover: configura por lote %i grupos sin período activo previo',
       async (groupsCount) => {
         const school = tenantA.institution.id;
+        if (groupsCount === 100) {
+          // Common fresh-cohort case: planner stats still describe tiny
+          // catalog tables just before the large batch is imported.
+          // The rollover must finish without a timeout or manual ANALYZE.
+          await prisma.$executeRaw`ANALYZE "Group", "GroupSubject", "Grade", "Subject", "AcademicOffering", "TeacherAssignment", "TeacherOfferingAssignment", "User"`;
+        }
         const grade = await prisma.grade.create({
           data: { institutionId: school, nombre: 'Escala sintética' },
         });
