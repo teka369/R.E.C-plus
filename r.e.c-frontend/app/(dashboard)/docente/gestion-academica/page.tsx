@@ -2,7 +2,7 @@
 
 import { getErrorMessage } from "@/lib/errors";
 import {
-  computeAverage, displayAverage, gradeLabel, gradeSummary, legacySlot, parseWeight,
+  computeAverage, displayAverage, gradeLabel, gradeSummary, legacySlot, normalizeEvaluations, parseWeight,
 } from "@/lib/academicGrades";
 import { LegacyAcademicRecords } from "@/components/LegacyAcademicRecords";
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -236,9 +236,16 @@ export default function DocenteGestionAcademicaPage() {
   );
 
   const slotsWithData = useMemo(() => {
-    const raw = overview?.termSlotsAvailable;
-    return new Set<number>(raw?.length ? raw : [1, 2, 3, 4]);
-  }, [overview?.termSlotsAvailable]);
+    const slots = new Set<number>();
+    for (const student of overview?.students ?? []) {
+      for (const record of filterRecordsForTeacher(student.records, subjectIdsAssignedToTeacher)) {
+        for (const ev of normalizeEvaluations(record)) {
+          if (ev.termSlot != null) slots.add(ev.termSlot);
+        }
+      }
+    }
+    return slots;
+  }, [overview, subjectIdsAssignedToTeacher]);
 
   const cannotSaveGradesReason = useMemo(() => resolveCannotSaveGradesReason(overview), [overview]);
 
@@ -901,23 +908,25 @@ function SubjectEditor({
   })));
   const invalidWeight = visibleEvaluations.some(ev => Number.isNaN(parseWeight(ev.weight)));
   const headerPreview = invalidWeight ? null : summary.average;
+  const adjusted = termSlotFilter === "all" && recordFinal.finalSource === "OVERRIDE";
+  const headerGrade = adjusted ? recordFinal.notaFinal : headerPreview;
   const totalAbs = Number(form.justificadas) + Number(form.injustificadas);
 
   const iconBg =
-    headerPreview == null
+    headerGrade == null
       ? "bg-rec-bg-muted"
-      : headerPreview >= Math.max(4, passingThreshold)
+      : headerGrade >= Math.max(4, passingThreshold)
         ? "bg-rec-success-bg-muted"
-        : headerPreview >= passingThreshold
+        : headerGrade >= passingThreshold
           ? "bg-rec-warning-bg"
           : "bg-rec-danger-bg-strong";
 
   const iconColor =
-    headerPreview == null
+    headerGrade == null
       ? "text-rec-text-subtle"
-      : headerPreview >= Math.max(4, passingThreshold)
+      : headerGrade >= Math.max(4, passingThreshold)
         ? "text-rec-primary"
-        : headerPreview >= passingThreshold
+        : headerGrade >= passingThreshold
           ? "text-rec-warning-text"
           : "text-rec-danger-text";
 
@@ -989,7 +998,7 @@ function SubjectEditor({
         <span className="flex-1 min-w-0">
           <span className="flex items-center gap-2 flex-wrap">
             <span id={titleId} className="text-sm font-semibold text-rec-text-primary break-words min-w-0">{subjectName}</span>
-            {recordFinal.finalSource === "OVERRIDE" && (
+            {adjusted && (
               <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-rec-bg-muted text-rec-text-secondary border border-rec-border-default">
                 Nota ajustada
               </span>
@@ -1003,9 +1012,9 @@ function SubjectEditor({
             )}
           </span>
           <span id={summaryId} className="flex items-center gap-3 mt-0.5 text-xs text-rec-text-subtle flex-wrap">
-            {headerPreview != null ? (
-              <span className={`font-semibold ${gradeColor(headerPreview, passingThreshold)}`}>
-                Vista previa {headerPreview.toFixed(2)} · {gradeLabel(headerPreview, passingThreshold)}
+            {headerGrade != null ? (
+              <span className={`font-semibold ${gradeColor(headerGrade, passingThreshold)}`}>
+                {adjusted ? "Definitiva" : "Vista previa"} {headerGrade.toFixed(2)} · {gradeLabel(headerGrade, passingThreshold)}
               </span>
             ) : (
               <span>{invalidWeight ? "Revisa los pesos" : termSlotFilter === "all" ? "Sin notas" : "Sin notas en este corte"}</span>
@@ -1015,11 +1024,11 @@ function SubjectEditor({
             )}
           </span>
         </span>
-        {headerPreview != null && (
+        {headerGrade != null && (
           <span
-            className={`hidden sm:inline text-xs font-semibold px-2.5 py-1 rounded-full flex-shrink-0 ${gradeBadgeClass(headerPreview, passingThreshold)}`}
+            className={`hidden sm:inline text-xs font-semibold px-2.5 py-1 rounded-full flex-shrink-0 ${gradeBadgeClass(headerGrade, passingThreshold)}`}
           >
-            {gradeLabel(headerPreview, passingThreshold)}
+            {gradeLabel(headerGrade, passingThreshold)}
           </span>
         )}
         {expanded ? (
@@ -1159,7 +1168,7 @@ function SubjectEditor({
             )}
             {!invalidWeight && summary.excluded > 0 && (
               <p className="mt-2 text-sm text-rec-warning-text">
-                Notas excluidas del promedio por tener peso cero o sin asignar: {summary.excluded}.
+                Notas sin peso positivo que no cuentan para el promedio: {summary.excluded}.
               </p>
             )}
             {visibleEvaluations.length > 1 && headerPreview != null && (

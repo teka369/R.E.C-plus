@@ -332,12 +332,12 @@ export const GESTION_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Grupo y corte",
       description:
-        "Selecciona grupo y filtra por corte para ver solo las evaluaciones de ese periodo. Así reduces ruido al calificar.",
+        "Selecciona el grupo y el corte para ver sus evaluaciones. Las inasistencias son el total de la materia durante el período académico.",
       side: "bottom",
       align: "start",
     },
     voice:
-      "Elige grupo y corte para filtrar las notas y ausencias que vas a revisar.",
+      "Elige grupo y corte para filtrar las notas. Las faltas se acumulan por materia y no cambian con el filtro.",
   },
   {
     selector: "#tour-ges-kpis",

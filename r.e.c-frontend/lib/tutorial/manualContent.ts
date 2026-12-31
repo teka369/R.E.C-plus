@@ -131,6 +131,8 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
         items: [
           "Selecciona el **grupo activo**, luego un estudiante y abre la tarjeta de la materia.",
           "Verifica el período académico activo y selecciona el corte. Si cambió el período, actualiza la página antes de volver a guardar.",
+          "En el modo estándar, si hay notas con peso positivo, solo esas cuentan para el promedio y sus pesos se normalizan. Sin pesos positivos se usa el promedio simple. La definitiva puede tener un ajuste manual.",
+          "Actualiza las **inasistencias acumuladas** por materia con el total del período académico. Cambiar de corte no cambia este total.",
           "En el modo de notas estándar, pulsa **Guardar cambios** y espera la confirmación. En el modo competencias, las celdas modificadas se guardan al salir de ellas.",
           "El título, el corte y el peso pertenecen a la evaluación del grupo. Si otros estudiantes ya tienen notas, no puedes cambiar esos datos desde la ficha de un solo alumno.",
           "Los registros anteriores sin período confirmado se consultan por separado; no se editan como notas actuales.",
@@ -523,7 +525,8 @@ export const ESTUDIANTE_MANUAL: ManualChapter[] = [
       {
         type: "list",
         items: [
-          "Cambia el **corte** para ver el promedio y la cobertura del período mostrado.",
+          "Cambia el **corte** para ver su promedio y cobertura. Las faltas permanecen acumuladas para todo el período académico.",
+          "Si tienes **Simular**, agrega una fila por actividad pendiente y deja la nota vacía. Usa los pesos que te indicó el docente. Si faltan pesos, la estimación no es fiable. Al cambiar de corte se cierra la simulación.",
           "Los registros anteriores sin período confirmado aparecen al final, en una sección de consulta. No cuentan en tus promedios ni inasistencias actuales.",
           "Si aparece alerta académica, habla con tu **director de grupo** o tutor.",
         ],

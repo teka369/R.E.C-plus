@@ -536,7 +536,10 @@ describe('PerformanceService (unit)', () => {
           inasistenciasInjustificadas: 0,
         },
       ]);
-      prisma.academicPeriod.findFirst.mockResolvedValue({ id: 5, estado: 'ACTIVE' });
+      prisma.academicPeriod.findFirst.mockResolvedValue({
+        id: 5,
+        estado: 'ACTIVE',
+      });
       prisma.academicOffering.findMany.mockResolvedValue([{ id: 200 }]);
       (prisma as any).institutionGradingPolicy = { findUnique: jest.fn() };
       (prisma as any).institutionGradingPolicy.findUnique.mockResolvedValue({
@@ -572,7 +575,11 @@ describe('PerformanceService (unit)', () => {
       prisma.studentGroup.findMany.mockResolvedValue([
         { id: 100, studentId: 20, student: { id: 20 } },
       ]);
-      const group = await service.getGroupAcademicOverview(secretariaActor, 10, 2);
+      const group = await service.getGroupAcademicOverview(
+        secretariaActor,
+        10,
+        2,
+      );
       expect(group.students[0].records[0].promedioMateria).toBe(2.4);
       expect(group.stats).toMatchObject({
         groupAverage: 2.4,

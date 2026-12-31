@@ -1118,10 +1118,12 @@ export class PerformanceService extends TenantScopedService {
       const promedioMateria =
         gradingPolicyV2?.policy.gradingMode === GradingMode.SIMPLE
           ? this.computeWeightedPromedio(
-              evaluaciones.map((e: { grade: number; weight: number | null }) => ({
-                nota: e.grade,
-                porcentaje: e.weight,
-              })),
+              evaluaciones.map(
+                (e: { grade: number; weight: number | null }) => ({
+                  nota: e.grade,
+                  porcentaje: e.weight,
+                }),
+              ),
             )
           : this.computePromedioFromEvalGrades(
               evaluaciones
@@ -1388,7 +1390,9 @@ export class PerformanceService extends TenantScopedService {
         const promedioMateria =
           gradingPolicyGroupV2?.policy.gradingMode === GradingMode.SIMPLE
             ? this.computeWeightedPromedio(evaluaciones)
-            : this.computePromedioFromEvalGrades(evaluaciones.map((e) => e.nota));
+            : this.computePromedioFromEvalGrades(
+                evaluaciones.map((e) => e.nota),
+              );
         return {
           id: record.publicId,
           subjectId: record.subjectId,

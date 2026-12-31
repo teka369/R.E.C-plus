@@ -143,19 +143,17 @@ export default function EstudianteGestionAcademicaPage() {
 
   const records = useMemo(() => data?.records ?? [], [data?.records]);
 
-  const termSlotsAvailable = useMemo(
-    () => data?.termSlotsAvailable ?? data?.simulatorInputs?.termSlotsAvailable ?? [1, 2, 3, 4],
-    [data?.termSlotsAvailable, data?.simulatorInputs?.termSlotsAvailable],
-  );
-
-  const slotsWithData = useMemo(() => new Set(termSlotsAvailable), [termSlotsAvailable]);
-
   const gradeScaleMax = data?.simulatorInputs?.gradeScaleMax ?? 5;
   const passingThreshold = data?.simulatorInputs?.passingThreshold ?? 3;
 
   const recordsWithEvals = useMemo(
     () => records.map((r) => ({ record: r, evals: normalizeEvaluations(r) })),
     [records],
+  );
+
+  const slotsWithData = useMemo(
+    () => new Set(recordsWithEvals.flatMap(({ evals }) => evals.map(e => e.termSlot))),
+    [recordsWithEvals],
   );
 
   const totalAbsences = useMemo(() => {
@@ -345,7 +343,6 @@ export default function EstudianteGestionAcademicaPage() {
                   key={record.id}
                   record={record}
                   termSlotFilter={termSlotFilter}
-
                   gradeScaleMax={gradeScaleMax}
                   passingThreshold={passingThreshold}
                 />
@@ -366,13 +363,11 @@ type SimGrade = { label: string; value: string; weight: string };
 function StudentSubjectCard({
   record,
   termSlotFilter,
-
   gradeScaleMax,
   passingThreshold,
 }: {
   record: StudentAcademicRecord;
   termSlotFilter: string;
-
   gradeScaleMax: number;
   passingThreshold: number;
 }) {
@@ -430,7 +425,7 @@ function StudentSubjectCard({
           <span className="flex-1 min-w-0">
             <span className="flex items-center gap-2 flex-wrap">
               <span id={titleId} className="text-sm font-semibold text-rec-text-primary break-words min-w-0">{record.subject.nombre}</span>
-              {record.finalSource === "OVERRIDE" && (
+              {termSlotFilter === "all" && record.finalSource === "OVERRIDE" && (
                 <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-rec-bg-muted text-rec-text-secondary border border-rec-border-default">
                   Nota ajustada por docente
                 </span>
@@ -486,7 +481,7 @@ function StudentSubjectCard({
             </p>
             {excluded > 0 && (
               <p className="mb-2 text-sm text-rec-warning-text">
-                Hay {excluded} nota(s) sin peso positivo. El promedio ponderado solo incluye las que tienen peso mayor que cero.
+                Notas sin peso positivo que no cuentan para el promedio: {excluded}.
               </p>
             )}
             {visibleEvals.length === 0 ? (

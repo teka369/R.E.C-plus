@@ -332,5 +332,5 @@ test('Promedio docente ponderado, peso borrado y corte vacío sin arrastrar la d
   await filter.selectOption('3');
   await page.getByLabel('Peso de Prueba B').clear();
   await expect(card).toHaveAccessibleDescription(/2\.00 · En riesgo/);
-  await expect(page.getByText(/Notas excluidas del promedio/)).toBeVisible();
+  await expect(page.getByText(/Notas sin peso positivo que no cuentan/)).toBeVisible();
 });

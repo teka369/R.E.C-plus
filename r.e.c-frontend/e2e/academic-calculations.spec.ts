@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
-import { gradeLabel, gradeSummary, parseWeight, simulateGrades } from '../lib/academicGrades';
+import type { StudentAcademicRecord } from '../lib/performanceApi';
+import { displayAverage, gradeLabel, gradeSummary, parseWeight, simulateGrades } from '../lib/academicGrades';
 
 test('La vista previa y la simulación respetan los mismos pesos que la definitiva', () => {
   const scenarios = [
@@ -31,4 +32,21 @@ test('La proyección requiere pendientes explícitos y refleja la escala y el re
     .toMatchObject({ kind: 'needed', needed: 3.67, count: 1 });
   expect(simulateGrades([{ grade: 2, weight: null }, { grade: null, weight: null }], 3, 5))
     .toMatchObject({ kind: 'needed', needed: 4, count: 1 });
+});
+
+test('La definitiva ajustada solo corresponde al resumen, el orden no rellena un corte vacío', () => {
+  const record: StudentAcademicRecord = {
+    id: 'demo', subjectId: 2, subject: { id: 2, nombre: 'Ciencias' },
+    notaFinal: 3.7, promedioMateria: 2.4, finalSource: 'OVERRIDE', finalOverride: 3.7,
+    progresoMateria: null, observaciones: null, updatedAt: '2026-12-31',
+    inasistenciasJustificadas: 3, inasistenciasInjustificadas: 0,
+    evaluaciones: [
+      { titulo: 'Taller', tipo: 'PARCIAL', orden: 1, termSlot: 1, nota: 2, porcentaje: 80 },
+      { titulo: 'Laboratorio', tipo: 'PARCIAL', orden: 2, termSlot: 1, nota: 4, porcentaje: 20 },
+      { titulo: 'Sin asignar', tipo: 'PARCIAL', orden: 3, termSlot: null, nota: 4, porcentaje: null },
+      { title: 'Cero', orden: 4, termSlot: 4, grade: 0, weight: 0 },
+    ],
+  };
+  expect(['all', '1', '2', '3', '4'].map(slot => displayAverage(record, slot)))
+    .toEqual([3.7, 2.4, null, null, 0]);
 });

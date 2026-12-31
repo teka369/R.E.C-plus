@@ -467,12 +467,12 @@ export const EST_GESTION_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Indicadores resumidos",
       description:
-        "Promedio según el filtro, materias con nota en ese alcance, cobertura de registros e inasistencias con desglose justificadas e injustificadas.",
+        "El filtro cambia el promedio y la cobertura de notas. Las inasistencias son acumuladas y se dividen en justificadas e injustificadas.",
       side: "top",
       align: "center",
     },
     voice:
-      "Estas tarjetas resumen tu progreso e inasistencias según el corte elegido.",
+      "El promedio y la cobertura dependen del corte elegido. Las faltas se muestran acumuladas para todo el período académico.",
   },
   {
     selector: "#tour-est-ges-grupo",
@@ -491,7 +491,7 @@ export const EST_GESTION_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Detalle por materia",
       description:
-        "Cada bloque expande evaluaciones, promedios por corte, simulador opcional y alertas si el docente ya cargó datos.",
+        "Abre la materia para ver tus evaluaciones y, si tienes simulador, probar una nota. Agrega las actividades pendientes y deja su nota en blanco para estimar tu meta.",
       side: "top",
       align: "start",
     },

@@ -65,7 +65,7 @@ export const PANEL_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Materiales y temarios por materia",
       description:
-        "En cada materia ves materiales disponibles de grupo o grado, temarios de tu grupo y promedio si existe. Los enlaces abren los listados filtrados por esa materia.",
+        "En cada materia ves materiales disponibles de grupo o grado, temarios de tu grupo y la definitiva guardada o el promedio disponible. Los enlaces abren los listados filtrados por esa materia.",
       side: "top",
       align: "start",
     },
