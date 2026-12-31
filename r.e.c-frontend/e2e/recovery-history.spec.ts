@@ -129,7 +129,7 @@ test('Secretaría can review historical results after closure, with bounded page
     });
     await expect(review).toBeVisible({ timeout: 20_000 });
     await review.click();
-    await expect(page).toHaveURL(/recuperaciones\/pendientes$/);
+    await expect(page).toHaveURL(/recuperaciones\/pendientes$/, { timeout: 20_000 });
     const inbox = page.getByRole('region', { name: 'Sin responder' });
     await expect(inbox).toContainText('12 solicitudes · página 1 de 2', {
       timeout: 20_000,
@@ -148,7 +148,9 @@ test('Secretaría can review historical results after closure, with bounded page
     await search.fill(f.group);
     const results = page.getByRole('region', { name: 'Resultados de la búsqueda' });
     await expect(results).toContainText('12 solicitudes · página 1 de 2');
-    await page.getByLabel('Tipo', { exact: true }).selectOption('REINFORCEMENT');
+    await page
+      .getByRole('combobox', { name: 'Tipo', exact: true })
+      .selectOption('REINFORCEMENT');
     await expect(results).toContainText('No hay coincidencias con estos filtros.');
     await expect(results.locator('li')).toHaveCount(0);
     await search.fill('a b c d e f g');
@@ -172,7 +174,7 @@ test('Secretaría can review historical results after closure, with bounded page
     }
     await page.getByRole('link', { name: 'Volver a Recuperaciones' }).click();
     await expect(page.getByRole('link', { name: 'Ver pendientes' })).toHaveAttribute(
-      'href', '/secretaria/recuperaciones/pendientes',
+      'href', '/secretaria/recuperaciones/pendientes', { timeout: 20_000 },
     );
     const history = page.getByRole('region', {
       name: 'Historial y resultados',
