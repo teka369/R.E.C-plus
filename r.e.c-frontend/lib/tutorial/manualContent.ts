@@ -312,12 +312,12 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
     blocks: [
       {
         type: "p",
-        text: "**Registro masivo** acelera la carga de muchos estudiantes o docentes mediante plantillas. Es imprescindible seguir el formato indicado y validar una muestra pequeña antes de procesar todo el archivo.",
+        text: "**Registro masivo** crea hasta 200 cuentas de estudiante, docente o Secretaría por archivo CSV, Excel o JSON. Descarga la plantilla e indica nombres, apellidos, correo y rol en cada fila.",
       },
       {
         type: "tip",
         title: "Calidad de datos",
-        text: "Normaliza acentos, correos únicos y códigos de grupo exactamente como figuran en Académico para evitar rechazos en lote.",
+        text: "Espera la comprobación de correos y corrige las filas directamente. Puedes registrar todas las válidas o seleccionar unas pocas. Revisa el resultado con el número de la fila original y comparte las contraseñas temporales por separado. La asignación a grupos se hace después en Académico; el archivo no requiere grupos ni códigos.",
       },
     ],
   },

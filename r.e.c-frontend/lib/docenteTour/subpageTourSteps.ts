@@ -121,12 +121,12 @@ export const HORARIOS_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Indicadores rápidos",
       description:
-        "Clases registradas, horas a la semana, eventos y notas del grupo seleccionado. Son números de referencia antes de entrar al detalle.",
+        "Bloques registrados, horas a la semana, eventos y notas del grupo seleccionado. Son números de referencia antes de entrar al detalle.",
       side: "bottom",
       align: "center",
     },
     voice:
-      "Estas tarjetas resumen clases, horas semanales, eventos y notas del grupo activo.",
+      "Estos indicadores resumen bloques, horas semanales, eventos y notas del grupo activo.",
   },
   {
     selector: "#tour-hor-tabs",
@@ -960,14 +960,14 @@ export const TEMARIO_MODAL_CREAR_TOUR_STEPS: TourStepDef[] = [
   {
     selector: "#tour-tem-modal-crear-meta",
     popover: {
-      title: "Título y periodo",
+      title: "Título y estado",
       description:
-        "Título visible, periodo, estado (borrador o activo) y duración orientativa.",
+        "Título visible, estado y duración orientativa. El servidor vincula la oferta del período activo cuando existe.",
       side: "top",
       align: "start",
     },
     voice:
-      "Completa título, periodo, estado y duración.",
+      "Completa título, estado y duración. No escribas manualmente el período.",
   },
   {
     selector: "#tour-tem-modal-crear-modo",
@@ -1012,7 +1012,7 @@ export const TEMARIO_MODAL_EDITAR_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Guía: editar temario",
       description:
-        "Ajustas título, periodo, estado, duración y el cuerpo con el mismo criterio de modo separado o único que al crear.",
+        "Ajustas título, estado, duración y el cuerpo con el mismo criterio de modo separado o único que al crear.",
       align: "center",
     },
     voice:
@@ -1023,7 +1023,7 @@ export const TEMARIO_MODAL_EDITAR_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Metadatos",
       description:
-        "Título, duración, periodo y estado. Activo implica que los estudiantes pueden tomarlo como referencia según reglas del colegio.",
+        "Título, duración y estado. El período vinculado no se edita aquí. Activo indica el plan que se debe seguir.",
       side: "bottom",
       align: "start",
     },

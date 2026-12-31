@@ -1,8 +1,8 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { academicApi, type Group, type GroupSubject, type TeacherAssignment } from "@/lib/academicApi";
+import type { GroupSubject } from "@/lib/academicApi";
 import {
   scheduleApi,
   type CreateEntryInput,
@@ -11,11 +11,13 @@ import {
   type ScheduleEvent,
   type ScheduleNote,
 } from "@/lib/scheduleApi";
+import { useKeyedQuery } from "@/hooks/useKeyedQuery";
+import { useDashboardClock } from "@/hooks/useDashboardData";
 import { getErrorMessage } from "@/lib/errors";
 
-const DAYS = [1, 2, 3, 4, 5];
-const DAY_SHORT: Record<number, string> = { 1: "Lun", 2: "Mar", 3: "Mie", 4: "Jue", 5: "Vie" };
-const DAY_FULL: Record<number, string> = { 1: "Lunes", 2: "Martes", 3: "Miercoles", 4: "Jueves", 5: "Viernes" };
+const DAYS = [1, 2, 3, 4, 5, 6, 7];
+const DAY_SHORT: Record<number, string> = { 1: "Lun", 2: "Mar", 3: "Mié", 4: "Jue", 5: "Vie", 6: "Sáb", 7: "Dom" };
+const DAY_FULL: Record<number, string> = { 1: "Lunes", 2: "Martes", 3: "Miércoles", 4: "Jueves", 5: "Viernes", 6: "Sábado", 7: "Domingo" };
 
 const HOUR_HEIGHT = 42;
 
@@ -46,14 +48,16 @@ function toTimeText(minutes: number): string {
 }
 
 function toMinutes(value: string): number {
+  if (!/^\d{2}:\d{2}$/.test(value)) return NaN;
   const [h, m] = value.split(":").map(Number);
-  if (Number.isNaN(h) || Number.isNaN(m)) return 0;
+  if (h > 23 || m > 59) return NaN;
   return h * 60 + m;
 }
 
 function formatDateTime(iso: string): string {
   try {
     return new Date(iso).toLocaleString("es-CO", {
+      timeZone: "America/Bogota",
       month: "short",
       day: "numeric",
       hour: "2-digit",
@@ -64,11 +68,10 @@ function formatDateTime(iso: string): string {
   }
 }
 
-function currentSchoolDay(): number | null {
-  const d = new Date().getDay();
-  if (d >= 1 && d <= 5) return d;
-  return null;
-}
+const schoolClock = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Bogota", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+const weekdayNumbers: Record<string, number> = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6, Sun: 7 };
 
 function isBreakEntry(entry: Pick<ScheduleEntry, "title" | "subjectId">): boolean {
   const normalized = (entry.title ?? "").trim().toLowerCase();
@@ -78,8 +81,8 @@ function isBreakEntry(entry: Pick<ScheduleEntry, "title" | "subjectId">): boolea
 function getCalendarRange(entries: ScheduleEntry[]) {
   const minStart = entries.length > 0 ? Math.min(...entries.map((entry) => entry.startMinutes)) : 7 * 60;
   const maxEnd = entries.length > 0 ? Math.max(...entries.map((entry) => entry.endMinutes)) : 14 * 60;
-  const startHour = Math.max(6, Math.floor(minStart / 60) - 1);
-  const endHour = Math.min(20, Math.ceil(maxEnd / 60) + 1);
+  const startHour = Math.max(0, Math.floor(minStart / 60) - 1);
+  const endHour = Math.min(24, Math.ceil(maxEnd / 60) + 1);
   const gridStart = startHour * 60;
   const gridEnd = endHour * 60;
   const totalMinutes = Math.max(60, gridEnd - gridStart);
@@ -96,23 +99,45 @@ export default function DocenteHorariosPage() {
   const { user } = useAuth();
   const teacherId = Number(user?.id);
 
-  const [assignments, setAssignments] = useState<TeacherAssignment[]>([]);
-  const [directorGroupIds, setDirectorGroupIds] = useState<Set<number>>(new Set());
-  const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
+  return <TeacherSchedule key={teacherId} teacherId={teacherId} />;
+}
 
-  const [entries, setEntries] = useState<ScheduleEntry[]>([]);
-  const [events, setEvents] = useState<ScheduleEvent[]>([]);
-  const [notes, setNotes] = useState<ScheduleNote[]>([]);
-  const [groupSubjects, setGroupSubjects] = useState<GroupSubject[]>([]);
+const EMPTY_ENTRIES: ScheduleEntry[] = [];
+const EMPTY_EVENTS: ScheduleEvent[] = [];
+const EMPTY_NOTES: ScheduleNote[] = [];
+const EMPTY_SUBJECTS: GroupSubject[] = [];
 
-  const [loading, setLoading] = useState(true);
+function TeacherSchedule({ teacherId }: { teacherId: number }) {
+  const [requestedGroupId, setSelectedGroupId] = useState<number | null>(null);
+  const loadGroups = useCallback(async (signal: AbortSignal) => {
+    return (await scheduleApi.myGroups(signal)).map((group) => ({
+      id: group.id, label: `${group.gradeNombre} - ${group.nombre}`, isDirector: group.isDirector,
+    }));
+  }, []);
+  const groupQuery = useKeyedQuery(teacherId ? `schedule-groups:${teacherId}` : null, loadGroups);
+  const groups = groupQuery.data ?? [];
+  const selectedGroupId = groups.some((g) => g.id === requestedGroupId) ? requestedGroupId : groups[0]?.id ?? null;
+  const isDirector = selectedGroupId != null && Boolean(groups.find((group) => group.id === selectedGroupId)?.isDirector);
+  const loadSchedule = useCallback(async (signal: AbortSignal) => {
+    if (selectedGroupId === null) throw new Error("No group");
+    return scheduleApi.overview(selectedGroupId, signal);
+  }, [selectedGroupId]);
+  const schedule = useKeyedQuery(selectedGroupId === null ? null : `schedule:${teacherId}:${selectedGroupId}`, loadSchedule);
+  const entries = schedule.data?.entries ?? EMPTY_ENTRIES;
+  const events = schedule.data?.events ?? EMPTY_EVENTS;
+  const notes = schedule.data?.notes ?? EMPTY_NOTES;
+  const groupSubjects = schedule.data?.subjects ?? EMPTY_SUBJECTS;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<Tab>("horario");
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
-  const [nowMinutes, setNowMinutes] = useState<number>(new Date().getHours() * 60 + new Date().getMinutes());
+  const now = useDashboardClock();
+  const timeParts = now === null ? [] : schoolClock.formatToParts(now);
+  const part = (type: Intl.DateTimeFormatPartTypes) => timeParts.find((p) => p.type === type)?.value;
+  const today = weekdayNumbers[part("weekday") ?? ""] ?? null;
+  const nowMinutes = Number(part("hour")) * 60 + Number(part("minute"));
 
   const [entryDay, setEntryDay] = useState("1");
   const [entryStart, setEntryStart] = useState("07:00");
@@ -136,18 +161,11 @@ export default function DocenteHorariosPage() {
     subtitle?: string;
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
-
-  const groups = useMemo(() => {
-    const map = new Map<number, { id: number; label: string }>();
-    assignments.forEach((a) => {
-      if (!a.group?.id) return;
-      map.set(a.group.id, {
-        id: a.group.id,
-        label: `${a.group.grade?.nombre ?? "?"} - ${a.group.nombre}`,
-      });
-    });
-    return Array.from(map.values());
-  }, [assignments]);
+  function askDelete(item: NonNullable<typeof pendingDelete>) {
+    setError(null);
+    setOk(null);
+    setPendingDelete(item);
+  }
 
   const subjectMap = useMemo(() => {
     const map: Record<number, string> = {};
@@ -156,8 +174,6 @@ export default function DocenteHorariosPage() {
     });
     return map;
   }, [groupSubjects]);
-
-  const isDirector = selectedGroupId != null && directorGroupIds.has(selectedGroupId);
 
   const sortedEntries = useMemo(
     () => [...entries].sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startMinutes - b.startMinutes),
@@ -171,70 +187,22 @@ export default function DocenteHorariosPage() {
 
   const weeklyHours = useMemo(() => (weeklyMinutes / 60).toFixed(1), [weeklyMinutes]);
   const calendarRange = useMemo(() => getCalendarRange(entries), [entries]);
+  const visibleDays = useMemo(() => DAYS.filter((day) => day <= 5 || entries.some((entry) => entry.dayOfWeek === day)), [entries]);
 
   const nextEvent = useMemo(
-    () => [...events].sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime())[0] ?? null,
-    [events],
+    () => events.filter((e) => now !== null && new Date(e.endAt).getTime() > now).sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime())[0] ?? null,
+    [events, now],
   );
-
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      const d = new Date();
-      setNowMinutes(d.getHours() * 60 + d.getMinutes());
-    }, 60000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  useEffect(() => {
-    if (!teacherId) return;
-    setLoading(true);
-    setError(null);
-    Promise.all([
-      academicApi.listTeacherAssignments(teacherId),
-      academicApi.listGroups().catch(() => [] as (Group & { grade?: { nombre: string } })[]),
-    ])
-      .then(([assignmentData, allGroups]) => {
-        setAssignments(assignmentData);
-        setDirectorGroupIds(new Set(allGroups.filter((g) => g.directorId === teacherId).map((g) => g.id)));
-        setSelectedGroupId(assignmentData[0]?.group?.id ?? null);
-      })
-      .catch((cause: unknown) => setError(getErrorMessage(cause, "No se pudieron cargar asignaciones")))
-      .finally(() => setLoading(false));
-  }, [teacherId]);
-
-  useEffect(() => {
-    if (!selectedGroupId) {
-      setEntries([]);
-      setEvents([]);
-      setNotes([]);
-      setGroupSubjects([]);
-      return;
-    }
-    setError(null);
-    Promise.all([
-      scheduleApi.listEntries(selectedGroupId),
-      scheduleApi.listEvents(selectedGroupId),
-      scheduleApi.listNotes(selectedGroupId),
-      academicApi.listGroupSubjects(selectedGroupId).catch(() => [] as GroupSubject[]),
-    ])
-      .then(([entryData, eventData, noteData, subjectData]) => {
-        setEntries(entryData);
-        setEvents(eventData);
-        setNotes(noteData);
-        setGroupSubjects(subjectData);
-      })
-      .catch((cause: unknown) => setError(getErrorMessage(cause, "No se pudo cargar el horario")));
-  }, [selectedGroupId]);
 
   const onCreateEntry = async (event: FormEvent) => {
     event.preventDefault();
-    if (!selectedGroupId) return;
+    if (!selectedGroupId || !isDirector || !schedule.data || saving || deleting) return;
     setError(null);
     setOk(null);
 
     const start = toMinutes(entryStart);
     const end = toMinutes(entryEnd);
-    if (end <= start) {
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
       setError("La hora de fin debe ser posterior al inicio");
       return;
     }
@@ -252,8 +220,8 @@ export default function DocenteHorariosPage() {
 
     setSaving(true);
     try {
-      const created = await scheduleApi.createEntry(payload);
-      setEntries((prev) => [...prev, created]);
+      await scheduleApi.createEntry(payload);
+      schedule.reload();
       setEntryTitle("");
       setEntryLocation("");
       setEntrySubjectId("0");
@@ -268,25 +236,20 @@ export default function DocenteHorariosPage() {
     }
   };
 
-  const onDeleteEntry = async (id: number) => {
-    try {
-      await scheduleApi.deleteEntry(id);
-      setEntries((prev) => prev.filter((item) => item.id !== id));
-    } catch (cause: unknown) {
-      setError(getErrorMessage(cause, "No se pudo eliminar la entrada"));
-    }
-  };
+
 
   const onCreateEvent = async (event: FormEvent) => {
     event.preventDefault();
-    if (!selectedGroupId) return;
+    if (!selectedGroupId || !isDirector || !schedule.data || saving || deleting) return;
     setError(null);
     setOk(null);
     if (!eventTitle.trim() || !eventStartAt || !eventEndAt) {
-      setError("Completa titulo, inicio y fin del evento");
+      setError("Completa título, inicio y fin del evento");
       return;
     }
-    if (new Date(eventEndAt).getTime() <= new Date(eventStartAt).getTime()) {
+    const start = new Date(`${eventStartAt}-05:00`);
+    const end = new Date(`${eventEndAt}-05:00`);
+    if (!Number.isFinite(+start) || !Number.isFinite(+end) || end <= start) {
       setError("El fin debe ser posterior al inicio");
       return;
     }
@@ -295,15 +258,15 @@ export default function DocenteHorariosPage() {
       groupId: selectedGroupId,
       title: eventTitle.trim(),
       description: eventDescription.trim() || undefined,
-      startAt: new Date(eventStartAt).toISOString(),
-      endAt: new Date(eventEndAt).toISOString(),
+      startAt: start.toISOString(),
+      endAt: end.toISOString(),
       location: eventLocation.trim() || undefined,
     };
 
     setSaving(true);
     try {
-      const created = await scheduleApi.createEvent(payload);
-      setEvents((prev) => [...prev, created].sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime()));
+      await scheduleApi.createEvent(payload);
+      schedule.reload();
       setEventTitle("");
       setEventDescription("");
       setEventStartAt("");
@@ -318,24 +281,17 @@ export default function DocenteHorariosPage() {
     }
   };
 
-  const onDeleteEvent = async (id: number) => {
-    try {
-      await scheduleApi.deleteEvent(id);
-      setEvents((prev) => prev.filter((item) => item.id !== id));
-    } catch (cause: unknown) {
-      setError(getErrorMessage(cause, "No se pudo eliminar el evento"));
-    }
-  };
+
 
   const onCreateNote = async (event: FormEvent) => {
     event.preventDefault();
-    if (!selectedGroupId || !noteContent.trim()) return;
+    if (!selectedGroupId || !isDirector || !schedule.data || saving || deleting || !noteContent.trim()) return;
     setError(null);
     setOk(null);
     setSaving(true);
     try {
-      const created = await scheduleApi.createNote({ groupId: selectedGroupId, content: noteContent.trim() });
-      setNotes((prev) => [created, ...prev]);
+      await scheduleApi.createNote({ groupId: selectedGroupId, content: noteContent.trim() });
+      schedule.reload();
       setNoteContent("");
       setOk("Nota publicada");
       setActiveTab("horario");
@@ -346,41 +302,37 @@ export default function DocenteHorariosPage() {
     }
   };
 
-  const onDeleteNote = async (id: number) => {
-    try {
-      await scheduleApi.deleteNote(id);
-      setNotes((prev) => prev.filter((item) => item.id !== id));
-    } catch (cause: unknown) {
-      setError(getErrorMessage(cause, "No se pudo eliminar la nota"));
-    }
-  };
+
 
   const inputClass =
     "w-full border border-rec-border-strong rounded-xl px-3 py-2.5 text-sm bg-rec-bg-elevated/90 focus:outline-none focus:ring-2 focus:ring-rec-success-border focus:border-rec-primary";
 
   const onConfirmDelete = async () => {
-    if (!pendingDelete) return;
+    if (!pendingDelete || !isDirector || !schedule.data || deleting || saving) return;
     setDeleting(true);
     setError(null);
     setOk(null);
     try {
       if (pendingDelete.kind === "entry") {
-        await onDeleteEntry(pendingDelete.id);
+        await scheduleApi.deleteEntry(pendingDelete.id);
         setOk("Entrada eliminada");
       } else if (pendingDelete.kind === "event") {
-        await onDeleteEvent(pendingDelete.id);
+        await scheduleApi.deleteEvent(pendingDelete.id);
         setOk("Evento eliminado");
       } else {
-        await onDeleteNote(pendingDelete.id);
+        await scheduleApi.deleteNote(pendingDelete.id);
         setOk("Nota eliminada");
       }
       setPendingDelete(null);
+      schedule.reload();
+    } catch (cause: unknown) {
+      setError(getErrorMessage(cause, "No se pudo eliminar. Intenta de nuevo."));
     } finally {
       setDeleting(false);
     }
   };
 
-  if (loading) {
+  if (groupQuery.loading || !teacherId) {
     return (
       <section className="p-4">
         <div className="space-y-3 animate-pulse">
@@ -392,7 +344,6 @@ export default function DocenteHorariosPage() {
     );
   }
 
-  const today = currentSchoolDay();
   const nowInRange = nowMinutes >= calendarRange.gridStart && nowMinutes <= calendarRange.gridStart + calendarRange.totalMinutes;
 
   return (
@@ -409,16 +360,35 @@ export default function DocenteHorariosPage() {
       </header>
 
       {ok && <p className="text-sm text-rec-success-text bg-rec-success-bg border border-rec-success-border rounded-xl px-3 py-2">{ok}</p>}
-      {error && <p className="text-sm text-rec-danger-text bg-rec-danger-bg border border-rec-danger-border rounded-xl px-3 py-2">{error}</p>}
+      {error && !pendingDelete && <p role="alert" className="text-sm text-rec-danger-text bg-rec-danger-bg border border-rec-danger-border rounded-xl px-3 py-2">{error}</p>}
 
+      {groupQuery.error && <div role="alert" className="space-y-2 rounded-xl border border-rec-danger-border p-3 text-sm text-rec-danger-text">
+        No se pudieron cargar tus grupos.
+        <button type="button" onClick={groupQuery.reload} className="ml-2 underline">Reintentar grupos</button>
+      </div>}
       {groups.length > 1 && (
         <div id="tour-hor-grupos" className="flex gap-2 flex-wrap">
           {groups.map((group) => (
             <button
               key={group.id}
+              disabled={saving || deleting}
+              aria-pressed={group.id === selectedGroupId}
               onClick={() => {
                 setSelectedGroupId(group.id);
                 setActiveTab("horario");
+                setError(null);
+                setOk(null);
+                setPendingDelete(null);
+                setEntrySubjectId("0");
+                setEntryTitle("");
+                setEntryLocation("");
+                setEntryKind("class");
+                setEventTitle("");
+                setEventDescription("");
+                setEventStartAt("");
+                setEventEndAt("");
+                setEventLocation("");
+                setNoteContent("");
               }}
               className={`px-4 py-2 rounded-full text-sm font-medium transition-all ${
                 group.id === selectedGroupId
@@ -442,16 +412,21 @@ export default function DocenteHorariosPage() {
         </p>
       )}
 
-      {groups.length === 0 && (
+      {groupQuery.data && groups.length === 0 && (
         <p className="text-sm text-rec-text-subtle bg-rec-bg-base border border-rec-border-default rounded-xl px-3 py-2">
-          No tienes grupos asignados. Contacta a la secretaria.
+          No tienes grupos asignados. Contacta a Secretaría.
         </p>
       )}
 
-      {selectedGroupId && (
+      {schedule.loading && <p role="status" className="text-sm text-rec-text-muted">Cargando horario del grupo…</p>}
+      {schedule.error && <div role="alert" className="space-y-2 rounded-xl border border-rec-danger-border p-3 text-sm text-rec-danger-text">
+        No se pudo cargar el horario de este grupo.
+        <button type="button" onClick={schedule.reload} className="ml-2 underline">Reintentar horario</button>
+      </div>}
+      {selectedGroupId && schedule.data && (
         <>
           <p id="tour-hor-stats" className="text-sm text-rec-text-secondary">
-            {entries.length} clases · {weeklyHours} h a la semana · {events.length} eventos · {notes.length} notas
+            {entries.length} bloques · {weeklyHours} h a la semana · {events.length} eventos · {notes.length} notas
           </p>
 
           <div id="tour-hor-tabs" className="flex flex-col 2xl:flex-row gap-4">
@@ -492,7 +467,7 @@ export default function DocenteHorariosPage() {
 
               {activeTab === "horario" && (
                 <div className="space-y-4 lg:hidden">
-                  {DAYS.map((day) => {
+                  {visibleDays.map((day) => {
                     const dayEntries = entries
                       .filter((entry) => entry.dayOfWeek === day)
                       .sort((a, b) => a.startMinutes - b.startMinutes);
@@ -512,6 +487,11 @@ export default function DocenteHorariosPage() {
                                     <span className="block font-medium text-rec-text-primary">{subjectName ?? entry.title ?? (isBreak ? "Descanso" : "Clase")}</span>
                                     <span className="text-xs text-rec-text-muted">{toTimeText(entry.startMinutes)}–{toTimeText(entry.endMinutes)}{entry.location ? ` · ${entry.location}` : ""}</span>
                                   </span>
+                                  {isDirector && <button type="button" className="min-h-10 px-2 text-rec-danger-text" onClick={() => askDelete({
+                                    kind: "entry", id: entry.id,
+                                    title: subjectName ?? entry.title ?? (isBreak ? "Descanso" : "Clase"),
+                                    subtitle: `${DAY_FULL[day]} · ${toTimeText(entry.startMinutes)}–${toTimeText(entry.endMinutes)}`,
+                                  })}>Eliminar</button>}
                                 </li>
                               );
                             })}
@@ -526,10 +506,10 @@ export default function DocenteHorariosPage() {
               {activeTab === "horario" && viewMode === "grid" && (
                 <div className="hidden bg-rec-bg-elevated border border-rec-border-default rounded-2xl shadow-sm overflow-hidden lg:block">
                   <div className="overflow-x-auto">
-                    <div className="min-w-[560px] lg:min-w-[700px]">
+                    <div style={{ minWidth: visibleDays.length * 126 + 48 }}>
                       <div className="sticky top-0 z-10 flex border-b border-rec-border-default bg-rec-bg-base">
                         <div className="w-12 shrink-0 border-r border-rec-border-default" />
-                        {DAYS.map((day) => (
+                        {visibleDays.map((day) => (
                           <div
                             key={day}
                             className={`flex-1 text-center py-3 border-r last:border-r-0 border-rec-border-default ${today === day ? "bg-rec-success-bg" : ""}`}
@@ -553,7 +533,7 @@ export default function DocenteHorariosPage() {
                         </div>
 
                         <div className="ml-12 h-full flex">
-                          {DAYS.map((day) => {
+                          {visibleDays.map((day) => {
                             const dayEntries = entries.filter((entry) => entry.dayOfWeek === day);
                             return (
                               <div key={day} className={`flex-1 relative border-r last:border-r-0 border-rec-border-default ${today === day ? "bg-rec-success-bg/30" : ""}`}>
@@ -602,7 +582,7 @@ export default function DocenteHorariosPage() {
                                       {isDirector && (
                                         <button
                                           onClick={() =>
-                                            setPendingDelete({
+                                            askDelete({
                                               kind: "entry",
                                               id: entry.id,
                                               title: subjectName ?? entry.title ?? (isBreak ? "Descanso" : "Clase"),
@@ -653,7 +633,7 @@ export default function DocenteHorariosPage() {
                             {isDirector && (
                               <button
                                 onClick={() =>
-                                  setPendingDelete({
+                                  askDelete({
                                     kind: "entry",
                                     id: entry.id,
                                     title: subjectName ?? entry.title ?? (isBreak ? "Descanso" : "Clase"),
@@ -676,18 +656,18 @@ export default function DocenteHorariosPage() {
               {activeTab === "entrada" && (
                 <div className="bg-rec-bg-elevated border border-rec-border-default rounded-2xl p-5 shadow-sm">
                   <h3 className="font-semibold text-rec-text-primary mb-1">Nueva entrada semanal</h3>
-                  <p className="text-xs text-rec-text-subtle mb-4">Define dia, franja horaria y materia para el bloque recurrente.</p>
+                  <p className="text-xs text-rec-text-subtle mb-4">Define día, franja horaria y materia para el bloque recurrente.</p>
                   <form onSubmit={onCreateEntry} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-xs font-medium text-rec-text-muted mb-1">Tipo de bloque</label>
-                      <select className={inputClass} value={entryKind} onChange={(event) => setEntryKind(event.target.value as "class" | "break")}>
+                      <label htmlFor="entry-kind" className="block text-xs font-medium text-rec-text-muted mb-1">Tipo de bloque</label>
+                      <select id="entry-kind" className={inputClass} value={entryKind} onChange={(event) => setEntryKind(event.target.value as "class" | "break")}>
                         <option value="class">Clase</option>
                         <option value="break">Descanso</option>
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-rec-text-muted mb-1">Dia</label>
-                      <select className={inputClass} value={entryDay} onChange={(event) => setEntryDay(event.target.value)}>
+                      <label htmlFor="entry-day" className="block text-xs font-medium text-rec-text-muted mb-1">Día</label>
+                      <select id="entry-day" className={inputClass} value={entryDay} onChange={(event) => setEntryDay(event.target.value)}>
                         {DAYS.map((day) => (
                           <option key={day} value={day}>
                             {DAY_FULL[day]}
@@ -696,8 +676,8 @@ export default function DocenteHorariosPage() {
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-rec-text-muted mb-1">Materia</label>
-                      <select className={inputClass} value={entrySubjectId} onChange={(event) => setEntrySubjectId(event.target.value)} disabled={entryKind === "break"}>
+                      <label htmlFor="entry-subject" className="block text-xs font-medium text-rec-text-muted mb-1">Materia</label>
+                      <select id="entry-subject" className={inputClass} value={entrySubjectId} onChange={(event) => setEntrySubjectId(event.target.value)} disabled={entryKind === "break"}>
                         <option value="0">Sin materia asignada</option>
                         {groupSubjects.map((item) => (
                           <option key={item.id} value={item.subject.id}>
@@ -707,16 +687,16 @@ export default function DocenteHorariosPage() {
                       </select>
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-rec-text-muted mb-1">Hora inicio</label>
-                      <input type="time" className={inputClass} value={entryStart} onChange={(event) => setEntryStart(event.target.value)} />
+                      <label htmlFor="entry-start" className="block text-xs font-medium text-rec-text-muted mb-1">Hora inicio</label>
+                      <input id="entry-start" required type="time" className={inputClass} value={entryStart} onChange={(event) => setEntryStart(event.target.value)} />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-rec-text-muted mb-1">Hora fin</label>
-                      <input type="time" className={inputClass} value={entryEnd} onChange={(event) => setEntryEnd(event.target.value)} />
+                      <label htmlFor="entry-end" className="block text-xs font-medium text-rec-text-muted mb-1">Hora fin</label>
+                      <input id="entry-end" required type="time" className={inputClass} value={entryEnd} onChange={(event) => setEntryEnd(event.target.value)} />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-rec-text-muted mb-1">Titulo (opcional)</label>
-                      <input
+                      <label htmlFor="entry-title" className="block text-xs font-medium text-rec-text-muted mb-1">Título (opcional)</label>
+                      <input id="entry-title"
                         className={inputClass}
                         value={entryTitle}
                         onChange={(event) => setEntryTitle(event.target.value)}
@@ -724,8 +704,8 @@ export default function DocenteHorariosPage() {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-rec-text-muted mb-1">Lugar (opcional)</label>
-                      <input className={inputClass} value={entryLocation} onChange={(event) => setEntryLocation(event.target.value)} placeholder="Ej. Aula 204" />
+                      <label htmlFor="entry-location" className="block text-xs font-medium text-rec-text-muted mb-1">Lugar (opcional)</label>
+                      <input id="entry-location" className={inputClass} value={entryLocation} onChange={(event) => setEntryLocation(event.target.value)} placeholder="Ej. Aula 204" />
                     </div>
                     <div className="sm:col-span-2 flex gap-2 pt-1">
                       <button
@@ -750,27 +730,27 @@ export default function DocenteHorariosPage() {
               {activeTab === "evento" && (
                 <div className="bg-rec-bg-elevated border border-rec-border-default rounded-2xl p-5 shadow-sm">
                   <h3 className="font-semibold text-rec-text-primary mb-1">Nuevo evento</h3>
-                  <p className="text-xs text-rec-text-subtle mb-4">Publica novedades puntuales para tu grupo.</p>
+                  <p className="text-xs text-rec-text-subtle mb-4">Publica novedades puntuales para tu grupo. Las fechas usan la hora de Colombia.</p>
                   <form onSubmit={onCreateEvent} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="sm:col-span-2">
-                      <label className="block text-xs font-medium text-rec-text-muted mb-1">Titulo</label>
-                      <input className={inputClass} value={eventTitle} onChange={(event) => setEventTitle(event.target.value)} />
+                      <label htmlFor="event-title" className="block text-xs font-medium text-rec-text-muted mb-1">Título</label>
+                      <input id="event-title" required className={inputClass} value={eventTitle} onChange={(event) => setEventTitle(event.target.value)} />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-rec-text-muted mb-1">Inicio</label>
-                      <input type="datetime-local" className={inputClass} value={eventStartAt} onChange={(event) => setEventStartAt(event.target.value)} />
+                      <label htmlFor="event-start" className="block text-xs font-medium text-rec-text-muted mb-1">Inicio</label>
+                      <input id="event-start" required type="datetime-local" className={inputClass} value={eventStartAt} onChange={(event) => setEventStartAt(event.target.value)} />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium text-rec-text-muted mb-1">Fin</label>
-                      <input type="datetime-local" className={inputClass} value={eventEndAt} onChange={(event) => setEventEndAt(event.target.value)} />
+                      <label htmlFor="event-end" className="block text-xs font-medium text-rec-text-muted mb-1">Fin</label>
+                      <input id="event-end" required type="datetime-local" className={inputClass} value={eventEndAt} onChange={(event) => setEventEndAt(event.target.value)} />
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="block text-xs font-medium text-rec-text-muted mb-1">Descripcion</label>
-                      <textarea className={inputClass} rows={2} value={eventDescription} onChange={(event) => setEventDescription(event.target.value)} />
+                      <label htmlFor="event-description" className="block text-xs font-medium text-rec-text-muted mb-1">Descripción</label>
+                      <textarea id="event-description" className={inputClass} rows={2} value={eventDescription} onChange={(event) => setEventDescription(event.target.value)} />
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="block text-xs font-medium text-rec-text-muted mb-1">Lugar</label>
-                      <input className={inputClass} value={eventLocation} onChange={(event) => setEventLocation(event.target.value)} />
+                      <label htmlFor="event-location" className="block text-xs font-medium text-rec-text-muted mb-1">Lugar</label>
+                      <input id="event-location" className={inputClass} value={eventLocation} onChange={(event) => setEventLocation(event.target.value)} />
                     </div>
                     <div className="sm:col-span-2 flex gap-2 pt-1">
                       <button
@@ -795,11 +775,11 @@ export default function DocenteHorariosPage() {
               {activeTab === "nota" && (
                 <div className="bg-rec-bg-elevated border border-rec-border-default rounded-2xl p-5 shadow-sm">
                   <h3 className="font-semibold text-rec-text-primary mb-1">Nueva nota</h3>
-                  <p className="text-xs text-rec-text-subtle mb-4">Comparte avisos rapidos para estudiantes.</p>
+                  <p className="text-xs text-rec-text-subtle mb-4">Comparte avisos rápidos para estudiantes.</p>
                   <form onSubmit={onCreateNote} className="space-y-3">
                     <div>
-                      <label className="block text-xs font-medium text-rec-text-muted mb-1">Contenido</label>
-                      <textarea className={inputClass} rows={4} value={noteContent} onChange={(event) => setNoteContent(event.target.value)} />
+                      <label htmlFor="note-content" className="block text-xs font-medium text-rec-text-muted mb-1">Contenido</label>
+                      <textarea id="note-content" className={inputClass} rows={4} value={noteContent} onChange={(event) => setNoteContent(event.target.value)} />
                     </div>
                     <div className="flex gap-2">
                       <button
@@ -824,7 +804,7 @@ export default function DocenteHorariosPage() {
 
             <div className="2xl:w-72 space-y-4 shrink-0">
               <div className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-3.5 shadow-sm">
-                <h3 className="text-sm font-semibold text-rec-text-secondary mb-2">Proximo evento</h3>
+                <h3 className="text-sm font-semibold text-rec-text-secondary mb-2">Próximo evento</h3>
                 {nextEvent ? (
                   <div className="text-xs space-y-1">
                     <p className="text-sm font-semibold text-rec-text-primary">{nextEvent.title}</p>
@@ -832,7 +812,7 @@ export default function DocenteHorariosPage() {
                     {nextEvent.location && <p className="text-rec-text-muted">{nextEvent.location}</p>}
                   </div>
                 ) : (
-                  <p className="text-xs text-rec-text-subtle">No hay eventos proximos.</p>
+                  <p className="text-xs text-rec-text-subtle">No hay eventos próximos.</p>
                 )}
               </div>
 
@@ -860,7 +840,7 @@ export default function DocenteHorariosPage() {
                           {isDirector && (
                             <button
                               onClick={() =>
-                                setPendingDelete({
+                                askDelete({
                                   kind: "event",
                                   id: item.id,
                                   title: item.title,
@@ -897,7 +877,7 @@ export default function DocenteHorariosPage() {
                         {isDirector && (
                           <button
                             onClick={() =>
-                              setPendingDelete({
+                              askDelete({
                                 kind: "note",
                                 id: item.id,
                                 title: "Nota importante",
@@ -938,50 +918,51 @@ export default function DocenteHorariosPage() {
         </>
       )}
 
-      {pendingDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <button
-            className="absolute inset-0 bg-rec-ink/45 backdrop-blur-[2px]"
-            onClick={() => !deleting && setPendingDelete(null)}
-            aria-label="Cerrar confirmacion"
-          />
-          <div className="relative w-full max-w-md rounded-2xl border border-rec-border-default bg-rec-bg-elevated shadow-2xl">
-            <div className="p-5">
-              <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-rec-danger-bg-strong text-rec-danger-text mb-3">
-                !
-              </div>
-              <h3 className="text-lg font-bold text-rec-text-primary">Confirmar eliminacion</h3>
-              <p className="text-sm text-rec-text-muted mt-1">
-                Vas a eliminar este {pendingDelete.kind === "entry" ? "bloque" : pendingDelete.kind === "event" ? "evento" : "nota"}.
-              </p>
-
-              <div className="mt-4 rounded-xl border border-rec-border-default bg-rec-bg-base p-3">
-                <p className="text-sm font-semibold text-rec-text-primary">{pendingDelete.title}</p>
-                {pendingDelete.subtitle && <p className="text-xs text-rec-text-subtle mt-0.5">{pendingDelete.subtitle}</p>}
-              </div>
-
-              <div className="mt-5 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPendingDelete(null)}
-                  disabled={deleting}
-                  className="px-4 py-2 rounded-xl border border-rec-border-strong text-sm text-rec-text-secondary hover:bg-rec-bg-muted disabled:opacity-50"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void onConfirmDelete()}
-                  disabled={deleting}
-                  className="px-4 py-2 rounded-xl bg-rec-danger-solid text-sm font-semibold text-rec-text-on-media hover:bg-rec-danger-solid-hover disabled:opacity-50"
-                >
-                  {deleting ? "Eliminando..." : "Si, eliminar"}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {pendingDelete && <ScheduleDeleteDialog
+        title={pendingDelete.title}
+        subtitle={pendingDelete.subtitle}
+        kind={pendingDelete.kind}
+        error={error}
+        deleting={deleting}
+        onCancel={() => { if (!deleting) { setPendingDelete(null); setError(null); } }}
+        onConfirm={() => void onConfirmDelete()}
+      />}
     </section>
   );
+}
+
+function ScheduleDeleteDialog({ title, subtitle, kind, error, deleting, onCancel, onConfirm }: {
+  title: string;
+  subtitle?: string;
+  kind: DeleteKind;
+  error: string | null;
+  deleting: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    if (!element) return;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  return <dialog
+    ref={dialog}
+    aria-labelledby="schedule-delete-title"
+    onCancel={(event) => { event.preventDefault(); onCancel(); }}
+    className="fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 text-rec-text-primary shadow-2xl backdrop:bg-rec-ink/50"
+  >
+    <h2 id="schedule-delete-title" className="text-lg font-bold">Confirmar eliminación</h2>
+    <p className="mt-1 text-sm text-rec-text-muted">Vas a eliminar {kind === "entry" ? "este bloque" : kind === "event" ? "este evento" : "esta nota"} del grupo.</p>
+    <div className="mt-4 rounded-xl border border-rec-border-default bg-rec-bg-base p-3">
+      <p className="text-sm font-semibold">{title}</p>
+      {subtitle && <p className="mt-1 text-xs text-rec-text-subtle">{subtitle}</p>}
+    </div>
+    {error && <p role="alert" className="mt-3 text-sm text-rec-danger-text">{error}</p>}
+    <div className="mt-5 flex flex-wrap justify-end gap-2">
+      <button type="button" autoFocus disabled={deleting} onClick={onCancel} className="min-h-11 rounded-xl border border-rec-border-strong px-4 text-sm">Cancelar</button>
+      <button type="button" disabled={deleting} onClick={onConfirm} className="min-h-11 rounded-xl bg-rec-danger-solid px-4 text-sm font-semibold text-rec-text-on-media disabled:opacity-50">{deleting ? "Eliminando…" : "Sí, eliminar"}</button>
+    </div>
+  </dialog>;
 }

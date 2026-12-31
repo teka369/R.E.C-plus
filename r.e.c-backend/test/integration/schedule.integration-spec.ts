@@ -122,6 +122,244 @@ describe('Schedule integration', () => {
     await app?.close();
   });
 
+  it('teacher schedule catalog includes directors without classes, exact active curriculum only, and no foreign data', async () => {
+    const school = tenantA.institution.id;
+    const subject = await prisma.subject.create({
+      data: { institutionId: school, nombre: 'Materia de horario' },
+    });
+    const attached = await prisma.group.create({
+      data: {
+        institutionId: school,
+        gradeId: tenantA.grade.id,
+        nombre: 'Docencia',
+      },
+    });
+    const retired = await prisma.group.create({
+      data: {
+        institutionId: school,
+        gradeId: tenantA.grade.id,
+        nombre: 'Retirado',
+      },
+    });
+    const unrelated = await prisma.group.create({
+      data: {
+        institutionId: school,
+        gradeId: tenantA.grade.id,
+        nombre: 'Sin relación',
+      },
+    });
+    await prisma.groupSubject.createMany({
+      data: [
+        { groupId: attached.id, subjectId: subject.id, isActive: true },
+        { groupId: retired.id, subjectId: subject.id, isActive: false },
+      ],
+    });
+    await prisma.teacherAssignment.createMany({
+      data: [
+        {
+          teacherId: tenantA.profesor.id,
+          groupId: attached.id,
+          subjectId: subject.id,
+        },
+        {
+          teacherId: tenantA.profesor.id,
+          groupId: retired.id,
+          subjectId: subject.id,
+        },
+      ],
+    });
+    await prisma.weeklyScheduleEntry.createMany({
+      data: [
+        {
+          groupId: attached.id,
+          teacherId: tenantA.profesor.id,
+          subjectId: subject.id,
+          dayOfWeek: 6,
+          startMinutes: 300,
+          endMinutes: 360,
+          title: 'Sábado',
+        },
+        {
+          groupId: attached.id,
+          teacherId: tenantA.profesor.id,
+          dayOfWeek: 1,
+          startMinutes: 420,
+          endMinutes: 480,
+          deletedAt: new Date(),
+          title: 'Archivado',
+        },
+      ],
+    });
+    const get = (path: string, token = tenantA.profesorToken) =>
+      request(app!.getHttpServer())
+        .get(path)
+        .set('Authorization', 'Bearer ' + token);
+    const catalog = await get('/schedule/my-groups');
+    expect(catalog.status).toBe(200);
+    expect(
+      catalog.body.map((g: { id: number; isDirector: boolean }) => [
+        g.id,
+        g.isDirector,
+      ]),
+    ).toEqual([
+      [tenantA.group.id, true],
+      [attached.id, false],
+    ]);
+    expect(
+      (await get('/schedule/my-groups', tenantA.secretariaToken)).status,
+    ).toBe(403);
+    const overview = await get(`/schedule/groups/${attached.id}/overview`);
+    expect(overview.status).toBe(200);
+    expect(overview.body.entries).toHaveLength(1);
+    expect(overview.body.entries[0]).toMatchObject({
+      dayOfWeek: 6,
+      startMinutes: 300,
+      title: 'Sábado',
+    });
+    expect(overview.body.events).toEqual([]);
+    expect(overview.body.notes).toEqual([]);
+    expect(overview.body.subjects).toEqual([
+      {
+        id: expect.any(Number),
+        subject: { id: subject.id, nombre: subject.nombre },
+      },
+    ]);
+    expect(
+      (await get(`/schedule/groups/${tenantA.group.id}/overview`)).status,
+    ).toBe(200);
+    for (const group of [retired, unrelated, tenantB.group]) {
+      expect((await get(`/schedule/groups/${group.id}/overview`)).status).toBe(
+        403,
+      );
+    }
+    expect(
+      (
+        await get(
+          `/schedule/groups/${attached.id}/overview`,
+          tenantA.secretariaToken,
+        )
+      ).status,
+    ).toBe(403);
+  });
+
+  it('rejects partial schedule updates that invert the interval and invalid minute bounds', async () => {
+    const auth = 'Bearer ' + tenantA.profesorToken;
+    const postEntry = (body: object) =>
+      request(app!.getHttpServer())
+        .post(`/schedule/groups/${tenantA.group.id}/entries`)
+        .set('Authorization', auth)
+        .send(body);
+    expect(
+      (await postEntry({ dayOfWeek: 1, startMinutes: 1430, endMinutes: 1500 }))
+        .status,
+    ).toBe(400);
+    const entry = await postEntry({
+      dayOfWeek: 1,
+      startMinutes: 480,
+      endMinutes: 540,
+    });
+    expect(entry.status).toBe(201);
+    for (const body of [
+      { startMinutes: 560 },
+      { endMinutes: 470 },
+      { endMinutes: 1500 },
+    ]) {
+      expect(
+        (
+          await request(app!.getHttpServer())
+            .put(`/schedule/entries/${entry.body.id}`)
+            .set('Authorization', auth)
+            .send(body)
+        ).status,
+      ).toBe(400);
+    }
+    expect(
+      await prisma.weeklyScheduleEntry.findUnique({
+        where: { id: entry.body.id },
+      }),
+    ).toMatchObject({ startMinutes: 480, endMinutes: 540 });
+    const event = await request(app!.getHttpServer())
+      .post(`/schedule/groups/${tenantA.group.id}/events`)
+      .set('Authorization', auth)
+      .send({
+        title: 'Evento',
+        startAt: '2027-01-12T13:00:00Z',
+        endAt: '2027-01-12T14:00:00Z',
+      });
+    expect(event.status).toBe(201);
+    for (const body of [
+      { startAt: '2027-01-12T15:00:00Z' },
+      { endAt: '2027-01-12T12:00:00Z' },
+    ]) {
+      expect(
+        (
+          await request(app!.getHttpServer())
+            .put(`/schedule/events/${event.body.id}`)
+            .set('Authorization', auth)
+            .send(body)
+        ).status,
+      ).toBe(400);
+    }
+    expect(
+      await prisma.scheduleEvent.findUnique({ where: { id: event.body.id } }),
+    ).toMatchObject({
+      startAt: new Date('2027-01-12T13:00:00Z'),
+      endAt: new Date('2027-01-12T14:00:00Z'),
+    });
+  });
+
+  it('concurrent partial schedule changes cannot combine into an invalid interval', async () => {
+    const auth = 'Bearer ' + tenantA.profesorToken;
+    const post = (path: string, body: object) =>
+      request(app!.getHttpServer())
+        .post(path)
+        .set('Authorization', auth)
+        .send(body);
+    const put = (path: string, body: object) =>
+      request(app!.getHttpServer())
+        .put(path)
+        .set('Authorization', auth)
+        .send(body);
+    const entry = await post(`/schedule/groups/${tenantA.group.id}/entries`, {
+      dayOfWeek: 1,
+      startMinutes: 100,
+      endMinutes: 200,
+    });
+    expect(entry.status).toBe(201);
+    const paths = `/schedule/entries/${entry.body.id}`;
+    const results = await Promise.all([
+      put(paths, { startMinutes: 180 }),
+      put(paths, { endMinutes: 150 }),
+    ]);
+    expect(results.filter((r) => r.status === 200)).toHaveLength(1);
+    expect(results.filter((r) => [400, 409].includes(r.status))).toHaveLength(
+      1,
+    );
+    const updated = await prisma.weeklyScheduleEntry.findUniqueOrThrow({
+      where: { id: entry.body.id },
+    });
+    expect(updated.startMinutes).toBeLessThan(updated.endMinutes);
+    const event = await post(`/schedule/groups/${tenantA.group.id}/events`, {
+      title: 'Concurrente',
+      startAt: '2027-01-12T13:00:00Z',
+      endAt: '2027-01-12T15:00:00Z',
+    });
+    expect(event.status).toBe(201);
+    const eventPath = `/schedule/events/${event.body.id}`;
+    const eventResults = await Promise.all([
+      put(eventPath, { startAt: '2027-01-12T14:45:00Z' }),
+      put(eventPath, { endAt: '2027-01-12T14:00:00Z' }),
+    ]);
+    expect(eventResults.filter((r) => r.status === 200)).toHaveLength(1);
+    expect(
+      eventResults.filter((r) => [400, 409].includes(r.status)),
+    ).toHaveLength(1);
+    const saved = await prisma.scheduleEvent.findUniqueOrThrow({
+      where: { id: event.body.id },
+    });
+    expect(+saved.startAt).toBeLessThan(+saved.endAt);
+  });
+
   // ─── Weekly entries ──────────────────────────────────────────────────────
 
   describe('Weekly entries', () => {

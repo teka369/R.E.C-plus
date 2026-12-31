@@ -5,6 +5,7 @@ import {
   Delete,
   ForbiddenException,
   Get,
+  HttpCode,
   Param,
   Patch,
   Post,
@@ -13,6 +14,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { UsersService } from './users.service';
+import { BulkPreflightDto } from './dto/bulk-preflight.dto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto, UpdateProfileDto } from './dto/update-user.dto';
 import type { Actor } from '../common/tenant';
@@ -38,6 +40,18 @@ export class UsersController {
   @Post()
   create(@Body() dto: CreateUserDto, @Req() req: AuthenticatedRequest) {
     return this.usersService.create(req.user, dto);
+  }
+
+  // Exact, school-scoped duplicate hints. Never enumerate other tenants.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SECRETARIA)
+  @Post('bulk/preflight')
+  @HttpCode(200)
+  bulkPreflight(
+    @Body() dto: BulkPreflightDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.usersService.bulkPreflight(req.user, dto.emails);
   }
 
   // Registro masivo de usuarios (SECRETARIA) — máximo 200 por request

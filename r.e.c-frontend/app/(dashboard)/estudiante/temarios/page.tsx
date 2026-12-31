@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useMemo, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useKeyedQuery } from "@/hooks/useKeyedQuery";
 import { useAuth } from "@/hooks/useAuth";
 import { academicApi, type GroupSubject } from "@/lib/academicApi";
 import { materialsApi, type Syllabus } from "@/lib/materialsApi";
-import { getErrorMessage } from "@/lib/errors";
 import { FiTarget, FiBookOpen, FiClipboard, FiCheckSquare, FiLink, FiFileText } from "react-icons/fi";
 import type { IconType } from "react-icons";
 
@@ -114,13 +115,45 @@ const hasStructuredSyllabusContent = (content?: string | null): boolean => {
 
 export default function EstudianteTemariosPage() {
   const { user } = useAuth();
+  const studentId = Number(user?.id) || 0;
+  return <Suspense fallback={<p role="status">Cargando temarios…</p>}>
+    <StudentSyllabi key={studentId} studentId={studentId} />
+  </Suspense>;
+}
 
-  const [querySubjectId, setQuerySubjectId] = useState(0);
-  const [syllabi, setSyllabi] = useState<Syllabus[]>([]);
-  const [subjects, setSubjects] = useState<GroupSubject[]>([]);
-  const [groupLabel, setGroupLabel] = useState("");
+const EMPTY_SYLLABI: Syllabus[] = [];
+const EMPTY_SUBJECTS: GroupSubject[] = [];
 
-  const [selectedSubjectId, setSelectedSubjectId] = useState(0);
+function StudentSyllabi({ studentId }: { studentId: number }) {
+  const params = useSearchParams();
+  const querySubjectId = Number(params.get("materia")) || 0;
+  const load = useCallback(async (signal: AbortSignal) => {
+    const group = await academicApi.getStudentGroup(studentId, signal);
+    if (!group) return { groupLabel: "Sin grupo", subjects: EMPTY_SUBJECTS, syllabi: EMPTY_SYLLABI };
+    const [subjects, syllabi] = await Promise.all([
+      academicApi.listStudentSubjects(studentId, signal),
+      materialsApi.listSyllabi(signal),
+    ]);
+    return {
+      groupLabel: `${group.group.grade?.nombre ?? "Grado"} - ${group.group.nombre}`,
+      subjects,
+      syllabi: syllabi.filter((item) => item.groupId === group.group.id)
+        .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "")),
+    };
+  }, [studentId]);
+  const query = useKeyedQuery(studentId ? `student-syllabi:${studentId}` : null, load);
+  const syllabi = query.data?.syllabi ?? EMPTY_SYLLABI;
+  const subjects = query.data?.subjects ?? EMPTY_SUBJECTS;
+  const groupLabel = query.data?.groupLabel ?? "";
+  const selectedSubjectId = subjects.some((s) => s.subject.id === querySubjectId) ? querySubjectId : 0;
+  const setSelectedSubjectId = (value: number) => {
+    // Client-only filter: Next integrates the native history API with
+    // useSearchParams. Keep other parameters/hash and avoid a server navigation.
+    const next = new URL(window.location.href);
+    if (value > 0) next.searchParams.set("materia", String(value));
+    else next.searchParams.delete("materia");
+    window.history.replaceState(null, "", next);
+  };
   const [search, setSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState<"ALL" | "BORRADOR" | "ACTIVO" | "ARCHIVADO">("ALL");
   const [filterPeriod, setFilterPeriod] = useState("");
@@ -129,55 +162,8 @@ export default function EstudianteTemariosPage() {
   const [sortBy, setSortBy] = useState<"newest" | "oldest" | "title_asc" | "title_desc" | "updated">("newest");
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [expandedIds, setExpandedIds] = useState<Record<number, boolean>>({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const value = Number(new URLSearchParams(window.location.search).get("materia") ?? 0) || 0;
-    setQuerySubjectId(value);
-  }, []);
-
-  useEffect(() => {
-    const run = async () => {
-      const studentId = Number(user?.id);
-      if (!studentId) return;
-      setLoading(true);
-      setError(null);
-      try {
-        const [studentGroup, studentSubjects, allSyllabi] = await Promise.all([
-          academicApi.getStudentGroup(studentId).catch(() => null),
-          academicApi.listStudentSubjects(studentId).catch(() => []),
-          materialsApi.listSyllabi().catch((cause: unknown) => {
-            const message = getErrorMessage(cause, "");
-            if (/sin grupo/i.test(message)) return [];
-            throw cause;
-          }),
-        ]);
-
-        const currentGroupId = studentGroup?.group?.id ?? 0;
-        setGroupLabel(studentGroup?.group?.nombre
-          ? `${studentGroup.group.grade?.nombre ?? "Grado"} - ${studentGroup.group.nombre}`
-          : "Sin grupo");
-        setSubjects(studentSubjects);
-
-        const filtered = allSyllabi
-          .filter((item) => item.groupId === currentGroupId)
-          .sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""));
-
-        setSyllabi(filtered);
-
-        const hasQuerySubject = querySubjectId > 0 && studentSubjects.some((item) => item.subject?.id === querySubjectId);
-        setSelectedSubjectId(hasQuerySubject ? querySubjectId : 0);
-      } catch (cause: unknown) {
-        setError(getErrorMessage(cause, "No se pudo cargar temarios"));
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    void run();
-  }, [querySubjectId, user?.id]);
+  const loading = !studentId || query.loading;
+  const error = query.error;
 
   const subjectNameById = useMemo(() => {
     const map = new Map<number, string>();
@@ -271,7 +257,9 @@ export default function EstudianteTemariosPage() {
         </div>
       )}
 
-      {error && <p className="text-sm text-rec-danger-text bg-rec-danger-bg border border-rec-danger-border rounded-xl px-3 py-2">{error}</p>}
+      {error && <div role="alert" className="text-sm text-rec-danger-text bg-rec-danger-bg border border-rec-danger-border rounded-xl px-3 py-2">
+        No se pudieron cargar tus temarios. <button type="button" className="underline" onClick={query.reload}>Reintentar temarios</button>
+      </div>}
 
       {!loading && !error && (
         <>

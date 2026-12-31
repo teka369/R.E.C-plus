@@ -626,6 +626,26 @@ export class UsersService extends TenantScopedService {
     });
   }
 
+  async bulkPreflight(actor: Actor, emails: string[]) {
+    if (actor.role !== UserRole.SECRETARIA)
+      throw new ForbiddenException('No autorizado');
+    const normalized = [
+      ...new Set(emails.map((email) => this.normalizeEmail(email))),
+    ];
+    const records = await this.prisma.user.findMany({
+      where: {
+        ...currentSchoolUserScope(actor),
+        role: { not: UserRole.SUPER_ADMIN },
+        // Archived school accounts still reserve their unique email.
+        // Explicit predicate also opts out of the root soft-delete interceptor.
+        OR: [{ deletedAt: null }, { deletedAt: { not: null } }],
+        email: { in: normalized },
+      },
+      select: { email: true },
+    });
+    return { existingEmails: records.map(({ email }) => email) };
+  }
+
   // Preserve partial success per row; each row uses the same authorization,
   // password and quota-safe transaction as an individual registration.
   async bulkCreate(actor: Actor, items: unknown[]) {

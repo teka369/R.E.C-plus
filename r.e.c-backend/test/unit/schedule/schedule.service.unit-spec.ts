@@ -229,6 +229,8 @@ describe('ScheduleService (unit)', () => {
       prisma.weeklyScheduleEntry.findUnique.mockResolvedValue({
         id: 1,
         groupId: 5,
+        startMinutes: 480,
+        endMinutes: 540,
       });
       setupDirector();
       prisma.weeklyScheduleEntry.update.mockResolvedValue({
@@ -444,6 +446,8 @@ describe('ScheduleService (unit)', () => {
       prisma.scheduleEvent.findUnique.mockResolvedValue({
         id: 1,
         groupId: 5,
+        startAt: new Date('2026-03-01T08:00:00Z'),
+        endAt: new Date('2026-03-01T10:00:00Z'),
       });
       setupDirector();
       prisma.scheduleEvent.update.mockResolvedValue({

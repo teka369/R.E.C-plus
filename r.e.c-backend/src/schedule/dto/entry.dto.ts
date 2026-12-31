@@ -8,10 +8,12 @@ export class CreateScheduleEntryDto {
 
   @IsInt()
   @Min(0)
+  @Max(1439)
   startMinutes!: number;
 
   @IsInt()
   @Min(1)
+  @Max(1440)
   endMinutes!: number;
 
   @IsOptional()
@@ -37,11 +39,13 @@ export class UpdateScheduleEntryDto {
   @IsOptional()
   @IsInt()
   @Min(0)
+  @Max(1439)
   startMinutes?: number;
 
   @IsOptional()
   @IsInt()
   @Min(1)
+  @Max(1440)
   endMinutes?: number;
 
   @IsOptional()

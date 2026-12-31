@@ -18,9 +18,7 @@ import type { IconType } from "react-icons";
 type DeleteModalState = { id: number; title: string } | null;
 type ContentMode = "sections" | "single";
 
-type SyllabusFormInput = CreateSyllabusInput & {
-  period: string;
-};
+type SyllabusFormInput = CreateSyllabusInput;
 
 const STATUS_OPTIONS = [
   { value: "BORRADOR", label: "Borrador" },
@@ -135,21 +133,20 @@ const composeSyllabusContent = (sections: SyllabusSections): string | undefined 
   return content || undefined;
 };
 
-const formatDateTime = (value?: string) => {
-  if (!value) return "-";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString("es-CO", { dateStyle: "medium", timeStyle: "short" });
-};
-
 export default function TemariosDocentePage() {
   const { user } = useAuth();
-  const { runHelpTour } = useDocenteTour();
   const teacherId = Number(user?.id) || 0;
+  return <TeacherSyllabi key={teacherId} teacherId={teacherId} />;
+}
+
+function TeacherSyllabi({ teacherId }: { teacherId: number }) {
+  const { runHelpTour } = useDocenteTour();
 
   const [syllabi, setSyllabi] = useState<Syllabus[]>([]);
   const [assignments, setAssignments] = useState<TeacherAssignment[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
@@ -168,7 +165,6 @@ export default function TemariosDocentePage() {
     groupId: 0,
     subjectId: 0,
     title: "",
-    period: "",
     status: "BORRADOR",
     duration: "",
     content: "",
@@ -179,7 +175,6 @@ export default function TemariosDocentePage() {
   const [editing, setEditing] = useState<{
     id: number;
     title: string;
-    period: string;
     status: "BORRADOR" | "ACTIVO" | "ARCHIVADO";
     duration: string;
   } | null>(null);
@@ -302,19 +297,20 @@ export default function TemariosDocentePage() {
   }, [filterGroupId, filterHasContent, filterHasDuration, filterPeriod, filterStatus, filterSubjectId, search, sortBy]);
 
   const readyToCreate = useMemo(
-    () => form.groupId > 0 && form.subjectId > 0 && form.title.trim().length > 0,
-    [form.groupId, form.subjectId, form.title],
+    () => form.groupId > 0 && subjectOptionsForForm.some((s) => s.id === form.subjectId) && form.title.trim().length > 0,
+    [form.groupId, form.subjectId, form.title, subjectOptionsForForm],
   );
 
   useEffect(() => {
-    let abort = false;
+    if (!teacherId) return;
+    const controller = new AbortController();
     const run = async () => {
       try {
         const [list, assigns] = await Promise.all([
-          materialsApi.listSyllabi(),
-          teacherId ? academicApi.listTeacherAssignments(teacherId) : Promise.resolve([]),
+          materialsApi.listSyllabi(controller.signal),
+          academicApi.listTeacherAssignments(teacherId, controller.signal),
         ]);
-        if (abort) return;
+        if (controller.signal.aborted) return;
 
         setSyllabi(list);
         setAssignments(assigns);
@@ -326,25 +322,20 @@ export default function TemariosDocentePage() {
         setForm((prev) => ({ ...prev, groupId: firstGroup, subjectId: firstSubject, duration: prev.duration ?? "" }));
         setFilterGroupId(firstGroup);
       } catch (cause: unknown) {
-        if (!abort) setError(getErrorMessage(cause, "Error cargando temarios"));
+        if (!controller.signal.aborted) {
+          setLoadFailed(true);
+          setError(getErrorMessage(cause, "Error cargando temarios"));
+        }
       } finally {
-        if (!abort) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
 
     void run();
     return () => {
-      abort = true;
+      controller.abort();
     };
-  }, [teacherId]);
-
-  useEffect(() => {
-    if (!form.groupId) return;
-    const subjects = subjectsByGroup.get(form.groupId) ?? [];
-    if (!subjects.some((s) => s.id === form.subjectId)) {
-      setForm((prev) => ({ ...prev, subjectId: subjects[0]?.id ?? 0 }));
-    }
-  }, [form.groupId, form.subjectId, subjectsByGroup]);
+  }, [teacherId, revision]);
 
   const onCreate = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -362,7 +353,17 @@ export default function TemariosDocentePage() {
         content: createContentMode === "single" ? form.content?.trim() || undefined : composeSyllabusContent(formSections),
       });
       setSyllabi((prev) => [created, ...prev]);
-      setForm((prev) => ({ ...prev, title: "", period: "", status: "BORRADOR", duration: "", content: "" }));
+      // Show the newly created item, even if the previous view was filtered
+      // to another group/status.
+      setFilterGroupId(created.groupId);
+      setFilterSubjectId(0);
+      setFilterStatus("ALL");
+      setFilterPeriod("");
+      setFilterHasContent("all");
+      setFilterHasDuration("all");
+      setSortBy("newest");
+      setSearch("");
+      setForm((prev) => ({ ...prev, title: "", status: "BORRADOR", duration: "", content: "" }));
       setFormSections({ ...EMPTY_SECTIONS });
       setCreateContentMode("sections");
       setShowCreateModal(false);
@@ -429,21 +430,26 @@ export default function TemariosDocentePage() {
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi jornada</p>
           <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Mis temarios</h1>
           <p className="mt-1 text-sm text-rec-text-muted">
-            {loading ? "Cargando temarios…" : `${syllabi.length} ${syllabi.length === 1 ? "temario" : "temarios"}. Materia, grupo, título y estado, cuando existen.`}
+            {loading ? "Cargando temarios…" : loadFailed ? "No se pudo cargar la información." : `${syllabi.length} ${syllabi.length === 1 ? "temario" : "temarios"}. Materia, grupo, título y estado, cuando existen.`}
           </p>
         </div>
         <button
           id="tour-tem-btn-crear"
           type="button"
           onClick={() => setShowCreateModal(true)}
-          className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary sm:w-auto"
+          disabled={loading || loadFailed || !assignments.length}
+          className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary sm:w-auto disabled:opacity-50"
         >
           Crear temario
         </button>
       </header>
 
       {ok && <p className="text-sm rounded-xl px-3 py-2" style={{ color: "var(--rec-primary-strong)", background: "var(--rec-soft)", border: "1px solid var(--rec-soft)" }}>{ok}</p>}
-      {error && <p className="text-sm text-rec-danger-text bg-rec-danger-bg border border-rec-danger-border rounded-xl px-3 py-2">{error}</p>}
+      {error && <div role="alert" className="text-sm text-rec-danger-text bg-rec-danger-bg border border-rec-danger-border rounded-xl px-3 py-2">
+        {error} {loadFailed && <button type="button" className="underline" onClick={() => {
+          setLoadFailed(false); setLoading(true); setError(null); setRevision((n) => n + 1);
+        }}>Reintentar temarios</button>}
+      </div>}
 
       {loading && (
         <div className="space-y-3 animate-pulse">
@@ -453,7 +459,7 @@ export default function TemariosDocentePage() {
         </div>
       )}
 
-      {!loading && (
+      {!loading && !loadFailed && (
         <>
           <div id="tour-tem-toolbar" className="space-y-3">
               <label className="block text-sm text-rec-text-secondary">
@@ -655,7 +661,6 @@ export default function TemariosDocentePage() {
                                     setEditing({
                                       id: item.id,
                                       title: item.title,
-                                      period: item.period ?? "",
                                       status: item.status ?? "BORRADOR",
                                       duration: item.duration ?? "",
                                     });
@@ -736,11 +741,18 @@ export default function TemariosDocentePage() {
 
             <div id="tour-tem-modal-crear-asig" className="space-y-3">
             <div>
-              <label className="block text-xs text-rec-text-muted mb-1">Grupo</label>
-              <select
+              <label htmlFor="syllabus-create-group" className="block text-xs text-rec-text-muted mb-1">Grupo</label>
+              <select id="syllabus-create-group"
                 className="w-full border border-rec-border-strong rounded-lg p-2 text-sm"
                 value={form.groupId}
-                onChange={(event) => setForm((prev) => ({ ...prev, groupId: Number(event.target.value) }))}
+                onChange={(event) => {
+                  const groupId = Number(event.target.value);
+                  const subjects = subjectsByGroup.get(groupId) ?? [];
+                  setForm((prev) => ({
+                    ...prev, groupId,
+                    subjectId: subjects.some((s) => s.id === prev.subjectId) ? prev.subjectId : subjects[0]?.id ?? 0,
+                  }));
+                }}
               >
                 <option value={0}>Selecciona</option>
                 {groupOptions.map((group) => (
@@ -752,8 +764,8 @@ export default function TemariosDocentePage() {
             </div>
 
             <div>
-              <label className="block text-xs text-rec-text-muted mb-1">Materia</label>
-              <select
+              <label htmlFor="syllabus-create-subject" className="block text-xs text-rec-text-muted mb-1">Materia</label>
+              <select id="syllabus-create-subject"
                 className="w-full border border-rec-border-strong rounded-lg p-2 text-sm"
                 value={form.subjectId}
                 onChange={(event) => setForm((prev) => ({ ...prev, subjectId: Number(event.target.value) }))}
@@ -770,8 +782,8 @@ export default function TemariosDocentePage() {
 
             <div id="tour-tem-modal-crear-meta" className="space-y-3">
             <div>
-              <label className="block text-xs text-rec-text-muted mb-1">Titulo</label>
-              <input
+              <label htmlFor="syllabus-create-title" className="block text-xs text-rec-text-muted mb-1">Título</label>
+              <input id="syllabus-create-title"
                 className="w-full border border-rec-border-strong rounded-lg p-2 text-sm"
                 value={form.title}
                 onChange={(event) => setForm((prev) => ({ ...prev, title: event.target.value }))}
@@ -779,15 +791,7 @@ export default function TemariosDocentePage() {
               />
             </div>
 
-            <div>
-              <label className="block text-xs text-rec-text-muted mb-1">Periodo</label>
-              <input
-                className="w-full border border-rec-border-strong rounded-lg p-2 text-sm"
-                value={form.period ?? ""}
-                onChange={(event) => setForm((prev) => ({ ...prev, period: event.target.value }))}
-                placeholder="Ej. Periodo 1 / 2026-I"
-              />
-            </div>
+            <p className="text-xs text-rec-text-muted">El servidor vincula el temario a la oferta del período activo cuando existe. No se asigna un período escribiendo su nombre.</p>
 
             <div>
               <label className="block text-xs text-rec-text-muted mb-1">Estado</label>
@@ -923,8 +927,8 @@ export default function TemariosDocentePage() {
             </div>
             <div id="tour-tem-modal-edit-meta" className="space-y-3">
             <div>
-              <label className="block text-xs text-rec-text-muted mb-1">Titulo</label>
-              <input
+              <label htmlFor="syllabus-edit-title" className="block text-xs text-rec-text-muted mb-1">Título</label>
+              <input id="syllabus-edit-title"
                 className="w-full border border-rec-border-strong rounded-lg p-2 text-sm"
                 value={editing.title}
                 onChange={(event) => setEditing((prev) => (prev ? { ...prev, title: event.target.value } : prev))}
@@ -938,14 +942,7 @@ export default function TemariosDocentePage() {
                 onChange={(event) => setEditing((prev) => (prev ? { ...prev, duration: event.target.value } : prev))}
               />
             </div>
-            <div>
-              <label className="block text-xs text-rec-text-muted mb-1">Periodo</label>
-              <input
-                className="w-full border border-rec-border-strong rounded-lg p-2 text-sm"
-                value={editing.period}
-                onChange={(event) => setEditing((prev) => (prev ? { ...prev, period: event.target.value } : prev))}
-              />
-            </div>
+            <p className="text-xs text-rec-text-muted">El período vinculado no se puede cambiar desde esta edición.</p>
             <div>
               <label className="block text-xs text-rec-text-muted mb-1">Estado</label>
               <select

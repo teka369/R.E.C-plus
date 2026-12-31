@@ -83,6 +83,10 @@ export const usersApi = {
   async remove(publicId: string): Promise<void> {
     await api.delete(`/users/${publicId}`);
   },
+  async bulkPreflight(emails: string[], signal?: AbortSignal): Promise<{ existingEmails: string[] }> {
+    const res = await api.post<{ existingEmails: string[] }>("/users/bulk/preflight", { emails }, { signal });
+    return res.data;
+  },
   async bulkCreate(items: CreateUserDto[]): Promise<BulkCreateResult> {
     const res = await api.post<BulkCreateResult>("/users/bulk", items);
     return res.data;

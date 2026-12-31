@@ -169,8 +169,8 @@ export const materialsApi = {
     return res.data;
   },
 
-  async listSyllabi(): Promise<Syllabus[]> {
-    const res = await api.get<Syllabus[]>("/materials/syllabi");
+  async listSyllabi(signal?: AbortSignal): Promise<Syllabus[]> {
+    const res = await api.get<Syllabus[]>("/materials/syllabi", { signal });
     return res.data;
   },
   async getSyllabus(id: number): Promise<Syllabus> {
