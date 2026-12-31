@@ -3,6 +3,8 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
+  HttpCode,
   Param,
   ParseIntPipe,
   Patch,
@@ -31,6 +33,7 @@ import {
   CreateRecoveryActivityDto,
   CreateRecoveryMessageDto,
   CreateRecoveryRequestDto,
+  PendingInboxQuery,
   RecoveryRequestQuery,
   UpdateRecoveryActivityDto,
   UpdateRecoveryRequestStatusDto,
@@ -92,6 +95,19 @@ export class RecoveryController {
   @Get('dashboard-summary')
   dashboardSummary(@Req() req: AuthenticatedRequest) {
     return this.recovery.dashboardSummary(req.user);
+  }
+
+  // Keep name searches out of URLs, browser history and access logs.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SECRETARIA)
+  @Post('requests/pending/search')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  pendingInbox(
+    @Body() query: PendingInboxQuery,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.recovery.pendingInbox(req.user, query);
   }
 
   @UseGuards(JwtAuthGuard)

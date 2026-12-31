@@ -2,6 +2,9 @@ import {
   IsDateString,
   IsEnum,
   IsInt,
+  IsIn,
+  Matches,
+  NotContains,
   IsNumber,
   IsOptional,
   IsString,
@@ -46,4 +49,21 @@ export class RecoveryRequestQuery extends PaginationQuery {
   @IsOptional()
   @IsEnum(RecoveryRequestStatus)
   status?: RecoveryRequestStatus;
+}
+
+export class PendingInboxQuery extends PaginationQuery {
+  @IsOptional()
+  @IsEnum(RecoveryRequestType)
+  type?: RecoveryRequestType;
+
+  @IsOptional()
+  @IsIn(['BEFORE', 'WITHIN', 'AFTER'])
+  band?: 'BEFORE' | 'WITHIN' | 'AFTER';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  @Matches(/^\s*(?:\S+\s+){0,5}\S*$/)
+  @NotContains(String.fromCharCode(0))
+  q?: string;
 }

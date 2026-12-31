@@ -127,13 +127,22 @@ export default function SecretariaRecuperacionesPage() {
             {loading ? "Cargando el periodo…" : heroStatusLabel || "Administra el periodo y el horario oficial."}
           </p>
         </div>
-        <Link
-          href="/secretaria/recuperaciones/configuracion"
-          prefetch={false}
-          className="inline-flex min-h-11 items-center justify-center rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary"
-        >
-          Configurar periodo
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/secretaria/recuperaciones/pendientes"
+            prefetch={false}
+            className="rec-btn-primary inline-flex min-h-11 items-center justify-center rounded-lg px-4 text-sm font-semibold"
+          >
+            Ver pendientes
+          </Link>
+          <Link
+            href="/secretaria/recuperaciones/configuracion"
+            prefetch={false}
+            className="inline-flex min-h-11 items-center justify-center rounded-lg border border-rec-border-strong px-4 text-sm font-semibold"
+          >
+            Configurar periodo
+          </Link>
+        </div>
       </header>
 
       {!loading && periodInactive && (

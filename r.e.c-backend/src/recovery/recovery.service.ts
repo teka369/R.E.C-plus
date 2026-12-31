@@ -23,6 +23,7 @@ import {
   CreateRecoveryActivityDto,
   CreateRecoveryMessageDto,
   CreateRecoveryRequestDto,
+  PendingInboxQuery,
   RecoveryRequestQuery,
   UpdateRecoveryActivityDto,
   UpdateRecoveryRequestStatusDto,
@@ -54,6 +55,7 @@ import {
   recoveryAccessSelect,
   recoveryRequestTenantWhere,
 } from '../common/recovery-request-scope';
+import { pendingInSchool, readPendingInbox } from './pending-inbox';
 import { isRecoveryWindowActive } from './recovery.utils';
 import { TenantScopedService } from '../common/tenant-scoped.service';
 import { AppGatewayService } from '../gateway/app-gateway.service';
@@ -730,6 +732,16 @@ export class RecoveryService extends TenantScopedService {
     );
   }
 
+  async pendingInbox(actor: Actor, query: PendingInboxQuery) {
+    if (actor.role !== UserRole.SECRETARIA)
+      throw new ForbiddenException('Solo Secretaría');
+    const school = this.getActorInstitutionId(actor);
+    return this.prisma.$transaction(
+      (tx) => readPendingInbox(tx, school, query),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+
   async getPendingCount(actor: Actor): Promise<{ pending: number }> {
     if (
       actor.role !== UserRole.ESTUDIANTE &&
@@ -739,10 +751,7 @@ export class RecoveryService extends TenantScopedService {
       return { pending: 0 };
     }
 
-    const pendingWhere = {
-      ...recoveryRequestTenantWhere(this.getActorInstitutionId(actor)),
-      status: RecoveryRequestStatus.PENDING,
-    } as const;
+    const pendingWhere = pendingInSchool(this.getActorInstitutionId(actor));
 
     if (actor.role === UserRole.ESTUDIANTE) {
       const pending = await this.prisma.recoveryRequest.count({

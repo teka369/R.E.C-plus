@@ -122,8 +122,58 @@ test('Secretaría can review historical results after closure, with bounded page
       201,
     );
 
-    await page.goto('/secretaria/recuperaciones');
+    await page.goto('/secretaria');
     await dismissWelcomeIfPresent(page, 7_000);
+    const review = page.getByRole('link', {
+      name: /12 solicitudes de recuperación sin responder.*Revisar/,
+    });
+    await expect(review).toBeVisible({ timeout: 20_000 });
+    await review.click();
+    await expect(page).toHaveURL(/recuperaciones\/pendientes$/);
+    const inbox = page.getByRole('region', { name: 'Sin responder' });
+    await expect(inbox).toContainText('12 solicitudes · página 1 de 2', {
+      timeout: 20_000,
+    });
+    await expect(inbox.locator('li')).toHaveCount(10);
+    await expect(inbox.locator('li').first()).toContainText(f.group);
+    await expect(inbox.locator('li').first()).toContainText(f.subject);
+    await inbox.locator('summary').first().click();
+    await expect(
+      inbox.getByText('Solicitud sintética de prueba 1', { exact: true }),
+    ).toBeVisible();
+    await inbox.getByRole('button', { name: 'Siguiente' }).click();
+    await expect(inbox).toContainText('12 solicitudes · página 2 de 2');
+    await expect(inbox.locator('li')).toHaveCount(2);
+    const search = page.getByRole('searchbox', { name: 'Buscar' });
+    await search.fill(f.group);
+    const results = page.getByRole('region', { name: 'Resultados de la búsqueda' });
+    await expect(results).toContainText('12 solicitudes · página 1 de 2');
+    await page.getByLabel('Tipo', { exact: true }).selectOption('REINFORCEMENT');
+    await expect(results).toContainText('No hay coincidencias con estos filtros.');
+    await expect(results.locator('li')).toHaveCount(0);
+    await search.fill('a b c d e f g');
+    await expect(page.getByText('Usa hasta seis palabras para buscar.')).toBeVisible();
+    await page.getByRole('button', { name: 'Limpiar filtros' }).click();
+    await expect(inbox.locator('li')).toHaveCount(10);
+    await page.route('**/api/rec/recovery/requests/pending/search', route =>
+      route.fulfill({ status: 502, json: { message: 'Fallo sintético' } }),
+      { times: 1 },
+    );
+    await page.getByRole('button', { name: 'Actualizar', exact: true }).click();
+    await expect(inbox.getByRole('alert')).toBeVisible();
+    await expect(inbox.locator('li')).toHaveCount(0);
+    await inbox.getByRole('button', { name: 'Reintentar' }).click();
+    await expect(inbox.locator('li')).toHaveCount(10);
+    for (const width of [320, 390, 768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(() => page.evaluate(() =>
+        document.documentElement.scrollWidth - window.innerWidth,
+      )).toBeLessThanOrEqual(0);
+    }
+    await page.getByRole('link', { name: 'Volver a Recuperaciones' }).click();
+    await expect(page.getByRole('link', { name: 'Ver pendientes' })).toHaveAttribute(
+      'href', '/secretaria/recuperaciones/pendientes',
+    );
     const history = page.getByRole('region', {
       name: 'Historial y resultados',
     });
