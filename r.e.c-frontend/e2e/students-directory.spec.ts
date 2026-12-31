@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { loadE2eFixture } from './fixtures/load-fixture';
+import { disposeUsedAcademicGroup } from './fixtures/dispose-academic-group';
 import { dismissWelcomeIfPresent } from './fixtures/dismiss-welcome';
 
 test('Secretaría searches all students and changes their group atomically without a roster fan-out', async ({ page, context }) => {
@@ -86,6 +87,6 @@ test('Secretaría searches all students and changes their group atomically witho
     if (matches.ok()) for (const student of (await matches.json()).data) {
       if (String(student.email).startsWith(prefix+'-')) await context.request.delete(`/api/rec/users/${student.publicId}`);
     }
-    await context.request.delete(`/api/rec/academic/groups/${group2.id}`);
+    await disposeUsedAcademicGroup(context.request, group2.id, 'Cambio 25');
   }
 });

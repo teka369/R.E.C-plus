@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { loadE2eFixture } from './fixtures/load-fixture';
+import { disposeUsedAcademicGroup } from './fixtures/dispose-academic-group';
 import { dismissWelcomeIfPresent } from './fixtures/dismiss-welcome';
 
 test('promotion requires a current simulation, rejects stale roster, preserves repeaters and reports errors', async ({page,context})=>{
@@ -84,7 +85,8 @@ test('promotion requires a current simulation, rejects stale roster, preserves r
     expect((await (await context.request.get(groupPath(students[2].id))).json()).groupId).toBe(dst.id);
   }finally{
     for(const student of students)await context.request.delete(`/api/rec/users/${student.publicId}`);
-    for(const group of [src,dst])await context.request.delete(`/api/rec/academic/groups/${group.id}`);
-    for(const grade of [source,target])await context.request.delete(`/api/rec/academic/grades/${grade.id}`);
+    await disposeUsedAcademicGroup(context.request, src.id, 'Origen 26');
+    await disposeUsedAcademicGroup(context.request, dst.id, 'Destino 26');
+    for(const grade of [source,target])expect((await context.request.delete(`/api/rec/academic/grades/${grade.id}`)).status()).toBe(200);
   }
 });

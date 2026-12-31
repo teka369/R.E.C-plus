@@ -288,22 +288,12 @@ export class AcademicService extends TenantScopedService {
 
   // Grados
   async createGrade(actor: Actor, dto: CreateGradeDto) {
-    const result = await this.prisma.grade.create({
+    return this.prisma.grade.create({
       data: {
         institutionId: this.getActorInstitutionId(actor),
         nombre: dto.nombre,
       },
     });
-    const r = result as { studentId?: number | null };
-    if (r.studentId != null) {
-      await this.notify(
-        r.studentId,
-        '📊 Nueva nota registrada',
-        `Tu profesor registró una nueva nota.`,
-        'PERFORMANCE',
-      );
-    }
-    return result;
   }
 
   // Los catálogos se leen de PostgreSQL: las escrituras pueden cambiar
@@ -335,35 +325,105 @@ export class AcademicService extends TenantScopedService {
 
   async updateGrade(actor: Actor, id: number, dto: { nombre: string }) {
     await this.getGrade(actor, id);
-    const updated = await this.prisma.grade.update({
+    return this.prisma.grade.update({
       where: { id },
       data: { nombre: dto.nombre },
     });
-    const u = updated as { studentId?: number | null };
-    if (u.studentId != null) {
-      await this.notify(
-        u.studentId,
-        '📊 Nota actualizada',
-        `Una de tus notas fue actualizada por tu profesor.`,
-        'PERFORMANCE',
+  }
+
+  /** Lock the school and the actual catalog row before testing dependencies.
+   * FOR UPDATE excludes competing FK key-share locks, including writers that
+   * don't use the school lock. Fresh read-committed snapshots include a child
+   * inserted by a transaction that committed while we waited.
+   */
+  private async withCatalogRemoval<T>(
+    actor: Actor,
+    kind: 'Grade' | 'Group',
+    id: number,
+    conflict: string,
+    operation: (tx: Prisma.TransactionClient, school: number) => Promise<T>,
+  ) {
+    if (
+      actor.role !== UserRole.SECRETARIA &&
+      actor.role !== UserRole.SUPER_ADMIN
+    )
+      throw new ForbiddenException(
+        'No autorizado para eliminar estructura académica',
       );
+    const query = {
+      where: { id, ...this.scopeToInstitution(actor) },
+      select: { institutionId: true } as const,
+    };
+    const target =
+      kind === 'Grade'
+        ? await this.prisma.grade.findFirst(query)
+        : await this.prisma.group.findFirst(query);
+    const notFound =
+      kind === 'Grade' ? 'Grado no encontrado' : 'Grupo no encontrado';
+    if (!target) throw new NotFoundException(notFound);
+    const school = target.institutionId;
+    try {
+      return await this.prisma.$transaction(
+        async (tx) => {
+          await lockAcademicAssignmentManager(tx, actor, school);
+          const locked =
+            kind === 'Grade'
+              ? await tx.$queryRaw<
+                  { id: number }[]
+                >`SELECT id FROM "Grade" WHERE id=${id} AND "institutionId"=${school} FOR UPDATE`
+              : await tx.$queryRaw<
+                  { id: number }[]
+                >`SELECT id FROM "Group" WHERE id=${id} AND "institutionId"=${school} FOR UPDATE`;
+          if (!locked.length) throw new NotFoundException(notFound);
+          return operation(tx, school);
+        },
+        {
+          isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+          timeout: 15000,
+        },
+      );
+    } catch (error) {
+      // The database independently protects every reference even when someone
+      // writes via another API/SQL. Never turn a failed FK into false success.
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === 'P2003') throw new ConflictException(conflict);
+        if (error.code === 'P2025') throw new NotFoundException(notFound);
+      }
+      throw error;
     }
-    return updated;
   }
 
   async deleteGrade(actor: Actor, id: number) {
-    const grade = await this.getGrade(actor, id);
-    const g = grade as { studentId?: number | null };
-    if (g.studentId != null) {
-      await this.notify(
-        g.studentId,
-        '📊 Nota eliminada',
-        `Una nota fue eliminada de tu registro académico.`,
-        'PERFORMANCE',
-      );
-    }
-    const result = await this.prisma.grade.delete({ where: { id } });
-    return result;
+    const conflict =
+      'El grado tiene grupos vinculados. Solo puedes eliminar un grado sin grupos; conserva su historial académico.';
+    return this.withCatalogRemoval(
+      actor,
+      'Grade',
+      id,
+      conflict,
+      async (tx, school) => {
+        const linked = await tx.grade.findFirst({
+          where: { id, institutionId: school, groups: { some: {} } },
+          select: { id: true },
+        });
+        if (linked) throw new ConflictException(conflict);
+        const deleted = await tx.grade.delete({
+          where: { id, institutionId: school },
+        });
+        await tx.auditLog.create({
+          data: {
+            institutionId: school,
+            userId: actor.userId,
+            tableName: 'Grade',
+            recordId: String(id),
+            action: 'DELETE',
+            oldValues: { nombre: deleted.nombre },
+            newValues: Prisma.DbNull,
+          },
+        });
+        return deleted;
+      },
+    );
   }
 
   // Grupos
@@ -453,15 +513,61 @@ export class AcademicService extends TenantScopedService {
   }
 
   async deleteGroup(actor: Actor, id: number) {
-    const group = await this.getGroup(actor, id);
-    await this.notifyGroup(
+    const conflict =
+      'El grupo tiene datos vinculados (incluido el historial académico). Solo puedes eliminar grupos sin registros asociados. Conserva este grupo.';
+    return this.withCatalogRemoval(
+      actor,
+      'Group',
       id,
-      '🏫 Grupo eliminado',
-      `Tu grupo "${group.nombre}" fue eliminado.`,
-      'GENERAL',
+      conflict,
+      async (tx, school) => {
+        // Do not filter active/visible records. Historical and soft-deleted
+        // enrollment, materials, offerings and other references still matter.
+        const linked = await tx.group.findFirst({
+          where: {
+            id,
+            institutionId: school,
+            OR: [
+              { students: { some: {} } },
+              { subjects: { some: {} } },
+              { academicOfferings: { some: {} } },
+              { teacherAssignments: { some: {} } },
+              { info: { isNot: null } },
+              { studyMaterials: { some: {} } },
+              { syllabi: { some: {} } },
+              { feedbacks: { some: {} } },
+              { scheduleEntries: { some: {} } },
+              { scheduleNotes: { some: {} } },
+              { events: { some: {} } },
+              { recoveryRequests: { some: {} } },
+              { performances: { some: {} } },
+              { academicRecords: { some: {} } },
+            ],
+          },
+          select: { id: true },
+        });
+        if (linked) throw new ConflictException(conflict);
+        const deleted = await tx.group.delete({
+          where: { id, institutionId: school },
+        });
+        await tx.auditLog.create({
+          data: {
+            institutionId: school,
+            userId: actor.userId,
+            tableName: 'Group',
+            recordId: String(id),
+            action: 'DELETE',
+            oldValues: {
+              nombre: deleted.nombre,
+              gradeId: deleted.gradeId,
+              directorId: deleted.directorId,
+            },
+            newValues: Prisma.DbNull,
+          },
+        });
+        return deleted;
+      },
     );
-    const result = await this.prisma.group.delete({ where: { id } });
-    return result;
   }
 
   // Materias

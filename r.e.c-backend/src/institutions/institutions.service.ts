@@ -557,11 +557,10 @@ export class InstitutionsService {
       // Borrar materias de la institución
       await tx.subject.deleteMany({ where: { institutionId } });
 
-      // Borrar grados de la institución
-      await tx.grade.deleteMany({ where: { institutionId } });
-
-      // Borrar grupos de la institución
+      // Explicit institution purge already removed dependencies above.
+      // Groups must precede grades now that the FK protects academic history.
       await tx.group.deleteMany({ where: { institutionId } });
+      await tx.grade.deleteMany({ where: { institutionId } });
 
       // Finalmente, borrar la institución
       await tx.institution.delete({ where: { id: institutionId } });

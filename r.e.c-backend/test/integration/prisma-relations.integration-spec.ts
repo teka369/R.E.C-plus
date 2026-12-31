@@ -151,7 +151,7 @@ describe('Prisma Integration - relations, constraints, cascades, transactions', 
     );
   });
 
-  it('aplica cascada al eliminar Group sobre StudentGroup', async () => {
+  it('impide la cascada al eliminar Group con matrícula', async () => {
     const ctx = await seedAcademicContext();
 
     await prisma.studentGroup.create({
@@ -167,12 +167,17 @@ describe('Prisma Integration - relations, constraints, cascades, transactions', 
     });
     expect(before).toBe(1);
 
-    await prisma.group.delete({ where: { id: ctx.group.id } });
+    await expect(
+      prisma.group.delete({ where: { id: ctx.group.id } }),
+    ).rejects.toHaveProperty('code', 'P2003');
+    expect(
+      await prisma.group.findUnique({ where: { id: ctx.group.id } }),
+    ).not.toBeNull();
 
     const after = await prisma.studentGroup.count({
       where: { groupId: ctx.group.id },
     });
-    expect(after).toBe(0);
+    expect(after).toBe(1);
   });
 
   it('hace rollback completo en transaccion fallida', async () => {

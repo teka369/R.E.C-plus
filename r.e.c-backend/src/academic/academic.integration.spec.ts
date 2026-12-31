@@ -1,7 +1,7 @@
 import { prismaTestClient } from '../../test/helpers/prisma-test-client';
 import { cleanTestDb } from '../../test/helpers/db-cleanup';
 
-describe('Academic integration - cascade delete integrity', () => {
+describe('Academic integration - academic history integrity', () => {
   beforeAll(async () => {
     await prismaTestClient.$connect();
     await cleanTestDb(prismaTestClient);
@@ -16,7 +16,7 @@ describe('Academic integration - cascade delete integrity', () => {
     await prismaTestClient.$disconnect();
   });
 
-  it('deletes group and cascades dependent records without orphans', async () => {
+  it('rejects deletion and preserves all related records', async () => {
     const runId = Date.now();
 
     const institution = await prismaTestClient.institution.create({
@@ -137,10 +137,12 @@ describe('Academic integration - cascade delete integrity', () => {
     expect(teacherAssignment.id).toBeGreaterThan(0);
     expect(record.id).toBeGreaterThan(0);
 
-    await prismaTestClient.group.delete({ where: { id: group.id } });
+    await expect(
+      prismaTestClient.group.delete({ where: { id: group.id } }),
+    ).rejects.toHaveProperty('code', 'P2003');
 
     const [
-      deletedGroup,
+      retainedGroup,
       remainingStudentGroups,
       remainingGroupSubjects,
       remainingOfferings,
@@ -159,11 +161,11 @@ describe('Academic integration - cascade delete integrity', () => {
       }),
     ]);
 
-    expect(deletedGroup).toBeNull();
-    expect(remainingStudentGroups).toBe(0);
-    expect(remainingGroupSubjects).toBe(0);
-    expect(remainingOfferings).toBe(0);
-    expect(remainingAssignments).toBe(0);
-    expect(remainingRecords).toBe(0);
+    expect(retainedGroup).not.toBeNull();
+    expect(remainingStudentGroups).toBe(1);
+    expect(remainingGroupSubjects).toBe(1);
+    expect(remainingOfferings).toBe(1);
+    expect(remainingAssignments).toBe(1);
+    expect(remainingRecords).toBe(1);
   });
 });

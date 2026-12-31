@@ -1,8 +1,10 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { AcademicService } from '../../../src/academic/academic.service';
 import { UserRole } from '../../../src/users/dto/user-role.enum';
 import type { Actor } from '../../../src/common/tenant';
@@ -434,18 +436,71 @@ describe('AcademicService (unit)', () => {
     });
   });
 
-  describe('deleteGrade', () => {
-    it('elimina el grado', async () => {
-      prisma.grade.findFirst.mockResolvedValue({
-        id: 1,
-        nombre: 'Primero',
-        groups: [],
+  function mockCatalogRemoval(kind: 'Grade' | 'Group', linked = false) {
+    const delegate = kind === 'Grade' ? prisma.grade : prisma.group;
+    const id = kind === 'Grade' ? 1 : 10;
+    delegate.findFirst
+      .mockReset()
+      .mockResolvedValueOnce({ institutionId: 100 })
+      .mockResolvedValueOnce(linked ? { id } : null);
+    delegate.delete.mockReset().mockResolvedValue({
+      id,
+      nombre: 'Prueba',
+      gradeId: 1,
+      directorId: null,
+    });
+    prisma.$transaction.mockImplementation((fn) => fn(prisma));
+    prisma.$queryRaw
+      .mockReset()
+      .mockImplementation((strings: TemplateStringsArray) => {
+        const sql = strings.join('');
+        if (sql.includes('"User"'))
+          return Promise.resolve([
+            {
+              id: 1,
+              role: UserRole.SECRETARIA,
+              institutionId: 100,
+              authVersion: 0,
+              deletedAt: null,
+            },
+          ]);
+        if (sql.includes('"Institution"'))
+          return Promise.resolve([
+            { id: 100, activa: true, authVersion: 0, deletedAt: null },
+          ]);
+        if (sql.includes('"' + kind + '"') && sql.includes('FOR UPDATE'))
+          return Promise.resolve([{ id }]);
+        throw new Error('Unexpected catalog query');
       });
-      prisma.grade.delete.mockResolvedValue({ id: 1 });
+    prisma.auditLog.create.mockResolvedValue({});
+  }
 
+  describe('deleteGrade', () => {
+    it('elimina un grado sin grupos y deja auditoría, no avisos de notas', async () => {
+      mockCatalogRemoval('Grade');
       const result = await service.deleteGrade(secretariaActor, 1);
-
       expect(result.id).toBe(1);
+      expect(prisma.grade.delete).toHaveBeenCalledWith({
+        where: { id: 1, institutionId: 100 },
+      });
+      expect(prisma.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          tableName: 'Grade',
+          recordId: '1',
+          institutionId: 100,
+          userId: 1,
+          action: 'DELETE',
+        }),
+      });
+      expect(gateway.emitToUser).not.toHaveBeenCalled();
+    });
+    it('rechaza grado con cualquier grupo sin escribir ni auditar un borrado falso', async () => {
+      mockCatalogRemoval('Grade', true);
+      await expect(service.deleteGrade(secretariaActor, 1)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(prisma.grade.delete).not.toHaveBeenCalled();
+      expect(prisma.auditLog.create).not.toHaveBeenCalled();
     });
   });
 
@@ -543,18 +598,49 @@ describe('AcademicService (unit)', () => {
   });
 
   describe('deleteGroup', () => {
-    it('elimina el grupo', async () => {
-      prisma.group.findFirst.mockResolvedValue({
-        id: 10,
-        nombre: '1A',
-        grade: {},
-        subjects: [],
-      });
-      prisma.group.delete.mockResolvedValue({ id: 10 });
-
+    it('elimina solo el grupo sin datos asociados y registra auditoría', async () => {
+      mockCatalogRemoval('Group');
       await service.deleteGroup(secretariaActor, 10);
-
-      expect(prisma.group.delete).toHaveBeenCalledWith({ where: { id: 10 } });
+      expect(prisma.group.delete).toHaveBeenCalledWith({
+        where: { id: 10, institutionId: 100 },
+      });
+      expect(prisma.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          tableName: 'Group',
+          recordId: '10',
+          institutionId: 100,
+          userId: 1,
+          action: 'DELETE',
+        }),
+      });
+      expect(gateway.emitToUser).not.toHaveBeenCalled();
+    });
+    it('rechaza grupo con datos vinculados, incluso históricos', async () => {
+      mockCatalogRemoval('Group', true);
+      await expect(service.deleteGroup(secretariaActor, 10)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(prisma.group.delete).not.toHaveBeenCalled();
+      expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    });
+    it('traduce conflicto FK de la BD sin confirmar eliminación', async () => {
+      mockCatalogRemoval('Group');
+      prisma.group.delete.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('FK', {
+          code: 'P2003',
+          clientVersion: '7.10.1',
+        }),
+      );
+      await expect(service.deleteGroup(secretariaActor, 10)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    });
+    it('no permite a docente eliminar estructura aunque invoque directamente el servicio', async () => {
+      await expect(service.deleteGroup(profesorActor, 10)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(prisma.group.findFirst).not.toHaveBeenCalled();
     });
   });
 
