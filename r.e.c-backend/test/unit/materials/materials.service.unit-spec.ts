@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ForbiddenException,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { MaterialsService } from '../../../src/materials/materials.service';
 import { UserRole } from '../../../src/users/dto/user-role.enum';
@@ -842,11 +843,13 @@ describe('MaterialsService (unit)', () => {
   });
 
   describe('updateGroupInfo', () => {
+    function lockDirector(directorId: number | null) {
+      mockSyllabusWriter();
+      prisma.$queryRaw.mockResolvedValueOnce([{ id: 5, directorId }]);
+    }
+
     it('actualiza info como director del grupo', async () => {
-      prisma.group.findFirst.mockResolvedValue({
-        id: 5,
-        directorId: profesor.userId,
-      });
+      lockDirector(profesor.userId);
       prisma.groupInfo.upsert.mockResolvedValue({});
       // Mock getGroupInfo result after update
       prisma.groupInfo.findUnique.mockResolvedValue({
@@ -862,24 +865,67 @@ describe('MaterialsService (unit)', () => {
       });
 
       expect(result.summary).toBe('Nuevo');
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(3);
+      expect(prisma.groupInfo.upsert).toHaveBeenCalledWith({
+        where: { groupId: 5 },
+        update: { summary: 'Nuevo' },
+        create: { groupId: 5, summary: 'Nuevo' },
+      });
     });
 
     it('rechaza si no es director', async () => {
-      prisma.group.findFirst.mockResolvedValue({
-        id: 5,
-        directorId: 999,
-      });
+      lockDirector(999);
 
       await expect(
         service.updateGroupInfo(profesor, 5, { summary: 'X' }),
       ).rejects.toThrow(ForbiddenException);
+      expect(prisma.groupInfo.upsert).not.toHaveBeenCalled();
+    });
+
+    it('rechaza cuenta revocada antes de escribir', async () => {
+      prisma.$queryRaw.mockResolvedValueOnce([
+        {
+          id: profesor.userId,
+          institutionId: profesor.institutionId,
+          role: profesor.role,
+          deletedAt: null,
+          authVersion: 1,
+        },
+      ]);
+      await expect(
+        service.updateGroupInfo(profesor, 5, { summary: 'X' }),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(prisma.groupInfo.upsert).not.toHaveBeenCalled();
+    });
+
+    it('rechaza un grupo ajeno o eliminado tras bloquear el colegio', async () => {
+      mockSyllabusWriter();
+      prisma.$queryRaw.mockResolvedValueOnce([]);
+      await expect(
+        service.updateGroupInfo(profesor, 5, { summary: 'X' }),
+      ).rejects.toThrow(NotFoundException);
+      expect(prisma.groupInfo.upsert).not.toHaveBeenCalled();
+    });
+
+    it('propaga el fallo de un hijo en la transacción sin devolver un resultado parcial', async () => {
+      lockDirector(profesor.userId);
+      prisma.groupInfo.upsert.mockResolvedValue({});
+      prisma.groupInfoLink.deleteMany.mockResolvedValue({});
+      prisma.groupInfoLink.createMany.mockRejectedValueOnce(
+        new Error('fixture failure'),
+      );
+      await expect(
+        service.updateGroupInfo(profesor, 5, {
+          summary: 'X',
+          links: ['https://fixture.invalid'],
+        }),
+      ).rejects.toThrow('fixture failure');
+      expect(prisma.groupInfo.findUnique).not.toHaveBeenCalled();
     });
 
     it('sincroniza highlights', async () => {
-      prisma.group.findFirst.mockResolvedValue({
-        id: 5,
-        directorId: profesor.userId,
-      });
+      lockDirector(profesor.userId);
       prisma.groupInfo.upsert.mockResolvedValue({});
       prisma.groupInfoHighlight.deleteMany.mockResolvedValue({});
       prisma.groupInfoHighlight.createMany.mockResolvedValue({});
