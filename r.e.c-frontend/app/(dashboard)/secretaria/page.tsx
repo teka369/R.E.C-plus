@@ -14,7 +14,7 @@ export default function SecretariaDashboardPage() {
   const [gradesCount, setGradesCount] = useState(0);
   const [groupsCount, setGroupsCount] = useState(0);
   const [subjectsCount, setSubjectsCount] = useState(0);
-  const [pendingRecoveries, setPendingRecoveries] = useState(0);
+  const [pendingRecoveries, setPendingRecoveries] = useState<number | null>(null);
   const [gradesData, setGradesData] = useState<{ id: number; nombre: string }[]>([]);
   const [groupsData, setGroupsData] = useState<{ id: number; gradeId: number; grade?: { id: number; nombre: string } }[]>([]);
   const [teacherLoadSummary, setTeacherLoadSummary] = useState<TeacherLoadSummary[]>([]);
@@ -22,16 +22,26 @@ export default function SecretariaDashboardPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    recoveryApi.getPendingCount(signal).then(({ pending }) => {
+      if (!signal.aborted) setPendingRecoveries(pending);
+    }).catch(() => {
+      if (!signal.aborted) setPendingRecoveries(null);
+    });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
     async function loadDashboardData() {
       setLoading(true);
       try {
-        const [students, teachers, grades, groups, subjects, pending, teacherLoad, feed] = await Promise.all([
+        const [students, teachers, grades, groups, subjects, teacherLoad, feed] = await Promise.all([
           usersApi.listPaginated(1,1,"ESTUDIANTE"),
           usersApi.listPaginated(1,1,"PROFESOR"),
           academicApi.listGrades(),
           academicApi.listGroups(),
           academicApi.listSubjects(),
-          recoveryApi.getPendingCount(),
           academicApi.getTeacherLoadSummary(8),
           communicationApi.getActivityFeed(10),
         ]);
@@ -40,7 +50,6 @@ export default function SecretariaDashboardPage() {
         setGradesCount(grades.length);
         setGroupsCount(groups.length);
         setSubjectsCount(subjects.length);
-        setPendingRecoveries(pending.pending);
         setGradesData(grades);
         setGroupsData(groups);
         setTeacherLoadSummary(teacherLoad);
@@ -108,9 +117,9 @@ export default function SecretariaDashboardPage() {
         </p>
       ) : null}
 
-      {!loading && !error && pendingRecoveries > 0 ? (
+      {pendingRecoveries !== null && pendingRecoveries > 0 ? (
         <Link
-          href="/secretaria/recuperaciones"
+          href="/secretaria/recuperaciones/pendientes"
           prefetch={false}
           className="flex min-h-11 items-center justify-between gap-3 rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text"
         >
@@ -118,6 +127,11 @@ export default function SecretariaDashboardPage() {
             {pendingRecoveries} solicitud{pendingRecoveries === 1 ? "" : "es"} de recuperación sin responder
           </span>
           <span className="font-semibold">Revisar</span>
+        </Link>
+      ) : pendingRecoveries === null ? (
+        <Link href="/secretaria/recuperaciones/pendientes" prefetch={false}
+          className="inline-flex min-h-11 items-center text-sm font-semibold underline">
+          Consultar recuperaciones pendientes
         </Link>
       ) : null}
 

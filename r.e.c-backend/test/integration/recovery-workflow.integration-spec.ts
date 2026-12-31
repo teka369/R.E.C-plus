@@ -816,6 +816,152 @@ describe('Recovery workflow and academic scope', () => {
     ).toBe(404);
   });
 
+  it('Secretaría inbox uses one school across groups, literal search, dates, withdrawals and page changes', async () => {
+    const f = await fixture();
+    const foreign = await fixture();
+    const secretary = await f.token(f.secretary.email);
+    const search = (body: object, token = secretary) =>
+      request(app.getHttpServer())
+        .post('/recovery/requests/pending/search')
+        .set('Authorization', token)
+        .send(body);
+    const count = () =>
+      request(app.getHttpServer())
+        .get('/recovery/pending-count')
+        .set('Authorization', secretary);
+    expect((await search({})).body.meta.total).toBe(0);
+    const original = {
+      studentId: f.student.id,
+      teacherId: f.teacher.id,
+      groupId: f.group.id,
+      subjectId: f.subject.id,
+      reason: 'Apoyo escolar',
+    };
+    const old = await prisma.recoveryRequest.create({
+      data: {
+        ...original,
+        groupId: f.oldGroup.id,
+        teacherId: f.otherTeacher.id,
+        requestedAt: date(-40),
+        type: 'REINFORCEMENT',
+      },
+    });
+    const first = await prisma.recoveryRequest.create({
+      data: { ...original, requestedAt: f.period.fechaInicio },
+    });
+    const second = await prisma.recoveryRequest.create({
+      data: { ...original, requestedAt: f.period.fechaInicio },
+    });
+    const end = await prisma.recoveryRequest.create({
+      data: { ...original, requestedAt: f.period.fechaFin },
+    });
+    await foreign.create();
+    await f.create(f.teacher.id, foreign.subject.id);
+    // Student, teacher and group must already agree at insertion time.
+    // A legacy subject or grade can still point outside the institution.
+    const mixedGrade = await prisma.group.create({
+      data: {
+        nombre: 'Grado de otro colegio',
+        institutionId: f.institutionId,
+        gradeId: foreign.group.gradeId,
+      },
+    });
+    await prisma.recoveryRequest.create({
+      data: { ...original, groupId: mixedGrade.id },
+    });
+    await f.create(f.teacher.id, f.subject.id, 'PENDING', date(0));
+    await f.create(f.teacher.id, f.subject.id, 'COMPLETED');
+    expect((await count()).body.pending).toBe(4);
+    const page = await search({ limit: 2 });
+    expect(page.status).toBe(200);
+    expect(page.headers['cache-control']).toContain('no-store');
+    expect(page.body.meta).toEqual({
+      total: 4,
+      page: 1,
+      limit: 2,
+      totalPages: 2,
+    });
+    expect(page.body.data).toMatchObject([
+      {
+        id: old.id,
+        band: 'BEFORE',
+        currentAssignment: false,
+        group: { nombre: '10B' },
+        teacher: { nombres: 'Otro' },
+      },
+      { id: first.id, band: 'WITHIN', currentAssignment: true },
+    ]);
+    expect(page.body.data[0].student).toEqual({
+      nombres: f.student.nombres,
+      apellidos: f.student.apellidos,
+    });
+    expect(page.body.data[0].teacher).not.toHaveProperty('email');
+    expect((await search({ page: 2, limit: 2 })).body.data).toMatchObject([
+      { id: second.id },
+      { id: end.id, band: 'WITHIN' },
+    ]);
+    const filtered = await search({
+      q: '  estudiante  Prueba OTRO 10b Matemáticas ',
+      band: 'BEFORE',
+      type: 'REINFORCEMENT',
+    });
+    expect(filtered.body.meta.total).toBe(1);
+    expect(filtered.body.data[0].id).toBe(old.id);
+    expect((await search({ q: '%' })).body.meta.total).toBe(0);
+    expect((await search({ q: '_' })).body.meta.total).toBe(0);
+    expect((await search({ band: 'WITHIN' })).body.meta.total).toBe(3);
+    expect((await search({ band: 'AFTER' })).body.meta.total).toBe(0);
+    await prisma.studentGroup.update({
+      where: { id: f.active.id },
+      data: { status: 'CLOSED', endedAt: date(0) },
+    });
+    await prisma.recoveryRequest.update({
+      where: { id: end.id },
+      data: { status: 'APPROVED' },
+    });
+    const refreshed = await search({ page: 2, limit: 3 });
+    expect(refreshed.body.meta).toMatchObject({ total: 3, page: 1 });
+    expect(refreshed.body.data[1]).toMatchObject({
+      id: first.id,
+      currentAssignment: false,
+      band: 'WITHIN',
+    });
+    await prisma.academicPeriod.update({
+      where: { id: f.period.id },
+      data: { estado: 'CLOSED' },
+    });
+    const closed = await search({});
+    expect(closed.body.period).toBeNull();
+    expect(closed.body.data[0].band).toBe('UNKNOWN');
+    expect(closed.body.meta.total).toBe((await count()).body.pending);
+    expect((await search({ band: 'BEFORE' })).body.meta.total).toBe(0);
+  });
+
+  it('Secretaría inbox rejects other roles and invalid or unbounded filters', async () => {
+    const f = await fixture();
+    const path = '/recovery/requests/pending/search';
+    const post = () => request(app.getHttpServer()).post(path);
+    await post().send({}).expect(401);
+    for (const actor of [f.student, f.teacher]) {
+      const token = await f.token(actor.email);
+      await post().set('Authorization', token).send({}).expect(403);
+    }
+    const token = await f.token(f.secretary.email);
+    for (const body of [
+      { institutionId: f.institutionId },
+      { status: 'COMPLETED' },
+      { page: 0 },
+      { limit: 101 },
+      { band: 'FUTURE' },
+      { type: 'UNKNOWN' },
+      { q: 'a'.repeat(81) },
+      { q: 'a b c d e f g' },
+      { q: ['a'] },
+    ]) {
+      await post().set('Authorization', token).send(body).expect(400);
+    }
+  });
+
   it('P0 dashboard counts exact history and operational queue with bounded preview across grades, retirement and tenants', async () => {
     const f = await fixture(),
       foreign = await fixture();
@@ -1208,6 +1354,11 @@ describe('Recovery workflow and academic scope', () => {
       `/communication/feedback/student/${f.student.id}`,
       `/performance/groups/${f.group.id}`,
     ];
+    await request(app.getHttpServer())
+      .post('/recovery/requests/pending/search')
+      .set('Authorization', auth)
+      .send({})
+      .expect(403);
     const reads = await Promise.all(paths.map((url) => get(url)));
     const message = await request(app.getHttpServer())
       .post(`/recovery/requests/${parent.id}/messages`)

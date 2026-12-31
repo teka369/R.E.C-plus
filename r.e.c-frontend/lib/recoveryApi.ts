@@ -115,7 +115,38 @@ export type RecoveryDashboardSummary = {
   window: { academicPeriodId: number | null; active: boolean; startAt: string | null; endAt: string | null };
 };
 
+export type PendingBand = "BEFORE" | "WITHIN" | "AFTER";
+export type PendingSearch = {
+  page: number;
+  limit: number;
+  type?: RecoveryRequestType;
+  band?: PendingBand;
+  q?: string;
+};
+
+type PersonName = { nombres: string; apellidos: string };
+
+export type PendingRequest = Pick<RecoveryRequest, "id" | "type" | "requestedAt" | "reason"> & {
+  band: PendingBand | "UNKNOWN";
+  currentAssignment: boolean;
+  student: PersonName;
+  teacher: PersonName;
+  group: { nombre: string; grade: { nombre: string } };
+  subject: { nombre: string };
+};
+
+export type PendingInbox = {
+  checkedAt: string;
+  period: { id: number; nombre: string; fechaInicio: string; fechaFin: string } | null;
+  meta: RecoveryRequestPage["meta"];
+  data: PendingRequest[];
+};
+
 export const recoveryApi = {
+  async searchPending(query: PendingSearch, signal?: AbortSignal): Promise<PendingInbox> {
+    const res = await api.post<PendingInbox>("/recovery/requests/pending/search", query, { signal });
+    return res.data;
+  },
   async dashboardSummary(signal?: AbortSignal): Promise<RecoveryDashboardSummary> {
     return (await api.get<RecoveryDashboardSummary>("/recovery/dashboard-summary", {signal})).data;
   },
@@ -205,8 +236,8 @@ export const recoveryApi = {
     const res = await api.get<RecoveryStudentStats>(`/recovery/stats/students/${studentId}`,{signal});
     return res.data;
   },
-  async getPendingCount(): Promise<{ pending: number }> {
-    const res = await api.get<{ pending: number }>("/recovery/pending-count");
+  async getPendingCount(signal?: AbortSignal): Promise<{ pending: number }> {
+    const res = await api.get<{ pending: number }>("/recovery/pending-count", { signal });
     return res.data;
   },
 };
