@@ -33,6 +33,28 @@ export async function lockAcademicStaff(
   );
 }
 
+/** Recovery participants share the same identity and institution locks as
+ * enrollment, academic-period and curriculum writers. */
+export async function lockAcademicRecoveryActor(
+  tx: Prisma.TransactionClient,
+  actor: Actor,
+  relatedUsers: number[] = [],
+) {
+  if (
+    actor.role !== UserRole.ESTUDIANTE &&
+    actor.role !== UserRole.PROFESOR &&
+    actor.role !== UserRole.SECRETARIA
+  )
+    throw new ForbiddenException('No autorizado para gestionar recuperaciones');
+  return lockAcademicActor(
+    tx,
+    actor,
+    resolveInstitutionId(actor),
+    relatedUsers,
+    'shared',
+  );
+}
+
 /** Existing Secretaría/Super Admin configuration permissions, scoped to a
  * real school's group. Exclusive school lock serializes setup/removal with
  * grade writes and period transitions. Platform actor does not gain grade rights.

@@ -1,7 +1,8 @@
 "use client";
 /* eslint-disable @next/next/no-img-element */
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useKeyedQuery } from "@/hooks/useKeyedQuery";
 import { useAuth } from "@/hooks/useAuth";
 import { academicApi, type TeacherAssignment } from "@/lib/academicApi";
 import { materialsApi, type CreateStudyMaterialInput } from "@/lib/materialsApi";
@@ -12,13 +13,16 @@ import { MATERIALES_CREAR_STEPS } from "@/lib/docenteTour/subpageTourSteps";
 export default function CrearMaterialPage() {
   const { user } = useAuth();
   const { runHelpTour } = useDocenteTour();
-  const [assignments, setAssignments] = useState<TeacherAssignment[]>([]);
+  const teacherId = Number(user?.id) || 0;
+  const loadAssignments = useCallback((signal: AbortSignal) => academicApi.listTeacherAssignments(teacherId, signal), [teacherId]);
+  const query = useKeyedQuery(teacherId ? String(teacherId) : null, loadAssignments);
+  const assignments = useMemo<TeacherAssignment[]>(() => query.data ?? [], [query.data]);
+  const loadingAssignments = !teacherId || query.loading;
   const [form, setForm] = useState<Partial<CreateStudyMaterialInput>>({
     type: "LINK",
     visibility: "GROUP",
   });
   const [saving, setSaving] = useState(false);
-  const [loadingAssignments, setLoadingAssignments] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
   const [localImageDataUrl, setLocalImageDataUrl] = useState<string | null>(null);
@@ -37,20 +41,6 @@ export default function CrearMaterialPage() {
     return /(\.png|\.jpe?g|\.gif|\.webp|\.bmp)(\?.*)?(#.*)?$/i.test(value);
   };
 
-  useEffect(() => {
-    const idNum = Number(user?.id);
-    if (!idNum) {
-      setLoadingAssignments(false);
-      return;
-    }
-    setLoadingAssignments(true);
-    academicApi
-      .listTeacherAssignments(idNum)
-      .then(setAssignments)
-      .catch(() => setAssignments([]))
-      .finally(() => setLoadingAssignments(false));
-  }, [user]);
-
   const groupOptions = useMemo(() => {
     const seen = new Map<number, string>();
     for (const a of assignments) {
@@ -62,12 +52,14 @@ export default function CrearMaterialPage() {
   const subjectOptions = useMemo(() => {
     const seen = new Map<number, string>();
     for (const a of assignments) {
-      if (!seen.has(a.subject.id)) seen.set(a.subject.id, a.subject.nombre);
+      if (a.group.id === Number(form.groupId) && !seen.has(a.subject.id)) seen.set(a.subject.id, a.subject.nombre);
     }
     return Array.from(seen.entries()).map(([id, nombre]) => ({ id, nombre }));
-  }, [assignments]);
+  }, [assignments, form.groupId]);
 
-  const canSubmit = !!form.title && !!form.groupId && !!form.subjectId && !!form.type && !!form.visibility;
+  const canSubmit = !query.error && !loadingAssignments && !!form.title?.trim() &&
+    assignments.some((a) => a.group.id === Number(form.groupId) && a.subject.id === Number(form.subjectId)) &&
+    !!form.type && !!form.visibility;
   const inputClass = "mt-1 w-full border rounded-lg p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]";
   const selectedGroupLabel = groupOptions.find((g) => g.id === Number(form.groupId))?.label;
   const selectedSubjectLabel = subjectOptions.find((s) => s.id === Number(form.subjectId))?.nombre;
@@ -170,11 +162,16 @@ export default function CrearMaterialPage() {
       {error && <p className="text-sm text-rec-danger-text border border-rec-danger-border bg-rec-danger-bg rounded-lg px-3 py-2">{error}</p>}
       {ok && <p className="text-sm rounded-lg px-3 py-2" style={{ color: "var(--rec-primary-strong)", border: "1px solid var(--rec-soft)", background: "var(--rec-soft)" }}>{ok}</p>}
 
-      {!loadingAssignments && groupOptions.length === 0 ? (
+      {!query.error && !loadingAssignments && groupOptions.length === 0 ? (
         <p className="text-sm text-rec-text-muted">Secretaría todavía no te asignó un grupo y una materia. Sin eso no se puede publicar un material.</p>
       ) : null}
 
-      {loadingAssignments ? (
+      {query.error ? (
+        <div role="alert" className="space-y-2 rounded-lg border border-rec-danger-border p-4">
+          <p>No se pudieron cargar tus asignaciones. Vuelve a intentar antes de publicar.</p>
+          <button type="button" onClick={query.reload} className="min-h-11 rounded-lg border px-4">Reintentar asignaciones</button>
+        </div>
+      ) : loadingAssignments ? (
         <div className="space-y-4 animate-pulse" aria-label="Cargando formulario">
           <div className="rounded-xl border border-rec-border-default bg-rec-bg-elevated p-4 space-y-3">
             <div className="h-4 w-44 rounded bg-rec-bg-subtle" />
@@ -203,11 +200,12 @@ export default function CrearMaterialPage() {
           <h3 className="text-sm font-semibold text-rec-text-primary">Asignacion academica</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs text-rec-text-muted">Grupo</label>
+            <label htmlFor="material-group" className="block text-xs text-rec-text-muted">Grupo</label>
             <select
               className={inputClass}
-              value={String(form.groupId ?? "")}
-              onChange={(e) => setForm((prev) => ({ ...prev, groupId: Number(e.target.value) }))}
+              id="material-group"
+              value={String(form.groupId || "")}
+              onChange={(e) => setForm((prev) => ({ ...prev, groupId: Number(e.target.value) || undefined, subjectId: undefined }))}
             >
               <option value="">Seleccione grupo</option>
               {groupOptions.map((g) => (
@@ -216,11 +214,13 @@ export default function CrearMaterialPage() {
             </select>
           </div>
           <div>
-            <label className="block text-xs text-rec-text-muted">Materia</label>
+            <label htmlFor="material-subject" className="block text-xs text-rec-text-muted">Materia</label>
             <select
               className={inputClass}
-              value={String(form.subjectId ?? "")}
-              onChange={(e) => setForm((prev) => ({ ...prev, subjectId: Number(e.target.value) }))}
+              id="material-subject"
+              disabled={!form.groupId}
+              value={String(form.subjectId || "")}
+              onChange={(e) => setForm((prev) => ({ ...prev, subjectId: Number(e.target.value) || undefined }))}
             >
               <option value="">Seleccione materia</option>
               {subjectOptions.map((s) => (
@@ -235,8 +235,8 @@ export default function CrearMaterialPage() {
           <h3 className="text-sm font-semibold text-rec-text-primary">Contenido del material</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs text-rec-text-muted">Título</label>
-            <input className={inputClass} value={form.title ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))} />
+            <label htmlFor="material-title" className="block text-xs text-rec-text-muted">Título</label>
+            <input id="material-title" className={inputClass} value={form.title ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))} />
           </div>
           <div>
             <label className="block text-xs text-rec-text-muted">Tipo</label>
@@ -264,8 +264,8 @@ export default function CrearMaterialPage() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs text-rec-text-muted">URL del recurso</label>
-            <input className={inputClass} value={form.resourceUrl ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, resourceUrl: e.target.value }))} />
+            <label htmlFor="material-resource" className="block text-xs text-rec-text-muted">URL del recurso</label>
+            <input id="material-resource" className={inputClass} value={form.resourceUrl ?? ""} onChange={(e) => setForm((prev) => ({ ...prev, resourceUrl: e.target.value }))} />
             <p className="mt-1 text-[11px] text-rec-text-subtle">Puedes pegar enlace o subir archivo local justo abajo.</p>
           </div>
           <div>

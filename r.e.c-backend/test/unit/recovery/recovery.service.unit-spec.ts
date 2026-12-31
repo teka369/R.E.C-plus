@@ -1,6 +1,8 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { RecoveryService } from '../../../src/recovery/recovery.service';
 import { UserRole } from '../../../src/users/dto/user-role.enum';
+import { AuditContextService } from '../../../src/common/audit-context.service';
+import * as academicLocks from '../../../src/common/academic-offering-write';
 import { Actor } from '../../../src/common/tenant';
 
 jest.mock('node:fs', () => {
@@ -25,6 +27,10 @@ describe('RecoveryService (unit)', () => {
     academicPeriod: { findFirst: jest.fn() },
     user: { findFirst: jest.fn() },
     $queryRaw: jest.fn(),
+    $transaction: jest.fn(),
+    auditLog: { create: jest.fn() },
+    notification: { create: jest.fn() },
+    pushToken: { findMany: jest.fn() },
     group: { findFirst: jest.fn() },
     teacherAssignment: { findFirst: jest.fn() },
     studentGroup: { findFirst: jest.fn() },
@@ -84,6 +90,12 @@ describe('RecoveryService (unit)', () => {
     groupId: 10,
     subjectId: 3,
     status: 'PENDING',
+    type: 'RECOVERY',
+    requestedAt: new Date('2026-01-01T00:00:00Z'),
+    respondedAt: null,
+    dueDate: null,
+    teacherComment: null,
+    finalScore: null,
     deletedAt: null,
     student: {
       institutionId: 1,
@@ -113,8 +125,21 @@ describe('RecoveryService (unit)', () => {
     prisma.$queryRaw.mockResolvedValue([]);
     prisma.studentGroup.findFirst.mockResolvedValue({ id: 1, groupId: 10 });
     prisma.recoveryRequest.findUnique.mockResolvedValue(mockRequest);
-    service = new RecoveryService(prisma as never);
+    prisma.$transaction.mockImplementation(
+      (operation: (tx: typeof prisma) => Promise<unknown>) => operation(prisma),
+    );
+    jest
+      .spyOn(academicLocks, 'lockAcademicRecoveryActor')
+      .mockResolvedValue({ school: 1, users: [] });
+    service = new RecoveryService(
+      prisma as never,
+      { emitToUser: jest.fn() } as never,
+      { sendToTokens: jest.fn() } as never,
+      new AuditContextService(),
+    );
   });
+
+  afterEach(() => jest.restoreAllMocks());
 
   // Helper: simular periodo de recuperación activo
   function setupRecoveryPeriodActive() {
@@ -122,9 +147,11 @@ describe('RecoveryService (unit)', () => {
     const now = new Date();
     const future = new Date(now.getTime() + 86400000);
     const past = new Date(now.getTime() - 86400000);
-    prisma.$queryRaw.mockResolvedValue([
-      { id: 1, startAt: past, endAt: future },
-    ]);
+    prisma.$queryRaw.mockImplementation((parts: TemplateStringsArray) =>
+      parts.join('').includes('FOR NO KEY UPDATE OF r')
+        ? [{ id: 1 }]
+        : [{ id: 1, startAt: past, endAt: future }],
+    );
   }
 
   function setupRecoveryPeriodInactive() {
@@ -150,8 +177,7 @@ describe('RecoveryService (unit)', () => {
         teacherId: 5,
       });
       prisma.recoveryRequest.create.mockResolvedValue({
-        id: 1,
-        studentId: 30,
+        ...mockRequest,
         type: 'ACADEMIC',
       });
 
@@ -279,6 +305,22 @@ describe('RecoveryService (unit)', () => {
       } as never);
 
       expect(result.status).toBe('APPROVED');
+    });
+
+    it('does not notify when transactional audit rejects the status change', async () => {
+      setupRecoveryPeriodActive();
+      prisma.recoveryRequest.update.mockResolvedValue({
+        ...mockRequest,
+        status: 'APPROVED',
+      });
+      prisma.auditLog.create.mockRejectedValue(new Error('Audit unavailable'));
+      await expect(
+        service.updateRequestStatus(profesor, 1, {
+          status: 'APPROVED',
+        } as never),
+      ).rejects.toThrow('Audit unavailable');
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.notification.create).not.toHaveBeenCalled();
     });
 
     it('rechaza COMPLETED sin finalScore', async () => {
@@ -469,17 +511,28 @@ describe('RecoveryService (unit)', () => {
     it('secretaria puede eliminar cualquier solicitud', async () => {
       setupRecoveryPeriodActive();
       prisma.recoveryRequest.findUnique.mockResolvedValue(mockRequest);
-      prisma.recoveryRequest.delete.mockResolvedValue({});
+      prisma.recoveryRequest.update.mockResolvedValue({
+        ...mockRequest,
+        deletedAt: new Date(),
+      });
 
       const result = await service.deleteRequest(secretaria, 1);
 
       expect(result.deleted).toBe(true);
+      expect(prisma.recoveryRequest.delete).not.toHaveBeenCalled();
+      expect(prisma.recoveryRequest.update).toHaveBeenCalledWith({
+        where: { id: 1, deletedAt: null },
+        data: { deletedAt: expect.any(Date) },
+      });
     });
 
     it('estudiante solo puede eliminar solicitudes PENDING', async () => {
       setupRecoveryPeriodActive();
       prisma.recoveryRequest.findUnique.mockResolvedValue(mockRequest);
-      prisma.recoveryRequest.delete.mockResolvedValue({});
+      prisma.recoveryRequest.update.mockResolvedValue({
+        ...mockRequest,
+        deletedAt: new Date(),
+      });
 
       const result = await service.deleteRequest(estudiante, 1);
 

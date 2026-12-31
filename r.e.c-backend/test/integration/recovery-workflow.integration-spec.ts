@@ -4,6 +4,9 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import * as bcrypt from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
+import { lockInstitution } from '../../src/common/institution-lock';
+import { lockUserSecurity } from '../../src/auth/user-security-lock';
 import { AppModule } from '../../src/app.module';
 import { prismaTestClient as prisma } from '../helpers/prisma-test-client';
 
@@ -171,6 +174,258 @@ describe('Recovery workflow and academic scope', () => {
       token,
     };
   }
+
+  // Pause a competing transaction after its change, before commit. The
+  // request must wait for the relevant lock, then authorize fresh state.
+  async function race<T>(
+    change: (tx: Prisma.TransactionClient) => Promise<unknown>,
+    operation: () => PromiseLike<T>,
+  ) {
+    let ready!: () => void;
+    let release!: () => void;
+    const acquired = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const writer = prisma.$transaction(
+      async (tx) => {
+        await change(tx);
+        ready();
+        await gate;
+      },
+      { timeout: 12_000 },
+    );
+    await Promise.race([acquired, writer]);
+    const pending = Promise.resolve(operation());
+    try {
+      await Promise.race([
+        pending,
+        new Promise((resolve) => setTimeout(resolve, 750)),
+      ]);
+    } finally {
+      release();
+      await writer;
+    }
+    return pending;
+  }
+
+  it('P0 race create must wait for formal window closure with no request or notification', async () => {
+    const f = await fixture();
+    const auth = await f.token(f.student.email);
+    const response = await race(
+      async (tx) => {
+        await lockInstitution(tx, f.institutionId);
+        await tx.recoveryConfig.update({
+          where: { academicPeriodId: f.period.id },
+          data: { startAt: date(-2), endAt: date(-1) },
+        });
+      },
+      () =>
+        request(app.getHttpServer())
+          .post('/recovery/requests')
+          .set('Authorization', auth)
+          .send({
+            subjectId: f.subject.id,
+            type: 'RECOVERY',
+            reason: 'Carrera de cierre',
+          }),
+    );
+    expect(response.status).toBe(400);
+    expect(
+      await prisma.recoveryRequest.count({
+        where: { studentId: f.student.id },
+      }),
+    ).toBe(0);
+    expect(
+      await prisma.notification.count({ where: { userId: f.teacher.id } }),
+    ).toBe(0);
+  });
+
+  it('P0 race status must wait for concurrent enrollment withdrawal, preserving pending history', async () => {
+    const f = await fixture();
+    const parent = await f.create();
+    const auth = await f.token(f.teacher.email);
+    const response = await race(
+      async (tx) => {
+        await lockUserSecurity(tx, [f.secretary.id, f.student.id]);
+        await lockInstitution(tx, f.institutionId, 'shared');
+        await tx.studentGroup.update({
+          where: { id: f.active.id },
+          data: { status: 'WITHDRAWN', endedAt: date(0) },
+        });
+      },
+      () =>
+        request(app.getHttpServer())
+          .patch(`/recovery/requests/${parent.id}/status`)
+          .set('Authorization', auth)
+          .send({ status: 'APPROVED' }),
+    );
+    expect(response.status).toBe(403);
+    expect(
+      await prisma.recoveryRequest.findUnique({ where: { id: parent.id } }),
+    ).toMatchObject({ status: 'PENDING', deletedAt: null });
+    expect(
+      await prisma.notification.count({ where: { userId: f.student.id } }),
+    ).toBe(0);
+  });
+
+  it('P0 race student cancellation must not erase a concurrently approved request', async () => {
+    const f = await fixture();
+    const parent = await f.create();
+    const auth = await f.token(f.student.email);
+    const response = await race(
+      async (tx) => {
+        await tx.recoveryRequest.update({
+          where: { id: parent.id },
+          data: { status: 'APPROVED' },
+        });
+      },
+      () =>
+        request(app.getHttpServer())
+          .delete(`/recovery/requests/${parent.id}`)
+          .set('Authorization', auth),
+    );
+    expect(response.status).toBe(403);
+    expect(
+      await prisma.recoveryRequest.findUnique({ where: { id: parent.id } }),
+    ).toMatchObject({ status: 'APPROVED', deletedAt: null });
+    expect(
+      await prisma.notification.count({ where: { userId: f.teacher.id } }),
+    ).toBe(0);
+  });
+
+  it('P0 race message must wait for concurrently retired curriculum, without persisting or notifying', async () => {
+    const f = await fixture();
+    const parent = await f.create();
+    const auth = await f.token(f.teacher.email);
+    const response = await race(
+      async (tx) => {
+        await lockInstitution(tx, f.institutionId);
+        await tx.groupSubject.updateMany({
+          where: { groupId: f.group.id, subjectId: f.subject.id },
+          data: { isActive: false },
+        });
+      },
+      () =>
+        request(app.getHttpServer())
+          .post(`/recovery/requests/${parent.id}/messages`)
+          .set('Authorization', auth)
+          .send({ body: 'No debe persistir' }),
+    );
+    expect(response.status).toBe(403);
+    expect(
+      await prisma.recoveryMessage.count({ where: { requestId: parent.id } }),
+    ).toBe(0);
+    expect(
+      await prisma.notification.count({ where: { userId: f.student.id } }),
+    ).toBe(0);
+  });
+
+  it('P0 race create must wait behind a direct subject archive', async () => {
+    const f = await fixture();
+    const auth = await f.token(f.student.email);
+    const response = await race(
+      async (tx) => {
+        await tx.subject.update({
+          where: { id: f.subject.id },
+          data: { deletedAt: date(0) },
+        });
+      },
+      () =>
+        request(app.getHttpServer())
+          .post('/recovery/requests')
+          .set('Authorization', auth)
+          .send({
+            subjectId: f.subject.id,
+            type: 'RECOVERY',
+            reason: 'Materia archivada',
+          }),
+    );
+    expect(response.status).toBe(400);
+    expect(
+      await prisma.recoveryRequest.count({
+        where: { studentId: f.student.id },
+      }),
+    ).toBe(0);
+  });
+
+  it('P0 lifecycle writes commit one audit per mutation and preserve child history on soft deletion', async () => {
+    const f = await fixture();
+    const [student, teacher, secretary] = await Promise.all([
+      f.token(f.student.email),
+      f.token(f.teacher.email),
+      f.token(f.secretary.email),
+    ]);
+    const created = await request(app.getHttpServer())
+      .post('/recovery/requests')
+      .set('Authorization', student)
+      .send({
+        subjectId: f.subject.id,
+        type: 'RECOVERY',
+        reason: 'Motivo privado del alumno',
+      });
+    expect(created.status).toBe(201);
+    const id = Number(created.body.id);
+    const status = await request(app.getHttpServer())
+      .patch(`/recovery/requests/${id}/status`)
+      .set('Authorization', teacher)
+      .send({ status: 'APPROVED', teacherComment: 'Comentario privado' });
+    expect(status.status).toBe(200);
+    const msg = await request(app.getHttpServer())
+      .post(`/recovery/requests/${id}/messages`)
+      .set('Authorization', student)
+      .send({ body: 'Gracias' });
+    expect(msg.status).toBe(201);
+    const cancel = await request(app.getHttpServer())
+      .delete(`/recovery/requests/${id}`)
+      .set('Authorization', student);
+    expect(cancel.status).toBe(403);
+    const removal = await request(app.getHttpServer())
+      .delete(`/recovery/requests/${id}`)
+      .set('Authorization', secretary);
+    expect(removal.status).toBe(200);
+    const row = await prisma.recoveryRequest.findUnique({ where: { id } });
+    expect(row).toMatchObject({
+      id,
+      status: 'APPROVED',
+      deletedAt: expect.any(Date),
+    });
+    expect(
+      await prisma.recoveryMessage.count({ where: { requestId: id } }),
+    ).toBe(1);
+    const audit = await prisma.auditLog.findMany({
+      where: {
+        institutionId: f.institutionId,
+        tableName: 'RecoveryRequest',
+        recordId: String(id),
+      },
+      orderBy: { id: 'asc' },
+    });
+    expect(audit.map((a) => [a.action, a.userId])).toEqual([
+      ['CREATE', f.student.id],
+      ['UPDATE', f.teacher.id],
+      ['DELETE', f.secretary.id],
+    ]);
+    expect(audit[1].oldValues).toMatchObject({ status: 'PENDING' });
+    expect(audit[1].newValues).toMatchObject({
+      status: 'APPROVED',
+      hasTeacherComment: true,
+    });
+    expect(audit[2].newValues).toMatchObject({
+      deletedAt: row!.deletedAt!.toISOString(),
+    });
+    expect(JSON.stringify(audit)).not.toContain('Motivo privado');
+    expect(JSON.stringify(audit)).not.toContain('Comentario privado');
+    expect(
+      (
+        await request(app.getHttpServer())
+          .get(`/recovery/requests/${id}/messages`)
+          .set('Authorization', student)
+      ).status,
+    ).toBe(404);
+  });
 
   it('P0 creates formal requests only from active current enrollment; rejects withdrawn and ended enrollments', async () => {
     const f = await fixture();

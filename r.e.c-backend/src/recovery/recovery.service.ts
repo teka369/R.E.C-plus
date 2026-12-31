@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -12,6 +13,7 @@ import { UserRole } from '../users/dto/user-role.enum';
 import {
   Prisma,
   RecoveryActivityStatus,
+  RecoveryRequest,
   RecoveryRequestStatus,
 } from '@prisma/client';
 import { promises as fs } from 'node:fs';
@@ -32,6 +34,8 @@ import {
 } from '../common/dto/pagination.dto';
 
 import { Actor } from '../common/tenant';
+import { lockAcademicRecoveryActor } from '../common/academic-offering-write';
+import { AuditContextService } from '../common/audit-context.service';
 import { activeRecoveryWindow } from '../common/recovery-window';
 import { RECOVERY_ATTACHMENT_MIME_TYPES } from '../common/utils/recovery-download';
 import { currentEnrollment } from '../common/current-enrollment';
@@ -61,6 +65,7 @@ export class RecoveryService extends TenantScopedService {
     @Inject(forwardRef(() => AppGatewayService))
     private readonly appGatewayService: AppGatewayService,
     private readonly firebaseAdmin: FirebaseAdminService,
+    private readonly auditContext: AuditContextService,
   ) {
     super();
   }
@@ -105,9 +110,12 @@ export class RecoveryService extends TenantScopedService {
     }
   }
 
-  private async getOpenRecoveryPeriodId(actor: Actor) {
+  private async getOpenRecoveryPeriodId(
+    actor: Actor,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
     const window = await activeRecoveryWindow(
-      this.prisma,
+      db,
       this.getActorInstitutionId(actor),
     );
     return window?.startAt &&
@@ -117,11 +125,14 @@ export class RecoveryService extends TenantScopedService {
       : null;
   }
 
-  private async ensureRecoveryPeriodActive(actor: Actor) {
+  private async ensureRecoveryPeriodActive(
+    actor: Actor,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
     // Secretaría can resolve historical institutional cases. Platform
     // administrators never take part in individual academic recovery.
     if (actor.role === UserRole.SECRETARIA) return null;
-    const active = await this.getOpenRecoveryPeriodId(actor);
+    const active = await this.getOpenRecoveryPeriodId(actor, db);
     if (!active) {
       throw new BadRequestException('El periodo de recuperación está inactivo');
     }
@@ -163,9 +174,12 @@ export class RecoveryService extends TenantScopedService {
     throw new ForbiddenException('No autorizado para este grupo');
   }
 
-  private async getRequestOrThrow(id: number) {
-    const request = await this.prisma.recoveryRequest.findUnique({
-      where: { id },
+  private async getRequestOrThrow(
+    id: number,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
+    const request = await db.recoveryRequest.findUnique({
+      where: { id, deletedAt: null },
       select: {
         ...recoveryAccessSelect,
         id: true,
@@ -173,6 +187,11 @@ export class RecoveryService extends TenantScopedService {
         subjectId: true,
         status: true,
         respondedAt: true,
+        requestedAt: true,
+        dueDate: true,
+        finalScore: true,
+        teacherComment: true,
+        type: true,
       },
     });
     if (!request) throw new NotFoundException('Solicitud no encontrada');
@@ -225,14 +244,15 @@ export class RecoveryService extends TenantScopedService {
     actor: Actor,
     requestId: number,
     operationalPeriodId?: number | null,
+    db: Prisma.TransactionClient = this.prisma,
   ) {
     this.getActorInstitutionId(actor);
-    const request = await this.getRequestOrThrow(requestId);
+    const request = await this.getRequestOrThrow(requestId, db);
     if (!canReadRecoveryRequest(actor, request))
       throw new ForbiddenException('No autorizado para esta solicitud');
     if (operationalPeriodId != null && actor.role !== UserRole.SECRETARIA) {
       const current = await currentRecoveryRequestIds(
-        this.prisma,
+        db,
         this.getActorInstitutionId(actor),
         [request.id],
         operationalPeriodId,
@@ -243,6 +263,126 @@ export class RecoveryService extends TenantScopedService {
         );
     }
     return request;
+  }
+
+  private async lockRecoverySubject(
+    tx: Prisma.TransactionClient,
+    school: number,
+    subjectId: number,
+  ) {
+    const rows = await tx.$queryRaw<{ id: number }[]>`
+      SELECT id FROM "Subject" WHERE id=${subjectId}
+        AND "institutionId"=${school} AND "deletedAt" IS NULL FOR SHARE`;
+    return rows.length > 0;
+  }
+
+  // Lock the same participant rows as enrollment/identity writers, then the
+  // institution, then the request. The first read is only for lock IDs, not
+  // authorization to mutate. Never lock a request belonging to another school.
+  private async withRequestWrite<T>(
+    actor: Actor,
+    id: number,
+    operation: (
+      tx: Prisma.TransactionClient,
+      row: Awaited<ReturnType<RecoveryService['getRequestOrThrow']>>,
+    ) => Promise<T>,
+  ) {
+    const candidate = await this.ensureRequestAccess(actor, id);
+    const school = this.getActorInstitutionId(actor);
+    return this.prisma.$transaction(
+      async (tx) => {
+        await lockAcademicRecoveryActor(tx, actor, [
+          candidate.studentId,
+          candidate.teacherId,
+        ]);
+        if (
+          actor.role !== UserRole.SECRETARIA &&
+          !(await this.lockRecoverySubject(tx, school, candidate.subjectId))
+        )
+          throw new ForbiddenException('La materia ya no está vigente');
+        const locked = await tx.$queryRaw<{ id: number }[]>`
+        SELECT r.id FROM "RecoveryRequest" r JOIN "Group" g ON g.id=r."groupId"
+        WHERE r.id=${id} AND r."deletedAt" IS NULL AND g."institutionId"=${school}
+          AND r."studentId"=${candidate.studentId} AND r."teacherId"=${candidate.teacherId}
+          AND r."groupId"=${candidate.groupId} AND r."subjectId"=${candidate.subjectId}
+        FOR NO KEY UPDATE OF r`;
+        if (!locked.length) {
+          // Preserve not-found semantics for a concurrently cancelled case.
+          await this.ensureRequestAccess(actor, id, undefined, tx);
+          throw new ConflictException(
+            'La solicitud cambió; actualiza y vuelve a intentar',
+          );
+        }
+        const activePeriodId = await this.ensureRecoveryPeriodActive(actor, tx);
+        const row = await this.ensureRequestAccess(
+          actor,
+          id,
+          activePeriodId,
+          tx,
+        );
+        return operation(tx, row);
+      },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+        timeout: 15000,
+      },
+    );
+  }
+
+  private async auditRequest(
+    tx: Prisma.TransactionClient,
+    actor: Actor,
+    before: Pick<
+      RecoveryRequest,
+      | 'id'
+      | 'studentId'
+      | 'teacherId'
+      | 'groupId'
+      | 'subjectId'
+      | 'type'
+      | 'status'
+      | 'requestedAt'
+      | 'respondedAt'
+      | 'dueDate'
+      | 'finalScore'
+      | 'teacherComment'
+      | 'deletedAt'
+    > | null,
+    after: RecoveryRequest,
+    action: 'CREATE' | 'UPDATE' | 'DELETE',
+  ) {
+    // Trace all lifecycle/grade metadata without duplicating sensitive student
+    // reasons or teacher free text in a platform-level audit record.
+    const snapshot = (
+      r: NonNullable<typeof before>,
+    ): Prisma.InputJsonObject => ({
+      studentId: r.studentId,
+      teacherId: r.teacherId,
+      groupId: r.groupId,
+      subjectId: r.subjectId,
+      type: r.type,
+      status: r.status,
+      requestedAt: r.requestedAt.toISOString(),
+      respondedAt: r.respondedAt?.toISOString() ?? null,
+      dueDate: r.dueDate?.toISOString() ?? null,
+      finalScore: r.finalScore,
+      hasTeacherComment: Boolean(r.teacherComment),
+      deletedAt: r.deletedAt?.toISOString() ?? null,
+    });
+    const metadata = this.auditContext.get();
+    await tx.auditLog.create({
+      data: {
+        userId: actor.userId,
+        institutionId: this.getActorInstitutionId(actor),
+        tableName: 'RecoveryRequest',
+        recordId: String(after.id),
+        action,
+        oldValues: before ? snapshot(before) : Prisma.DbNull,
+        newValues: snapshot(after),
+        ipAddress: metadata?.ipAddress ?? null,
+        userAgent: metadata?.userAgent ?? null,
+      },
+    });
   }
 
   async assertRequestAccess(actor: Actor, requestId: number) {
@@ -283,70 +423,86 @@ export class RecoveryService extends TenantScopedService {
       throw new ForbiddenException('Solo estudiantes pueden crear solicitudes');
     }
 
-    const academicPeriodId = await this.getOpenRecoveryPeriodId(actor);
-    if (academicPeriodId === null) {
-      throw new BadRequestException('El periodo de recuperación está inactivo');
-    }
-
     const school = this.getActorInstitutionId(actor);
-    const studentGroup = await this.prisma.studentGroup.findFirst({
-      where: {
-        ...this.recoveryEnrollmentWhere(
-          school,
-          academicPeriodId,
-          dto.subjectId,
-        ),
-        studentId: actor.userId,
-      },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      select: { groupId: true },
-    });
+    const created = await this.prisma.$transaction(
+      async (tx) => {
+        await lockAcademicRecoveryActor(tx, actor);
+        const academicPeriodId = await this.getOpenRecoveryPeriodId(actor, tx);
+        if (academicPeriodId === null) {
+          throw new BadRequestException(
+            'El periodo de recuperación está inactivo',
+          );
+        }
 
-    if (!studentGroup) {
-      throw new BadRequestException(
-        'El estudiante no tiene la materia asociada a ningún grupo',
-      );
-    }
+        if (!(await this.lockRecoverySubject(tx, school, dto.subjectId)))
+          throw new BadRequestException('La materia no está disponible');
+        const studentGroup = await tx.studentGroup.findFirst({
+          where: {
+            ...this.recoveryEnrollmentWhere(
+              school,
+              academicPeriodId,
+              dto.subjectId,
+            ),
+            studentId: actor.userId,
+          },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+          select: { groupId: true },
+        });
 
-    const assignment = await this.prisma.teacherAssignment.findFirst({
-      where: {
-        groupId: studentGroup.groupId,
-        subjectId: dto.subjectId,
-        group: { institutionId: school, grade: { institutionId: school } },
-        subject: { institutionId: school, deletedAt: null },
-        teacher: {
-          institutionId: school,
-          role: UserRole.PROFESOR,
-          deletedAt: null,
-        },
-      },
-      orderBy: { id: 'asc' },
-      select: { teacherId: true },
-    });
+        if (!studentGroup) {
+          throw new BadRequestException(
+            'El estudiante no tiene la materia asociada a ningún grupo',
+          );
+        }
 
-    if (!assignment) {
-      throw new BadRequestException(
-        'No hay profesor asignado a la materia en el grupo',
-      );
-    }
+        const assignment = await tx.teacherAssignment.findFirst({
+          where: {
+            groupId: studentGroup.groupId,
+            subjectId: dto.subjectId,
+            group: { institutionId: school, grade: { institutionId: school } },
+            subject: { institutionId: school, deletedAt: null },
+            teacher: {
+              institutionId: school,
+              role: UserRole.PROFESOR,
+              deletedAt: null,
+            },
+          },
+          orderBy: { id: 'asc' },
+          select: { teacherId: true },
+        });
 
-    const created = await this.prisma.recoveryRequest.create({
-      data: {
-        studentId: actor.userId,
-        teacherId: assignment.teacherId,
-        groupId: studentGroup.groupId,
-        subjectId: dto.subjectId,
-        type: dto.type,
-        reason: dto.reason,
+        if (!assignment) {
+          throw new BadRequestException(
+            'No hay profesor asignado a la materia en el grupo',
+          );
+        }
+
+        const created = await tx.recoveryRequest.create({
+          data: {
+            studentId: actor.userId,
+            teacherId: assignment.teacherId,
+            groupId: studentGroup.groupId,
+            subjectId: dto.subjectId,
+            type: dto.type,
+            reason: dto.reason,
+          },
+          include: {
+            subject: { select: { id: true, nombre: true } },
+            group: { select: { id: true, nombre: true } },
+          },
+        });
+
+        await this.auditRequest(tx, actor, null, created, 'CREATE');
+        return created;
       },
-      include: {
-        subject: { select: { id: true, nombre: true } },
-        group: { select: { id: true, nombre: true } },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+        timeout: 15000,
       },
-    });
+    );
 
     await this.notify(
-      assignment.teacherId,
+      created.teacherId,
       school,
       '🩺 Nueva solicitud de recuperación',
       `Un estudiante solicitó recuperación en ${dto.subjectId ? 'la materia asignada' : 'tu grupo'}.`,
@@ -475,19 +631,6 @@ export class RecoveryService extends TenantScopedService {
     id: number,
     dto: UpdateRecoveryRequestStatusDto,
   ) {
-    const activePeriodId = await this.ensureRecoveryPeriodActive(actor);
-
-    const request = await this.ensureRequestAccess(actor, id, activePeriodId);
-
-    if (
-      actor.role === UserRole.PROFESOR &&
-      request.teacherId !== actor.userId
-    ) {
-      throw new ForbiddenException(
-        'Solo el profesor asignado puede responder la solicitud',
-      );
-    }
-
     if (
       actor.role !== UserRole.PROFESOR &&
       actor.role !== UserRole.SECRETARIA
@@ -504,21 +647,30 @@ export class RecoveryService extends TenantScopedService {
       );
     }
 
-    const updated = await this.prisma.recoveryRequest.update({
-      where: { id },
-      data: {
-        status: dto.status,
-        teacherComment: dto.teacherComment,
-        dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
-        finalScore: dto.finalScore,
-        respondedAt:
-          dto.status === RecoveryRequestStatus.APPROVED ||
-          dto.status === RecoveryRequestStatus.REJECTED ||
-          dto.status === RecoveryRequestStatus.COMPLETED
-            ? new Date()
-            : request.respondedAt,
+    const updated = await this.withRequestWrite(
+      actor,
+      id,
+      async (tx, request) => {
+        const updated = await tx.recoveryRequest.update({
+          where: { id, deletedAt: null },
+          data: {
+            status: dto.status,
+            teacherComment: dto.teacherComment,
+            dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
+            finalScore: dto.finalScore,
+            respondedAt:
+              dto.status === RecoveryRequestStatus.APPROVED ||
+              dto.status === RecoveryRequestStatus.REJECTED ||
+              dto.status === RecoveryRequestStatus.COMPLETED
+                ? new Date()
+                : request.respondedAt,
+          },
+        });
+
+        await this.auditRequest(tx, actor, request, updated, 'UPDATE');
+        return updated;
       },
-    });
+    );
 
     const statusMessages: Record<string, { title: string; body: string }> = {
       APPROVED: {
@@ -541,7 +693,7 @@ export class RecoveryService extends TenantScopedService {
     const msg = statusMessages[dto.status];
     if (msg) {
       await this.notify(
-        request.studentId,
+        updated.studentId,
         this.getActorInstitutionId(actor),
         msg.title,
         msg.body,
@@ -700,40 +852,38 @@ export class RecoveryService extends TenantScopedService {
   }
 
   async deleteRequest(actor: Actor, id: number) {
-    const activePeriodId = await this.ensureRecoveryPeriodActive(actor);
+    const request = await this.withRequestWrite(actor, id, async (tx, row) => {
+      if (
+        actor.role !== UserRole.SECRETARIA &&
+        !(actor.role === UserRole.PROFESOR && row.teacherId === actor.userId) &&
+        !(
+          actor.role === UserRole.ESTUDIANTE &&
+          row.studentId === actor.userId &&
+          row.status === RecoveryRequestStatus.PENDING
+        )
+      )
+        throw new ForbiddenException(
+          'No autorizado para eliminar esta solicitud',
+        );
 
-    const request = await this.ensureRequestAccess(actor, id, activePeriodId);
-
-    if (actor.role === UserRole.SECRETARIA) {
-      await this.prisma.recoveryRequest.delete({ where: { id } });
-      return { id, deleted: true };
-    }
-
-    if (
-      actor.role === UserRole.PROFESOR &&
-      request.teacherId === actor.userId
-    ) {
-      await this.prisma.recoveryRequest.delete({ where: { id } });
-      return { id, deleted: true };
-    }
-
-    if (
-      actor.role === UserRole.ESTUDIANTE &&
-      request.studentId === actor.userId &&
-      request.status === RecoveryRequestStatus.PENDING
-    ) {
+      // Transactions bypass the service's soft-delete/audit interceptors.
+      const archived = await tx.recoveryRequest.update({
+        where: { id, deletedAt: null },
+        data: { deletedAt: new Date() },
+      });
+      await this.auditRequest(tx, actor, row, archived, 'DELETE');
+      return archived;
+    });
+    if (actor.role === UserRole.ESTUDIANTE) {
       await this.notify(
         request.teacherId,
         this.getActorInstitutionId(actor),
         '🗑️ Solicitud cancelada',
-        `Un estudiante canceló su solicitud de recuperación.`,
+        'Un estudiante canceló su solicitud de recuperación.',
         'GENERAL',
       );
-      await this.prisma.recoveryRequest.delete({ where: { id } });
-      return { id, deleted: true };
     }
-
-    throw new ForbiddenException('No autorizado para eliminar esta solicitud');
+    return { id, deleted: true };
   }
 
   async deleteActivity(actor: Actor, id: number) {
@@ -914,29 +1064,25 @@ export class RecoveryService extends TenantScopedService {
         'Escribe un mensaje de 1 a 2000 caracteres',
       );
     const body = dto.body.trim();
-    const activePeriodId = await this.ensureRecoveryPeriodActive(actor);
-
-    const req = await this.ensureRequestAccess(
+    const { message, recipientId } = await this.withRequestWrite(
       actor,
       requestId,
-      activePeriodId,
+      async (tx, req) => {
+        const saved = await tx.recoveryMessage.create({
+          data: { requestId, authorId: actor.userId, body },
+          include: {
+            author: {
+              select: { id: true, nombres: true, apellidos: true, role: true },
+            },
+          },
+        });
+        return {
+          message: saved,
+          recipientId:
+            actor.userId === req.studentId ? req.teacherId : req.studentId,
+        };
+      },
     );
-
-    const message = await this.prisma.recoveryMessage.create({
-      data: {
-        requestId,
-        authorId: actor.userId,
-        body,
-      },
-      include: {
-        author: {
-          select: { id: true, nombres: true, apellidos: true, role: true },
-        },
-      },
-    });
-
-    const recipientId =
-      actor.userId === req.studentId ? req.teacherId : req.studentId;
     // Keep private academic conversation content out of push notifications.
     const bodyShort = 'Tienes un mensaje nuevo. Abre REC para consultarlo.';
     await this.notify(

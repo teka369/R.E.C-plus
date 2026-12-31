@@ -223,8 +223,8 @@ export const academicApi = {
     return res.data;
   },
 
-  async getGradingPolicy(): Promise<GradingPolicyResponse> {
-    const res = await api.get<GradingPolicyResponse>("/academic/grading-policy");
+  async getGradingPolicy(signal?: AbortSignal): Promise<GradingPolicyResponse> {
+    const res = await api.get<GradingPolicyResponse>("/academic/grading-policy", { signal });
     return res.data;
   },
 

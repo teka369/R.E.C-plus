@@ -1,8 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import { FiList, FiPieChart } from "react-icons/fi";
 import Button from "@/components/ui/Button";
+import { useAuth } from "@/hooks/useAuth";
+import { useKeyedQuery } from "@/hooks/useKeyedQuery";
 import { academicApi } from "@/lib/academicApi";
 
 const CAT_KEYS = [
@@ -30,37 +32,42 @@ const DEFAULT_WEIGHTS: Record<(typeof CAT_KEYS)[number], number> = {
 };
 
 export default function GradingPolicyConfig() {
-  const [loading, setLoading] = useState(true);
+  const { user } = useAuth();
+  const load = useCallback((signal: AbortSignal) => academicApi.getGradingPolicy(signal), []);
+  const policy = useKeyedQuery(user?.id ? String(user.id) : null, load);
+  return (
+    <div className="sec-card border border-rec-border-default bg-rec-bg-elevated p-5 space-y-5">
+      <div>
+        <h3 className="text-lg font-semibold text-rec-text-primary">Modelo de Calificación</h3>
+        <p className="mt-1 text-sm text-rec-text-muted">
+          Define si el colegio usa notas por evaluaciones con pesos libres o por competencias.
+        </p>
+      </div>
+      {policy.error ? (
+        <div role="alert" className="space-y-3">
+          <p className="text-sm text-rec-danger-text">No se pudo cargar la política de calificación. No puedes editarla hasta recuperar la configuración actual.</p>
+          <Button type="button" onClick={policy.reload}>Reintentar política</Button>
+        </div>
+      ) : policy.data ? (
+        <GradingPolicyEditor key={String(user?.id)} policy={policy.data} />
+      ) : <p role="status" className="text-sm text-rec-text-muted">Cargando…</p>}
+    </div>
+  );
+}
+
+function GradingPolicyEditor({policy}: {policy: Awaited<ReturnType<typeof academicApi.getGradingPolicy>>}) {
+  const initialMode = policy.gradingMode === "COMPETENCY" ? "COMPETENCY" : "SIMPLE";
   const [saving, setSaving] = useState(false);
-  const [gradingMode, setGradingMode] = useState<"SIMPLE" | "COMPETENCY">("SIMPLE");
-  const [weights, setWeights] = useState<Record<(typeof CAT_KEYS)[number], number>>({
-    ...DEFAULT_WEIGHTS,
+  const [gradingMode, setGradingMode] = useState<"SIMPLE" | "COMPETENCY">(initialMode);
+  const [persistedMode, setPersistedMode] = useState<"SIMPLE" | "COMPETENCY">(initialMode);
+  const [weights, setWeights] = useState<Record<(typeof CAT_KEYS)[number], number>>(() => {
+    const w = { ...DEFAULT_WEIGHTS };
+    for (const k of CAT_KEYS) {
+      if (typeof policy.competencyWeights?.[k] === "number") w[k] = policy.competencyWeights[k];
+    }
+    return w;
   });
   const [flash, setFlash] = useState<{ tone: "ok" | "error"; message: string } | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setFlash(null);
-    try {
-      const data = await academicApi.getGradingPolicy();
-      setGradingMode(data.gradingMode === "COMPETENCY" ? "COMPETENCY" : "SIMPLE");
-      const w = { ...DEFAULT_WEIGHTS };
-      for (const k of CAT_KEYS) {
-        if (typeof data.competencyWeights?.[k] === "number") {
-          w[k] = data.competencyWeights[k];
-        }
-      }
-      setWeights(w);
-    } catch {
-      setFlash({ tone: "error", message: "No se pudo cargar la política de calificación." });
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   const total = useMemo(
     () => CAT_KEYS.reduce((s, k) => s + (weights[k] ?? 0), 0),
@@ -101,6 +108,7 @@ export default function GradingPolicyConfig() {
             }
           : {}),
       });
+      setPersistedMode(gradingMode);
       setFlash({ tone: "ok", message: "Configuración guardada correctamente." });
     } catch (e: unknown) {
       const msg =
@@ -117,17 +125,10 @@ export default function GradingPolicyConfig() {
   }
 
   const saveDisabled =
-    saving || (gradingMode === "COMPETENCY" && !sumOk) || loading;
+    saving || (gradingMode === "COMPETENCY" && !sumOk);
 
   return (
-    <div className="sec-card border border-rec-border-default bg-rec-bg-elevated p-5 space-y-5">
-      <div>
-        <h3 className="text-lg font-semibold text-rec-text-primary">Modelo de Calificación</h3>
-        <p className="mt-1 text-sm text-rec-text-muted">
-          Define si el colegio usa notas por evaluaciones con pesos libres o por competencias.
-        </p>
-      </div>
-
+    <>
       {flash && (
         <p
           className={`text-sm rounded-lg px-3 py-2 ${
@@ -140,13 +141,11 @@ export default function GradingPolicyConfig() {
         </p>
       )}
 
-      {loading ? (
-        <p className="text-sm text-rec-text-muted">Cargando…</p>
-      ) : (
-        <>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <button
               type="button"
+              aria-pressed={gradingMode === "SIMPLE"}
+              disabled={saving}
               onClick={() => setGradingMode("SIMPLE")}
               className={`flex flex-col items-start gap-3 rounded-xl border-2 p-4 text-left transition-colors ${
                 gradingMode === "SIMPLE"
@@ -158,7 +157,7 @@ export default function GradingPolicyConfig() {
                 <span className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-rec-bg-muted text-rec-primary">
                   <FiList className="h-5 w-5" aria-hidden />
                 </span>
-                {gradingMode === "SIMPLE" && (
+                {persistedMode === "SIMPLE" && (
                   <span className="rounded-full bg-rec-primary/15 px-2 py-0.5 text-xs font-medium text-rec-primary">
                     Modo actual
                   </span>
@@ -175,6 +174,8 @@ export default function GradingPolicyConfig() {
 
             <button
               type="button"
+              aria-pressed={gradingMode === "COMPETENCY"}
+              disabled={saving}
               onClick={() => setGradingMode("COMPETENCY")}
               className={`flex flex-col items-start gap-3 rounded-xl border-2 p-4 text-left transition-colors ${
                 gradingMode === "COMPETENCY"
@@ -186,7 +187,7 @@ export default function GradingPolicyConfig() {
                 <span className="inline-flex h-10 w-10 items-center justify-center rounded-lg bg-rec-bg-muted text-rec-primary">
                   <FiPieChart className="h-5 w-5" aria-hidden />
                 </span>
-                {gradingMode === "COMPETENCY" && (
+                {persistedMode === "COMPETENCY" && (
                   <span className="rounded-full bg-rec-primary/15 px-2 py-0.5 text-xs font-medium text-rec-primary">
                     Modo actual
                   </span>
@@ -221,6 +222,7 @@ export default function GradingPolicyConfig() {
                       min={0}
                       max={100}
                       step={1}
+                      disabled={saving}
                       value={weights[key]}
                       onChange={(e) => setWeight(key, Number(e.target.value))}
                       className="h-2 w-full cursor-pointer accent-rec-primary"
@@ -244,8 +246,6 @@ export default function GradingPolicyConfig() {
               {saving ? "Guardando…" : "Guardar configuración"}
             </Button>
           </div>
-        </>
-      )}
-    </div>
+    </>
   );
 }
