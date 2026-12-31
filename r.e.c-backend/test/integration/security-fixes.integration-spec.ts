@@ -212,6 +212,13 @@ describe('Security Fixes Integration', () => {
           fechaFin: new Date(Date.now() + 30 * 86_400_000),
         },
       });
+      await prisma.groupSubject.create({
+        data: {
+          groupId: tA.groupId,
+          subjectId: tA.subjectId,
+          academicPeriodId: period.id,
+        },
+      });
       await prisma.studentGroup.create({
         data: {
           studentId: tA.estudianteId,

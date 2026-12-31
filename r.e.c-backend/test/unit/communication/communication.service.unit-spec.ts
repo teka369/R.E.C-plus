@@ -21,10 +21,7 @@ describe('CommunicationService (unit)', () => {
       deleteMany: jest.fn(),
       createMany: jest.fn(),
     },
-    teacherAssignment: {
-      findFirst: jest.fn(),
-      findMany: jest.fn(),
-    },
+    $queryRaw: jest.fn(),
     group: { findFirst: jest.fn() },
     user: { findFirst: jest.fn(), findUnique: jest.fn() },
     studentGroup: {
@@ -100,7 +97,7 @@ describe('CommunicationService (unit)', () => {
 
   describe('createFeedback', () => {
     it('crea feedback como profesor con asignación válida', async () => {
-      prisma.teacherAssignment.findFirst.mockResolvedValue({ id: 30 });
+      prisma.$queryRaw.mockResolvedValue([{ allowed: true }]);
       prisma.group.findFirst.mockResolvedValue({
         id: 10,
         institutionId: 100,
@@ -139,7 +136,7 @@ describe('CommunicationService (unit)', () => {
     });
 
     it('rechaza si el profesor no tiene asignación al grupo', async () => {
-      prisma.teacherAssignment.findFirst.mockResolvedValue(null);
+      prisma.$queryRaw.mockResolvedValue([{ allowed: false }]);
 
       await expect(
         service.createFeedback(
@@ -150,7 +147,7 @@ describe('CommunicationService (unit)', () => {
     });
 
     it('rechaza si el estudiante no pertenece a la institución', async () => {
-      prisma.teacherAssignment.findFirst.mockResolvedValue({ id: 30 });
+      prisma.$queryRaw.mockResolvedValue([{ allowed: true }]);
       prisma.group.findFirst.mockResolvedValue({
         id: 10,
         institutionId: 100,
@@ -166,7 +163,7 @@ describe('CommunicationService (unit)', () => {
     });
 
     it('rechaza si el estudiante no está activo en el grupo', async () => {
-      prisma.teacherAssignment.findFirst.mockResolvedValue({ id: 30 });
+      prisma.$queryRaw.mockResolvedValue([{ allowed: true }]);
       prisma.group.findFirst.mockResolvedValue({
         id: 10,
         institutionId: 100,
@@ -188,8 +185,11 @@ describe('CommunicationService (unit)', () => {
 
   describe('updateFeedback', () => {
     it('actualiza feedback del autor', async () => {
+      prisma.$queryRaw.mockResolvedValue([{ allowed: true }]);
       prisma.feedback.findUnique.mockResolvedValue({
         id: 1,
+        groupId: 10,
+        subjectId: 1,
         teacherId: 5,
         group: { institutionId: 100 },
       });
@@ -242,8 +242,11 @@ describe('CommunicationService (unit)', () => {
 
   describe('deleteFeedback', () => {
     it('elimina feedback del autor', async () => {
+      prisma.$queryRaw.mockResolvedValue([{ allowed: true }]);
       prisma.feedback.findUnique.mockResolvedValue({
         id: 1,
+        groupId: 10,
+        subjectId: 1,
         teacherId: 5,
         group: { institutionId: 100 },
       });
@@ -286,7 +289,7 @@ describe('CommunicationService (unit)', () => {
     });
 
     it('PROFESOR con asignación puede listar', async () => {
-      prisma.teacherAssignment.findFirst.mockResolvedValue({ id: 30 });
+      prisma.$queryRaw.mockResolvedValue([{ allowed: true }]);
       prisma.feedback.findMany.mockResolvedValue([]);
       prisma.feedback.count.mockResolvedValue(0);
 
@@ -296,7 +299,7 @@ describe('CommunicationService (unit)', () => {
     });
 
     it('PROFESOR sin asignación recibe ForbiddenException', async () => {
-      prisma.teacherAssignment.findFirst.mockResolvedValue(null);
+      prisma.$queryRaw.mockResolvedValue([{ allowed: false }]);
 
       await expect(
         service.listFeedbackByGroup(10, profesorActor),

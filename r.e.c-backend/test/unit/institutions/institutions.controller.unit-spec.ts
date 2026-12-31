@@ -1,9 +1,11 @@
+import { UserRole } from '../../../src/users/dto/user-role.enum';
 import { InstitutionsController } from '../../../src/institutions/institutions.controller';
 import { InstitutionsService } from '../../../src/institutions/institutions.service';
 
 describe('InstitutionsController', () => {
   let controller: InstitutionsController;
   let service: Record<string, jest.Mock>;
+  const req = { user: { userId: 99, role: UserRole.SUPER_ADMIN } };
 
   beforeEach(() => {
     service = {
@@ -84,24 +86,27 @@ describe('InstitutionsController', () => {
       fechaInicio: '2026-01-01',
       fechaFin: '2026-06-30',
     };
-    controller.createPeriod('uuid-inst-5', dto);
+    controller.createPeriod(req, 'uuid-inst-5', dto);
     expect(service.createPeriodByPublicId).toHaveBeenCalledWith(
+      req.user,
       'uuid-inst-5',
       dto,
     );
   });
 
   it('activatePeriod delegates', () => {
-    controller.activatePeriod('uuid-inst-5', 10);
+    controller.activatePeriod(req, 'uuid-inst-5', 10);
     expect(service.activatePeriodByPublicId).toHaveBeenCalledWith(
+      req.user,
       'uuid-inst-5',
       10,
     );
   });
 
   it('closePeriod delegates', () => {
-    controller.closePeriod('uuid-inst-5', 10);
+    controller.closePeriod(req, 'uuid-inst-5', 10);
     expect(service.closePeriodByPublicId).toHaveBeenCalledWith(
+      req.user,
       'uuid-inst-5',
       10,
     );

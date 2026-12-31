@@ -17,9 +17,16 @@ import {
   Prisma,
   StudentGroup,
 } from '@prisma/client';
+import {
+  readTeacherCurriculum,
+  teacherCurriculumScope,
+} from '../common/teacher-curriculum';
 import { UpdateGradingPolicyDto } from './dto/update-grading-policy.dto';
 import { PrismaService } from '../prisma/prisma.service';
-import { activateInstitutionPeriod } from '../common/academic-period-activation';
+import {
+  activateInstitutionPeriod,
+  closeInstitutionPeriod,
+} from '../common/academic-period-activation';
 import { UserRole } from '../users/dto/user-role.enum';
 import { lockUserSecurity } from '../auth/user-security-lock';
 import { lockInstitution } from '../common/institution-lock';
@@ -1307,61 +1314,72 @@ export class AcademicService extends TenantScopedService {
 
   async listTeacherAssignments(actor: Actor, teacherId: number) {
     const school = await this.resolveTeacherAssignmentSchool(actor, teacherId);
-    return this.prisma.teacherAssignment.findMany({
+    const visible = await readTeacherCurriculum(
+      this.prisma,
+      school,
+      teacherId,
+      {
+        // Configuration staff can diagnose and remove a same-school stale link.
+        // Teachers only see their actual operational curriculum.
+        includeInactive: actor.role !== UserRole.PROFESOR,
+      },
+    );
+    if (!visible.length) return [];
+    const activeById = new Map(
+      visible.map((row) => [row.id, row.curriculumActive]),
+    );
+    const assignments = await this.prisma.teacherAssignment.findMany({
       where: {
+        id: { in: visible.map((row) => row.id) },
         teacherId,
-        group: { institutionId: school },
+        group: { institutionId: school, grade: { institutionId: school } },
         subject: { institutionId: school, deletedAt: null },
+        teacher: {
+          institutionId: school,
+          role: UserRole.PROFESOR,
+          deletedAt: null,
+        },
       },
       include: { group: { include: { grade: true } }, subject: true },
+      orderBy: { id: 'asc' },
     });
+    return assignments.map((row) => ({
+      ...row,
+      curriculumActive: activeById.get(row.id) ?? false,
+    }));
   }
 
-  async getTeacherLoadSummary(actor: Actor): Promise<TeacherLoadSummaryDto[]> {
-    const whereByActor =
+  async getTeacherLoadSummary(
+    actor: Actor,
+    limit?: number,
+  ): Promise<TeacherLoadSummaryDto[]> {
+    if (
+      actor.role !== UserRole.SECRETARIA &&
+      actor.role !== UserRole.SUPER_ADMIN
+    )
+      throw new ForbiddenException(
+        'No autorizado para consultar la carga docente',
+      );
+    const school =
       actor.role === UserRole.SUPER_ADMIN
-        ? {}
-        : { group: { institutionId: this.getActorInstitutionId(actor) } };
-
-    const assignments = await this.prisma.teacherAssignment.findMany({
-      where: whereByActor,
-      select: { teacherId: true },
-    });
-
-    const countMap = assignments.reduce<Record<number, number>>((acc, item) => {
-      acc[item.teacherId] = (acc[item.teacherId] ?? 0) + 1;
-      return acc;
-    }, {});
-
-    const withAssignments = Object.entries(countMap)
-      .map(([teacherId, count]) => ({
-        teacherId: Number(teacherId),
-        _count: { teacherId: count },
-      }))
-      .filter((item) => item._count.teacherId > 0);
-    if (withAssignments.length === 0) return [];
-
-    const teacherIds = withAssignments.map((item) => item.teacherId);
-    const teachers = await this.prisma.user.findMany({
-      where: { id: { in: teacherIds }, role: UserRole.PROFESOR },
-      select: { id: true, nombres: true, apellidos: true },
-    });
-
-    const teacherById = new Map(
-      teachers.map((teacher) => [
-        teacher.id,
-        `${teacher.nombres} ${teacher.apellidos}`.trim(),
-      ]),
-    );
-
-    return withAssignments
-      .map((item) => ({
-        teacherId: item.teacherId,
-        teacherName:
-          teacherById.get(item.teacherId) ?? `Docente ${item.teacherId}`,
-        assignmentCount: item._count.teacherId,
-      }))
-      .sort((a, b) => b.assignmentCount - a.assignmentCount);
+        ? undefined
+        : this.getActorInstitutionId(actor);
+    if (
+      limit !== undefined &&
+      (!Number.isInteger(limit) || limit < 1 || limit > 100)
+    )
+      throw new BadRequestException('Límite de carga docente inválido');
+    // Aggregate in PostgreSQL; no assignment array, user ID lookup or
+    // fabricated fallback name. Stable tie break for top-N clients.
+    return this.prisma.$queryRaw<TeacherLoadSummaryDto[]>`
+      SELECT a."teacherId", trim(concat_ws(' ', u.nombres, u.apellidos)) AS "teacherName",
+             count(*)::int AS "assignmentCount"
+      ${teacherCurriculumScope(school)}
+      AND gs.id IS NOT NULL
+      GROUP BY a."teacherId", u.nombres, u.apellidos
+      ORDER BY "assignmentCount" DESC, a."teacherId" ASC
+      ${limit === undefined ? Prisma.empty : Prisma.sql`LIMIT ${limit}`}
+    `;
   }
 
   async deleteTeacherAssignment(actor: Actor, id: number) {
@@ -1797,16 +1815,17 @@ export class AcademicService extends TenantScopedService {
     // Resolve the authorized period's actual institution, never the
     // SUPER_ADMIN global read scope. Both APIs share the same transition.
     const period = await this.getAcademicPeriod(actor, id);
-    return activateInstitutionPeriod(this.prisma, period.institutionId, id);
+    return activateInstitutionPeriod(
+      this.prisma,
+      actor,
+      period.institutionId,
+      id,
+    );
   }
 
   async closeAcademicPeriod(actor: Actor, id: number) {
-    await this.getAcademicPeriod(actor, id);
-    const result = await this.prisma.academicPeriod.update({
-      where: { id },
-      data: { estado: AcademicPeriodStatus.CLOSED, fechaCierre: new Date() },
-    });
-    return result;
+    const period = await this.getAcademicPeriod(actor, id);
+    return closeInstitutionPeriod(this.prisma, actor, period.institutionId, id);
   }
 
   // ─── Ofertas Académicas (AcademicOffering) ──────────────────────────────────
@@ -1916,6 +1935,15 @@ export class AcademicService extends TenantScopedService {
         subject: { select: { id: true, nombre: true, codigo: true } },
         academicPeriod: { select: { id: true, nombre: true, estado: true } },
         teacherAssignments: {
+          where: {
+            teacher: {
+              institutionId: school,
+              role: UserRole.PROFESOR,
+              deletedAt: null,
+            },
+            group: { institutionId: school },
+            subject: { institutionId: school },
+          },
           include: {
             teacher: { select: { id: true, nombres: true, apellidos: true } },
           },
@@ -1927,7 +1955,8 @@ export class AcademicService extends TenantScopedService {
   }
 
   async getOfferingDetail(actor: Actor, offeringId: number) {
-    await this.authorizeOfferingRead(actor, offeringId);
+    const authorized = await this.authorizeOfferingRead(actor, offeringId);
+    const school = this.getActorInstitutionId(actor);
     const offering = await this.prisma.academicOffering.findFirst({
       where: {
         id: offeringId,
@@ -1940,11 +1969,29 @@ export class AcademicService extends TenantScopedService {
         subject: true,
         academicPeriod: true,
         teacherAssignments: {
+          where: {
+            teacher: {
+              institutionId: school,
+              role: UserRole.PROFESOR,
+              deletedAt: null,
+            },
+            groupId: authorized.groupId,
+            subjectId: authorized.subjectId,
+            group: { institutionId: school },
+            subject: { institutionId: school },
+          },
           include: {
             teacher: { select: { id: true, nombres: true, apellidos: true } },
           },
         },
         teacherOfferingAssignments: {
+          where: {
+            teacher: {
+              institutionId: school,
+              role: UserRole.PROFESOR,
+              deletedAt: null,
+            },
+          },
           include: {
             teacher: { select: { id: true, nombres: true, apellidos: true } },
           },
@@ -2237,16 +2284,24 @@ export class AcademicService extends TenantScopedService {
         })
       )?.id;
     if (!academicPeriodId) return [];
+    const current = await readTeacherCurriculum(this.prisma, school, teacherId);
+    const pairs = current.map(({ groupId, subjectId }) => ({
+      groupId,
+      subjectId,
+    }));
     return this.prisma.teacherOfferingAssignment.findMany({
       where: {
         teacherId,
         academicOffering: {
           academicPeriodId,
           deletedAt: null,
-          group: { institutionId: school },
+          group: { institutionId: school, grade: { institutionId: school } },
           subject: { institutionId: school },
           academicPeriod: { institutionId: school },
-          OR: [{ isActive: true }, { academicPeriod: { estado: 'CLOSED' } }],
+          OR: [
+            ...(pairs.length ? [{ isActive: true, OR: pairs }] : []),
+            { academicPeriod: { estado: 'CLOSED' } },
+          ],
         },
       },
       include: {

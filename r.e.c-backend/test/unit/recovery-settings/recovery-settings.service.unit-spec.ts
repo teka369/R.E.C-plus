@@ -11,6 +11,7 @@ jest.mock('node:fs', () => {
       mkdir: jest.fn().mockResolvedValue(undefined),
       writeFile: jest.fn().mockResolvedValue(undefined),
       readFile: jest.fn().mockResolvedValue(Buffer.from('schedule-data')),
+      unlink: jest.fn().mockResolvedValue(undefined),
     },
   };
 });
@@ -24,17 +25,20 @@ describe('RecoverySettingsService (unit)', () => {
   const prisma = {
     academicPeriod: { findFirst: jest.fn() },
     $queryRaw: jest.fn(),
+    $transaction: jest.fn(),
     recoveryConfig: {
       findUnique: jest.fn(),
       findFirst: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
+      upsert: jest.fn(),
     },
     recoverySchedule: {
       findUnique: jest.fn(),
       findFirst: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
+      upsert: jest.fn(),
     },
   };
 
@@ -47,7 +51,25 @@ describe('RecoverySettingsService (unit)', () => {
   };
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
+    prisma.$transaction.mockImplementation(
+      async (work: (tx: typeof prisma) => Promise<unknown>) => {
+        prisma.$queryRaw
+          .mockResolvedValueOnce([
+            {
+              id: 10,
+              role: 'SECRETARIA',
+              institutionId: 1,
+              deletedAt: null,
+              authVersion: 0,
+            },
+          ])
+          .mockResolvedValueOnce([
+            { id: 1, activa: true, deletedAt: null, authVersion: 0 },
+          ]);
+        return work(prisma);
+      },
+    );
     service = new RecoverySettingsService(prisma as never);
   });
 
@@ -59,7 +81,9 @@ describe('RecoverySettingsService (unit)', () => {
       prisma.academicPeriod.findFirst.mockResolvedValue({ id: 1 });
       const start = new Date('2026-03-01');
       const end = new Date('2026-04-01');
-      prisma.$queryRaw.mockResolvedValue([{ startAt: start, endAt: end }]);
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, startAt: start, endAt: end },
+      ]);
 
       const result = await service.getPeriod(secretaria);
 
@@ -68,7 +92,7 @@ describe('RecoverySettingsService (unit)', () => {
     });
 
     it('retorna valores por defecto si no hay período académico', async () => {
-      prisma.academicPeriod.findFirst.mockResolvedValue(null);
+      prisma.$queryRaw.mockResolvedValue([]);
 
       const result = await service.getPeriod(secretaria);
 
@@ -192,7 +216,7 @@ describe('RecoverySettingsService (unit)', () => {
       prisma.academicPeriod.findFirst.mockResolvedValue({ id: 1 });
       prisma.recoverySchedule.findUnique.mockResolvedValue(null);
       prisma.recoverySchedule.findFirst.mockResolvedValue(null);
-      prisma.recoverySchedule.create.mockResolvedValue({
+      prisma.recoverySchedule.upsert.mockResolvedValue({
         id: 1,
         originalName: 'horario.pdf',
         mimeType: 'application/pdf',
@@ -211,7 +235,7 @@ describe('RecoverySettingsService (unit)', () => {
     it('actualiza horario existente', async () => {
       prisma.academicPeriod.findFirst.mockResolvedValue({ id: 1 });
       prisma.recoverySchedule.findUnique.mockResolvedValue({ id: 5 });
-      prisma.recoverySchedule.update.mockResolvedValue({
+      prisma.recoverySchedule.upsert.mockResolvedValue({
         id: 5,
         originalName: 'nuevo.pdf',
         mimeType: 'application/pdf',

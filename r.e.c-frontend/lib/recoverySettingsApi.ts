@@ -1,6 +1,7 @@
 import api from "@/lib/axios";
 
 export type RecoveryConfig = {
+  academicPeriodId?: number | null;
   active: boolean;
   startAt: string | null;
   endAt: string | null;
@@ -19,13 +20,13 @@ export const recoverySettingsApi = {
     return res.data;
   },
 
-  async setConfig(payload: { startAt: string; endAt: string }): Promise<RecoveryConfig> {
+  async setConfig(payload: { startAt: string; endAt: string; expectedAcademicPeriodId?:number }): Promise<RecoveryConfig> {
     const res = await api.post<RecoveryConfig>("/recovery/config", payload);
     return res.data;
   },
 
-  async getScheduleBlob(): Promise<Blob> {
-    const res = await api.get("/recovery/schedule", { responseType: "blob" });
+  async getScheduleBlob(signal?:AbortSignal): Promise<Blob> {
+    const res = await api.get("/recovery/schedule", { responseType: "blob",signal });
     return res.data as Blob;
   },
 

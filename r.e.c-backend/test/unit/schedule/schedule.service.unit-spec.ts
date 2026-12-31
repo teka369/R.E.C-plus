@@ -10,7 +10,7 @@ import { Actor } from '../../../src/common/tenant';
 describe('ScheduleService (unit)', () => {
   const prisma = {
     group: { findUnique: jest.fn(), findFirst: jest.fn() },
-    teacherAssignment: { findFirst: jest.fn() },
+    $queryRaw: jest.fn(),
     studentGroup: { findFirst: jest.fn() },
     weeklyScheduleEntry: {
       findMany: jest.fn(),
@@ -109,7 +109,7 @@ describe('ScheduleService (unit)', () => {
         if (args?.where?.institutionId) return { id: 5 };
         return null;
       });
-      prisma.teacherAssignment.findFirst.mockResolvedValue({ id: 1 });
+      prisma.$queryRaw.mockResolvedValue([{ allowed: true }]);
       prisma.weeklyScheduleEntry.findMany.mockResolvedValue([]);
 
       const result = await service.listEntries(otherProfesor, 5);

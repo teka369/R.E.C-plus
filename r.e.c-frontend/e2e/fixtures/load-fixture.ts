@@ -16,12 +16,14 @@ export type E2eFixture = {
   subject: string;
   spareSubject: string;
   catalog: { email: string; grade: string; group: string; subject: string; total: number };
+  rollover: { institution: string; secretaryEmail: string; grade: string; group: string; subject: string; oldPeriod: string };
   report: {
     notaFinal: number;
     notaFinalText: string;
     observaciones: string;
   };
   users: {
+    superAdmin: E2ePerson;
     secretaria: E2ePerson;
     profesor: E2ePerson;
     profesorLibre: E2ePerson;

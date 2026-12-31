@@ -19,6 +19,7 @@ export type RecoveryRequest = {
   dueDate?: string | null;
   finalScore?: number | null;
   requestedAt: string;
+  currentAssignment?: boolean;
   respondedAt?: string | null;
   student?: { id: number; nombres: string; apellidos: string; email?: string };
   teacher?: { id: number; nombres: string; apellidos: string; email?: string };
@@ -99,16 +100,29 @@ export type RecoveryStudentStats = {
   avgFinalScore: number | null;
 };
 
+export type RecoveryRequestPageOptions = { page: number; limit: number; status?: RecoveryRequestStatus; signal?: AbortSignal };
+
 export type RecoveryRequestPage = {
   data: RecoveryRequest[];
   meta: { total: number; page: number; limit: number; totalPages: number };
 };
 
 export const recoveryApi = {
-  async listGroupRequestPage(groupId: number, options: { page: number; limit: number; signal?: AbortSignal }): Promise<RecoveryRequestPage> {
-    const { page, limit, signal } = options;
-    const res = await api.get<RecoveryRequestPage>(`/recovery/groups/${groupId}/requests`, { params: { page, limit }, signal });
+  async listGroupRequestPage(groupId: number, options: RecoveryRequestPageOptions): Promise<RecoveryRequestPage> {
+    const { page, limit, status, signal } = options;
+    const res = await api.get<RecoveryRequestPage>(`/recovery/groups/${groupId}/requests`, { params: { page, limit, status }, signal });
     return res.data;
+  },
+  async listMyRequestPage(options: RecoveryRequestPageOptions): Promise<RecoveryRequestPage> {
+    const {page,limit,status,signal}=options;
+    return (await api.get<RecoveryRequestPage>('/recovery/requests/my',{params:{page,limit,status},signal})).data;
+  },
+  async listAssignedRequestPage(options: RecoveryRequestPageOptions): Promise<RecoveryRequestPage> {
+    const {page,limit,status,signal}=options;
+    return (await api.get<RecoveryRequestPage>('/recovery/requests/assigned',{params:{page,limit,status},signal})).data;
+  },
+  async statsAssigned(signal?:AbortSignal): Promise<Omit<RecoveryGroupStats,'groupId'>> {
+    return (await api.get<Omit<RecoveryGroupStats,'groupId'>>('/recovery/stats/assigned',{signal})).data;
   },
   async createRequest(payload: CreateRecoveryRequestInput): Promise<RecoveryRequest> {
     const res = await api.post<RecoveryRequest>("/recovery/requests", payload);
@@ -130,8 +144,8 @@ export const recoveryApi = {
     const res = await api.delete<{ id: number; deleted: boolean }>(`/recovery/requests/${id}`);
     return res.data;
   },
-  async listActivities(requestId: number): Promise<RecoveryActivity[]> {
-    const res = await api.get<RecoveryActivity[]>(`/recovery/requests/${requestId}/activities`);
+  async listActivities(requestId: number, signal?:AbortSignal): Promise<RecoveryActivity[]> {
+    const res = await api.get<RecoveryActivity[]>(`/recovery/requests/${requestId}/activities`,{signal});
     return res.data;
   },
   async createActivity(requestId: number, payload: CreateRecoveryActivityInput): Promise<RecoveryActivity> {
@@ -164,20 +178,20 @@ export const recoveryApi = {
   getActivityAttachmentUrl(activityId: number): string {
     return `${API_BASE_URL}/recovery/activities/${activityId}/attachment`;
   },
-  async listMessages(requestId: number): Promise<RecoveryMessage[]> {
-    const res = await api.get<RecoveryMessage[]>(`/recovery/requests/${requestId}/messages`);
+  async listMessages(requestId: number, signal?:AbortSignal): Promise<RecoveryMessage[]> {
+    const res = await api.get<RecoveryMessage[]>(`/recovery/requests/${requestId}/messages`,{signal});
     return res.data;
   },
   async createMessage(requestId: number, payload: CreateRecoveryMessageInput): Promise<RecoveryMessage> {
     const res = await api.post<RecoveryMessage>(`/recovery/requests/${requestId}/messages`, payload);
     return res.data;
   },
-  async statsByGroup(groupId: number): Promise<RecoveryGroupStats> {
-    const res = await api.get<RecoveryGroupStats>(`/recovery/stats/groups/${groupId}`);
+  async statsByGroup(groupId: number,signal?:AbortSignal): Promise<RecoveryGroupStats> {
+    const res = await api.get<RecoveryGroupStats>(`/recovery/stats/groups/${groupId}`,{signal});
     return res.data;
   },
-  async statsByStudent(studentId: number): Promise<RecoveryStudentStats> {
-    const res = await api.get<RecoveryStudentStats>(`/recovery/stats/students/${studentId}`);
+  async statsByStudent(studentId: number,signal?:AbortSignal): Promise<RecoveryStudentStats> {
+    const res = await api.get<RecoveryStudentStats>(`/recovery/stats/students/${studentId}`,{signal});
     return res.data;
   },
   async getPendingCount(): Promise<{ pending: number }> {

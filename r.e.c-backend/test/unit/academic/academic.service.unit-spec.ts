@@ -80,6 +80,7 @@ describe('AcademicService (unit)', () => {
       count: jest.fn(),
       update: jest.fn(),
       updateMany: jest.fn(),
+      updateManyAndReturn: jest.fn(),
     },
     academicOffering: {
       create: jest.fn(),
@@ -101,6 +102,7 @@ describe('AcademicService (unit)', () => {
     },
     $transaction: jest.fn(),
     $queryRaw: jest.fn(),
+    $executeRaw: jest.fn(),
   };
 
   const gateway = { emitToTenant: jest.fn(), emitToUser: jest.fn() };
@@ -1103,11 +1105,36 @@ describe('AcademicService (unit)', () => {
     });
   });
 
-  describe('activateAcademicPeriod', () => {
-    beforeEach(() => {
-      prisma.$transaction.mockImplementation((fn) => fn(prisma));
-      prisma.$queryRaw.mockResolvedValue([{ id: 100 }]);
+  function mockPeriodTransaction() {
+    prisma.$transaction.mockImplementation((fn) => fn(prisma));
+    prisma.$queryRaw.mockImplementation((strings: TemplateStringsArray) => {
+      const sql = strings.join('');
+      if (sql.includes('"User"'))
+        return Promise.resolve([
+          {
+            id: 1,
+            role: UserRole.SECRETARIA,
+            institutionId: 100,
+            authVersion: 0,
+            deletedAt: null,
+          },
+        ]);
+      if (sql.includes('FROM "Institution"'))
+        return Promise.resolve([
+          { id: 100, activa: true, authVersion: 0, deletedAt: null },
+        ]);
+      if (sql.includes('AS invalid'))
+        return Promise.resolve([{ invalid: false }]);
+      if (sql.includes('count(*)')) return Promise.resolve([{ count: 0n }]);
+      throw new Error('Unexpected period query');
     });
+    prisma.$executeRaw.mockResolvedValue(0);
+    prisma.academicPeriod.updateManyAndReturn.mockResolvedValue([]);
+    prisma.auditLog.create.mockResolvedValue({});
+  }
+
+  describe('activateAcademicPeriod', () => {
+    beforeEach(mockPeriodTransaction);
 
     it('cierra período anterior y activa el nuevo', async () => {
       prisma.academicPeriod.findFirst.mockResolvedValue({
@@ -1115,7 +1142,7 @@ describe('AcademicService (unit)', () => {
         institutionId: 100,
         estado: 'DRAFT',
       });
-      prisma.academicPeriod.updateMany.mockResolvedValue({ count: 1 });
+      prisma.academicPeriod.updateManyAndReturn.mockResolvedValue([]);
       prisma.academicPeriod.update.mockResolvedValue({
         id: 2,
         estado: 'ACTIVE',
@@ -1124,17 +1151,19 @@ describe('AcademicService (unit)', () => {
       const result = await service.activateAcademicPeriod(secretariaActor, 2);
 
       expect(result.estado).toBe('ACTIVE');
-      expect(prisma.academicPeriod.updateMany).toHaveBeenCalledWith({
+      expect(prisma.academicPeriod.updateManyAndReturn).toHaveBeenCalledWith({
         where: { institutionId: 100, estado: 'ACTIVE', id: { not: 2 } },
-        data: { estado: 'CLOSED' },
+        data: { estado: 'CLOSED', fechaCierre: expect.any(Date) },
       });
     });
   });
 
   describe('closeAcademicPeriod', () => {
+    beforeEach(mockPeriodTransaction);
     it('cierra el período y establece fechaCierre', async () => {
       prisma.academicPeriod.findFirst.mockResolvedValue({
         id: 2,
+        institutionId: 100,
         estado: 'ACTIVE',
       });
       prisma.academicPeriod.update.mockResolvedValue({
@@ -1543,6 +1572,9 @@ describe('AcademicService (unit)', () => {
   describe('listTeacherAssignments', () => {
     it('retorna asignaciones del profesor actual', async () => {
       prisma.user.findFirst.mockResolvedValue({ institutionId: 100 });
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 30, groupId: 10, subjectId: 1, curriculumActive: true },
+      ]);
       prisma.teacherAssignment.findMany.mockResolvedValue([
         { id: 30, teacherId: 5 },
       ]);

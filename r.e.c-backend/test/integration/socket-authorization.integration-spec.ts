@@ -12,6 +12,7 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import * as bcrypt from 'bcryptjs';
 import { AppModule } from '../../src/app.module';
+import { RecoveryGateway } from '../../src/recovery/recovery.gateway';
 import { AppGatewayService } from '../../src/gateway/app-gateway.service';
 import { prismaTestClient as prisma } from '../helpers/prisma-test-client';
 
@@ -425,6 +426,67 @@ describe('Socket.IO authorization (real transport)', () => {
     expect(message).toMatchObject({ body: 'nuevo destinatario' });
     await delay(150);
     expect(received).not.toHaveBeenCalled();
+  });
+
+  it('P0 boundary platform cannot join recovery chat and corrupt relation revokes delivery', async () => {
+    const f = await fixture();
+    const admin = await open(
+      await login(f.admin.email),
+      '/recovery',
+      f.recovery.id,
+    );
+    const teacher = await open(
+      await login(f.teacher.email),
+      '/recovery',
+      f.recovery.id,
+    );
+    const secretary = await open(
+      await login(f.secretary.email),
+      '/recovery',
+      f.recovery.id,
+    );
+    expect([teacher.accepted, secretary.accepted]).toEqual([true, true]);
+    const seen = jest.fn();
+    teacher.socket.on('newMessage', seen);
+    const sent = await secretary.socket
+      .timeout(3000)
+      .emitWithAck('sendMessage', {
+        requestId: f.recovery.id,
+        body: 'Mensaje válido',
+      });
+    expect(sent).toMatchObject({ body: 'Mensaje válido' });
+    await delay(150);
+    expect(seen).toHaveBeenCalledTimes(1);
+    seen.mockClear();
+    // Simulate an old inconsistent foreign relation, not a permitted API write.
+    const foreign = await prisma.subject.create({
+      data: { institutionId: f.other.id, nombre: 'Materia ajena' },
+    });
+    await prisma.recoveryRequest.update({
+      where: { id: f.recovery.id },
+      data: { subjectId: foreign.id },
+    });
+    const fresh = await open(
+      await login(f.teacher.email),
+      '/recovery',
+      f.recovery.id,
+    );
+    const ns = app.get(RecoveryGateway).server;
+    await app
+      .get(SocketAccessService)
+      .deliver(
+        ns,
+        `recovery-${f.school.id}-${f.recovery.id}`,
+        'newMessage',
+        { body: 'No divulgar' },
+        f.recovery.id,
+      );
+    await delay(150);
+    expect([admin.accepted, fresh.accepted, seen.mock.calls.length]).toEqual([
+      false,
+      false,
+      0,
+    ]);
   });
 
   // CI runs this against its Redis service; local runs explicitly enable

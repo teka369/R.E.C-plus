@@ -26,17 +26,17 @@ export default function SecretariaDashboardPage() {
       setLoading(true);
       try {
         const [students, teachers, grades, groups, subjects, pending, teacherLoad, feed] = await Promise.all([
-          usersApi.list("ESTUDIANTE"),
-          usersApi.list("PROFESOR"),
+          usersApi.listPaginated(1,1,"ESTUDIANTE"),
+          usersApi.listPaginated(1,1,"PROFESOR"),
           academicApi.listGrades(),
           academicApi.listGroups(),
           academicApi.listSubjects(),
           recoveryApi.getPendingCount(),
-          academicApi.getTeacherLoadSummary(),
+          academicApi.getTeacherLoadSummary(8),
           communicationApi.getActivityFeed(10),
         ]);
-        setStudentsCount(students.length);
-        setTeachersCount(teachers.length);
+        setStudentsCount(students.meta.total);
+        setTeachersCount(teachers.meta.total);
         setGradesCount(grades.length);
         setGroupsCount(groups.length);
         setSubjectsCount(subjects.length);
@@ -78,19 +78,12 @@ export default function SecretariaDashboardPage() {
       .sort((a, b) => b.value - a.value);
   }, [gradesData, groupsData]);
 
-  const teacherLoad = useMemo(
-    () =>
-      teacherLoadSummary
-        .map((item) => ({ label: item.teacherName, value: item.assignmentCount }))
-        .filter((item) => item.value > 0)
-        .sort((a, b) => b.value - a.value)
-        .slice(0, 8),
-    [teacherLoadSummary],
-  );
+  // The API returns only the requested top eight sorted in PostgreSQL.
+  const teacherLoad = teacherLoadSummary.map(item => ({ id:item.teacherId, label:item.teacherName, value:item.assignmentCount }));
 
   const census = loading
     ? "Actualizando la institución…"
-    : `${studentsCount} ${studentsCount === 1 ? "estudiante" : "estudiantes"} · ${teachersCount} ${teachersCount === 1 ? "docente" : "docentes"} · ${gradesCount} ${gradesCount === 1 ? "grado" : "grados"} · ${groupsCount} ${groupsCount === 1 ? "grupo" : "grupos"} · ${subjectsCount} ${subjectsCount === 1 ? "materia" : "materias"}`;
+    : error ? "No se pudo consultar el censo" : `${studentsCount} ${studentsCount === 1 ? "estudiante" : "estudiantes"} · ${teachersCount} ${teachersCount === 1 ? "docente" : "docentes"} · ${gradesCount} ${gradesCount === 1 ? "grado" : "grados"} · ${groupsCount} ${groupsCount === 1 ? "grupo" : "grupos"} · ${subjectsCount} ${subjectsCount === 1 ? "materia" : "materias"}`;
 
   return (
     <section className="sec-page space-y-8">
@@ -178,12 +171,13 @@ export default function SecretariaDashboardPage() {
 
           <section className="overflow-x-auto">
             <div className="flex items-center justify-between gap-3">
-              <h2 className="text-sm font-semibold text-rec-text-primary">Carga por docente</h2>
+              <h2 className="text-sm font-semibold text-rec-text-primary">Asignaciones por docente</h2>
               <Link href="/secretaria/docentes" prefetch={false} className="text-xs font-semibold text-rec-primary">
                 Asignar
               </Link>
             </div>
-            {teacherLoad.length === 0 ? (
+            <p className="mt-1 text-xs text-rec-text-muted">Hasta ocho docentes por número de vínculos grupo–materia vigentes; no representa horas de clase.</p>
+            {loading ? <p role="status" className="mt-3 text-sm text-rec-text-muted">Consultando asignaciones…</p> : error ? <p className="mt-3 text-sm text-rec-text-muted">No se pudo consultar la carga docente.</p> : teacherLoad.length === 0 ? (
               <p className="mt-3 text-sm text-rec-text-muted">No hay asignaciones activas para comparar.</p>
             ) : (
               <table className="rec-stack-table mt-3 w-full text-sm">
@@ -195,7 +189,7 @@ export default function SecretariaDashboardPage() {
                 </thead>
                 <tbody>
                   {teacherLoad.map((item) => (
-                    <tr key={item.label} className="border-t border-rec-border-default">
+                    <tr key={item.id} className="border-t border-rec-border-default">
                       <td className="py-2 pr-3 text-rec-text-primary" data-label="Docente" title={item.label}>
                         {item.label}
                       </td>

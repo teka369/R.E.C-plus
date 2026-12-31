@@ -18,16 +18,20 @@ import {
 import { ApiBearerAuth, ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
+import {
+  RECOVERY_ATTACHMENT_MIME_TYPES,
+  setRecoveryDownloadHeaders,
+} from '../common/utils/recovery-download';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
-import { PaginationQuery } from '../common/dto/pagination.dto';
 import { UserRole } from '../users/dto/user-role.enum';
 import { RecoveryService } from './recovery.service';
 import {
   CreateRecoveryActivityDto,
   CreateRecoveryMessageDto,
   CreateRecoveryRequestDto,
+  RecoveryRequestQuery,
   UpdateRecoveryActivityDto,
   UpdateRecoveryRequestStatusDto,
 } from './dto';
@@ -60,10 +64,27 @@ export class RecoveryController {
   @Roles(UserRole.ESTUDIANTE)
   @Get('requests/my')
   listMyRequests(
-    @Query() pagination: PaginationQuery,
+    @Query() pagination: RecoveryRequestQuery,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.recovery.listMyRequests(req.user, pagination);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.PROFESOR)
+  @Get('requests/assigned')
+  listAssignedRequests(
+    @Query() pagination: RecoveryRequestQuery,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.recovery.listAssignedRequests(req.user, pagination);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.PROFESOR)
+  @Get('stats/assigned')
+  assignedStats(@Req() req: AuthenticatedRequest) {
+    return this.recovery.statsAssigned(req.user);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -77,7 +98,7 @@ export class RecoveryController {
   @Get('groups/:groupId/requests')
   listGroupRequests(
     @Param('groupId', ParseIntPipe) groupId: number,
-    @Query() pagination: PaginationQuery,
+    @Query() pagination: RecoveryRequestQuery,
     @Req() req: AuthenticatedRequest,
   ) {
     return this.recovery.listGroupRequests(req.user, groupId, pagination);
@@ -181,10 +202,8 @@ export class RecoveryController {
       req.user,
       activityId,
     );
-    res.setHeader('Content-Type', file.mimeType);
-    res.setHeader(
-      'Content-Disposition',
-      `inline; filename="${file.originalName}"`,
+    setRecoveryDownloadHeaders(res, file, (mime) =>
+      RECOVERY_ATTACHMENT_MIME_TYPES.has(mime),
     );
     return new StreamableFile(file.fileContent);
   }

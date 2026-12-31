@@ -10,7 +10,6 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
   AcademicPeriodStatus,
-  EnrollmentStatus,
   MaterialType,
   Prisma,
   SyllabusStatus,
@@ -31,6 +30,11 @@ import {
 } from '../common/dto/pagination.dto';
 
 import { Actor } from '../common/tenant';
+import {
+  currentEnrollment,
+  currentGroupRecipients,
+} from '../common/current-enrollment';
+import { readTeacherCurriculum } from '../common/teacher-curriculum';
 import { TenantScopedService } from '../common/tenant-scoped.service';
 import { FirebaseAdminService } from '../services/firebase-admin.service';
 import { validateMimeByMagic } from '../common/utils/mime-validator';
@@ -101,12 +105,9 @@ export class MaterialsService extends TenantScopedService {
       | 'FEEDBACK',
   ) {
     try {
-      const students = await this.prisma.studentGroup.findMany({
-        where: { groupId, status: EnrollmentStatus.ACTIVE },
-        select: { studentId: true },
-      });
+      const students = await currentGroupRecipients(this.prisma, groupId);
       await Promise.all(
-        students.map((s) => this.notify(s.studentId, title, body, type)),
+        students.map((studentId) => this.notify(studentId, title, body, type)),
       );
     } catch {
       /* best-effort */
@@ -127,23 +128,16 @@ export class MaterialsService extends TenantScopedService {
       throw new ForbiddenException('Solo profesores');
     }
 
-    const assign = await this.prisma.teacherAssignment.findUnique({
-      where: {
-        teacherId_groupId_subjectId: {
-          teacherId: actor.userId,
-          groupId,
-          subjectId,
-        },
-      },
-      include: { group: { select: { institutionId: true } } },
-    });
+    const [assign] = await readTeacherCurriculum(
+      this.prisma,
+      this.getActorInstitutionId(actor),
+      actor.userId,
+      { groupId, subjectId },
+    );
     if (!assign)
-      throw new ForbiddenException('No asignado a ese grupo/materia');
-    if (assign.group.institutionId !== this.getActorInstitutionId(actor)) {
       throw new ForbiddenException(
-        'Asignacion fuera del alcance de su institucion',
+        'No asignado al currículo vigente de ese grupo/materia',
       );
-    }
     return assign;
   }
 
@@ -152,10 +146,7 @@ export class MaterialsService extends TenantScopedService {
     const sg = await this.prisma.studentGroup.findFirst({
       where: {
         studentId: actor.userId,
-        status: EnrollmentStatus.ACTIVE,
-        deletedAt: null,
-        endedAt: null,
-        group: this.scopeToInstitution(actor),
+        ...currentEnrollment(this.getActorInstitutionId(actor)),
       },
       orderBy: { id: 'desc' },
       select: {
@@ -189,14 +180,11 @@ export class MaterialsService extends TenantScopedService {
   // Maintain exact assignment pairs; independent IN lists form a Cartesian
   // product and expose materials from unassigned combinations of classes.
   private async assignedPairs(actor: Actor) {
-    const assignments = await this.prisma.teacherAssignment.findMany({
-      where: {
-        teacherId: actor.userId,
-        group: this.scopeToInstitution(actor),
-        subject: this.scopeToInstitution(actor),
-      },
-      select: { groupId: true, subjectId: true },
-    });
+    const assignments = await readTeacherCurriculum(
+      this.prisma,
+      this.getActorInstitutionId(actor),
+      actor.userId,
+    );
     const subjectsByGroup = new Map<number, number[]>();
     for (const assignment of assignments) {
       const subjects = subjectsByGroup.get(assignment.groupId) ?? [];
@@ -513,7 +501,11 @@ export class MaterialsService extends TenantScopedService {
     let studentGroup: Awaited<ReturnType<MaterialsService['getActorContext']>> =
       null;
     if (actor.role === UserRole.PROFESOR) {
-      conditions.push({ OR: await this.assignedPairs(actor) });
+      const pairs = await this.assignedPairs(actor);
+      // Prisma can elide an empty nested OR inside AND. Return an explicit
+      // empty page rather than risk an unrestricted tenant-wide query.
+      if (!pairs.length) return buildPaginatedResult([], 0, page, limit);
+      conditions.push({ OR: pairs });
     } else if (actor.role === UserRole.ESTUDIANTE) {
       studentGroup = await this.getActorContext(actor);
       conditions.push({
@@ -584,16 +576,11 @@ export class MaterialsService extends TenantScopedService {
       return material;
     }
     if (actor.role === UserRole.PROFESOR) {
-      const assign = await this.prisma.teacherAssignment.findUnique({
-        where: {
-          teacherId_groupId_subjectId: {
-            teacherId: actor.userId,
-            groupId: material.groupId,
-            subjectId: material.subjectId,
-          },
-        },
-      });
-      if (!assign) throw new ForbiddenException('No autorizado');
+      await this.ensureTeacherAssignment(
+        actor,
+        material.groupId,
+        material.subjectId,
+      );
       return material;
     }
     const ctx = await this.getActorContext(actor);
@@ -751,6 +738,7 @@ export class MaterialsService extends TenantScopedService {
     if (actor.role !== UserRole.PROFESOR || syl.teacherId !== actor.userId) {
       throw new ForbiddenException('Solo el autor puede editar');
     }
+    await this.ensureTeacherAssignment(actor, syl.groupId, syl.subjectId);
     const updated = await this.prisma.syllabus.update({
       where: { id },
       data: {
@@ -784,6 +772,7 @@ export class MaterialsService extends TenantScopedService {
     if (actor.role !== UserRole.PROFESOR || syl.teacherId !== actor.userId) {
       throw new ForbiddenException('Solo el autor puede eliminar');
     }
+    await this.ensureTeacherAssignment(actor, syl.groupId, syl.subjectId);
     await this.notifyGroup(
       syl.groupId,
       '🗑️ Temario eliminado',
@@ -808,11 +797,13 @@ export class MaterialsService extends TenantScopedService {
       });
     }
     if (actor.role === UserRole.PROFESOR) {
+      const pairs = await this.assignedPairs(actor);
+      if (!pairs.length) return [];
       return this.prisma.syllabus.findMany({
         where: {
           group: this.scopeToInstitution(actor),
           subject: this.scopeToInstitution(actor),
-          OR: await this.assignedPairs(actor),
+          OR: pairs,
         },
         orderBy: { id: 'desc' },
       });
@@ -852,16 +843,7 @@ export class MaterialsService extends TenantScopedService {
       return syl;
     }
     if (actor.role === UserRole.PROFESOR) {
-      const assign = await this.prisma.teacherAssignment.findUnique({
-        where: {
-          teacherId_groupId_subjectId: {
-            teacherId: actor.userId,
-            groupId: syl.groupId,
-            subjectId: syl.subjectId,
-          },
-        },
-      });
-      if (!assign) throw new ForbiddenException('No autorizado');
+      await this.ensureTeacherAssignment(actor, syl.groupId, syl.subjectId);
       return syl;
     }
     const ctx = await this.getActorContext(actor);

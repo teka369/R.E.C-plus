@@ -1,10 +1,17 @@
 import {
   BadRequestException,
+  ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { Prisma } from '@prisma/client';
+import { withInstitutionPeriodLock } from '../common/academic-period-activation';
+import { activeRecoveryWindow } from '../common/recovery-window';
+import { UserRole } from '../users/dto/user-role.enum';
+import { isRecoveryScheduleMimeType } from '../common/utils/recovery-download';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -12,6 +19,7 @@ import { randomUUID } from 'node:crypto';
 import { isRecoveryWindowActive } from '../recovery/recovery.utils';
 
 type RecoveryPeriodView = {
+  academicPeriodId: number | null;
   active: boolean;
   startAt: string | null;
   endAt: string | null;
@@ -40,9 +48,12 @@ export class RecoverySettingsService extends TenantScopedService {
     super();
   }
 
-  private async getActiveAcademicPeriodId(actor: Actor) {
+  private async getActiveAcademicPeriodId(
+    actor: Actor,
+    db: Pick<Prisma.TransactionClient, 'academicPeriod'> = this.prisma,
+  ) {
     const institutionId = this.getActorInstitutionId(actor);
-    const period = await this.prisma.academicPeriod.findFirst({
+    const period = await db.academicPeriod.findFirst({
       where: { estado: 'ACTIVE', institutionId },
       select: { id: true },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
@@ -51,27 +62,13 @@ export class RecoverySettingsService extends TenantScopedService {
   }
 
   async getPeriod(actor: Actor): Promise<RecoveryPeriodView> {
-    const activePeriodId = await this.getActiveAcademicPeriodId(actor);
-    if (!activePeriodId) {
+    const config = await activeRecoveryWindow(
+      this.prisma,
+      this.getActorInstitutionId(actor),
+    );
+    if (!config?.startAt || !config.endAt) {
       return {
-        active: false,
-        startAt: null,
-        endAt: null,
-      };
-    }
-
-    const configRows = await this.prisma.$queryRaw<
-      { startAt: Date; endAt: Date }[]
-    >`
-      SELECT "startAt", "endAt"
-      FROM "RecoveryConfig"
-      WHERE "academicPeriodId" = ${activePeriodId}
-      LIMIT 1
-    `;
-    const config = configRows[0];
-
-    if (!config) {
-      return {
+        academicPeriodId: config?.id ?? null,
         active: false,
         startAt: null,
         endAt: null,
@@ -80,6 +77,7 @@ export class RecoverySettingsService extends TenantScopedService {
 
     const active = isRecoveryWindowActive(config.startAt, config.endAt);
     return {
+      academicPeriodId: config.id,
       active,
       startAt: config.startAt.toISOString(),
       endAt: config.endAt.toISOString(),
@@ -90,14 +88,13 @@ export class RecoverySettingsService extends TenantScopedService {
     actor: Actor,
     startAt: string,
     endAt: string,
+    expectedAcademicPeriodId?: number,
   ): Promise<RecoveryPeriodView> {
-    const activePeriodId = await this.getActiveAcademicPeriodId(actor);
-    if (!activePeriodId) {
-      throw new BadRequestException(
-        'No existe período académico activo para configurar recuperación',
+    if (actor.role !== UserRole.SECRETARIA)
+      throw new ForbiddenException(
+        'Solo Secretaría configura el periodo de recuperación',
       );
-    }
-
+    const school = this.getActorInstitutionId(actor);
     const start = new Date(startAt);
     const end = new Date(endAt);
 
@@ -111,37 +108,35 @@ export class RecoverySettingsService extends TenantScopedService {
       );
     }
 
-    const existingConfig = await this.prisma.recoveryConfig.findUnique({
-      where: { academicPeriodId: activePeriodId },
-      select: { id: true },
-    });
-
-    if (existingConfig) {
-      await this.prisma.recoveryConfig.update({
-        where: { academicPeriodId: activePeriodId },
-        data: {
-          startAt: start,
-          endAt: end,
-          updatedById: actor.userId,
-        },
-      });
-    } else {
-      const lastConfig = await this.prisma.recoveryConfig.findFirst({
-        orderBy: { id: 'desc' },
-        select: { id: true },
-      });
-      await this.prisma.recoveryConfig.create({
-        data: {
-          id: (lastConfig?.id ?? 0) + 1,
-          startAt: start,
-          endAt: end,
-          updatedById: actor.userId,
-          academicPeriodId: activePeriodId,
-        },
-      });
-    }
+    const academicPeriodId = await withInstitutionPeriodLock(
+      this.prisma,
+      actor,
+      school,
+      async (tx) => {
+        const activePeriodId = await this.getActiveAcademicPeriodId(actor, tx);
+        if (!activePeriodId)
+          throw new BadRequestException(
+            'No existe período académico activo para configurar recuperación',
+          );
+        if (
+          expectedAcademicPeriodId !== undefined &&
+          expectedAcademicPeriodId !== activePeriodId
+        )
+          throw new ConflictException(
+            'El período académico cambió. Actualiza la configuración antes de guardar.',
+          );
+        const data = { startAt: start, endAt: end, updatedById: actor.userId };
+        await tx.recoveryConfig.upsert({
+          where: { academicPeriodId: activePeriodId },
+          create: { ...data, academicPeriodId: activePeriodId },
+          update: data,
+        });
+        return activePeriodId;
+      },
+    );
 
     return {
+      academicPeriodId,
       active: isRecoveryWindowActive(start, end),
       startAt: start.toISOString(),
       endAt: end.toISOString(),
@@ -187,6 +182,11 @@ export class RecoverySettingsService extends TenantScopedService {
     actor: Actor,
     file: { originalname: string; mimetype: string; buffer: Buffer },
   ): Promise<RecoveryScheduleMeta> {
+    if (actor.role !== UserRole.SECRETARIA)
+      throw new ForbiddenException(
+        'Solo Secretaría carga el horario de recuperación',
+      );
+    const school = this.getActorInstitutionId(actor);
     const activePeriodId = await this.getActiveAcademicPeriodId(actor);
     if (!activePeriodId) {
       throw new BadRequestException(
@@ -201,6 +201,11 @@ export class RecoverySettingsService extends TenantScopedService {
     if (file.buffer.length > 10 * 1024 * 1024) {
       throw new BadRequestException('El archivo supera el límite de 10MB');
     }
+    if (!isRecoveryScheduleMimeType(file.mimetype)) {
+      throw new BadRequestException(
+        'Selecciona un archivo PDF, imagen PNG/JPG o documento Word',
+      );
+    }
 
     const ext = path.extname(file.originalname) || '';
     const safeName = `${randomUUID()}${ext}`;
@@ -212,56 +217,43 @@ export class RecoverySettingsService extends TenantScopedService {
     await fs.writeFile(diskPath, file.buffer);
     const dbPath = path.join(relDir, safeName);
 
-    const existingSchedule = await this.prisma.recoverySchedule.findUnique({
-      where: { academicPeriodId: activePeriodId },
-      select: { id: true },
-    });
-
-    const saved = existingSchedule
-      ? await this.prisma.recoverySchedule.update({
+    // Disk I/O stays outside the database lock. If the period changed while
+    // uploading, do not publish the file to a new or closed semester.
+    const saved = await withInstitutionPeriodLock(
+      this.prisma,
+      actor,
+      school,
+      async (tx) => {
+        if (
+          (await this.getActiveAcademicPeriodId(actor, tx)) !== activePeriodId
+        )
+          throw new ConflictException(
+            'El período académico cambió. Vuelve a cargar el horario.',
+          );
+        const data = {
+          originalName: file.originalname,
+          mimeType: file.mimetype,
+          filePath: dbPath,
+          uploadedById: actor.userId,
+        };
+        return tx.recoverySchedule.upsert({
           where: { academicPeriodId: activePeriodId },
-          data: {
-            originalName: file.originalname,
-            mimeType: file.mimetype,
-            filePath: dbPath,
-            uploadedById: actor.userId,
-            uploadedAt: new Date(),
-          },
+          create: { ...data, academicPeriodId: activePeriodId },
+          update: { ...data, uploadedAt: new Date() },
           select: {
             id: true,
             originalName: true,
             mimeType: true,
             uploadedAt: true,
           },
-        })
-      : await (async () => {
-          const lastSchedule = await this.prisma.recoverySchedule.findFirst({
-            orderBy: { id: 'desc' },
-            select: { id: true },
-          });
-          return this.prisma.recoverySchedule.create({
-            data: {
-              id: (lastSchedule?.id ?? 0) + 1,
-              originalName: file.originalname,
-              mimeType: file.mimetype,
-              filePath: dbPath,
-              uploadedById: actor.userId,
-              academicPeriodId: activePeriodId,
-            },
-            select: {
-              id: true,
-              originalName: true,
-              mimeType: true,
-              uploadedAt: true,
-            },
-          });
-        })();
-
-    if (!saved) {
-      throw new NotFoundException(
-        'No se pudo guardar el horario de recuperación',
-      );
-    }
+        });
+      },
+    ).catch(async (error) => {
+      // A failed new file has no published reference; do not remove old
+      // files here (another reader may still be downloading them).
+      await fs.unlink(diskPath).catch(() => undefined);
+      throw error;
+    });
 
     return {
       id: saved.id,

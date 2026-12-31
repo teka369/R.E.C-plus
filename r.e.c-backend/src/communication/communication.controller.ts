@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   DefaultValuePipe,
@@ -144,13 +145,16 @@ export class CommunicationController {
   }
 
   // Notificaciones
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.SECRETARIA)
   @Get('activity-feed')
   @HttpCode(200)
   async getActivityFeed(
     @Request() req: AuthenticatedRequest,
     @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
   ): Promise<ActivityFeedItemDto[]> {
+    if (limit < 1)
+      throw new BadRequestException('Límite de actividad inválido');
     const safeLimit = Math.min(limit, 20);
     return this.service.getActivityFeed(req.user, safeLimit);
   }

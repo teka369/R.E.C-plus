@@ -99,6 +99,13 @@ async function buildTenant(
     },
   });
 
+  await prisma.groupSubject.create({
+    data: {
+      groupId: group.id,
+      subjectId: subject.id,
+      academicPeriodId: period.id,
+    },
+  });
   await prisma.teacherAssignment.create({
     data: {
       teacherId: profesor.id,
@@ -319,6 +326,89 @@ describe('Materials integration', () => {
       expect(current.deletedAt).toBeNull();
     });
 
+    it('P0 stale curriculum: docente no consulta ni crea material o temario con vínculo retirado', async () => {
+      const f = tenantA;
+      await prisma.groupSubject.upsert({
+        where: {
+          groupId_subjectId: { groupId: f.group.id, subjectId: f.subject.id },
+        },
+        update: { isActive: false },
+        create: {
+          groupId: f.group.id,
+          subjectId: f.subject.id,
+          isActive: false,
+        },
+      });
+      const material = await prisma.studyMaterial.create({
+        data: {
+          teacherId: f.profesor.id,
+          groupId: f.group.id,
+          subjectId: f.subject.id,
+          title: 'Material histórico',
+        },
+      });
+      const syllabus = await prisma.syllabus.create({
+        data: {
+          teacherId: f.profesor.id,
+          groupId: f.group.id,
+          subjectId: f.subject.id,
+          title: 'Temario histórico',
+        },
+      });
+      const auth = `Bearer ${f.profesorToken}`;
+      const direct = await request(app!.getHttpServer())
+        .get(`/materials/study/${material.id}`)
+        .set('Authorization', auth);
+      const list = await request(app!.getHttpServer())
+        .get('/materials/study')
+        .set('Authorization', auth);
+      const post = await request(app!.getHttpServer())
+        .post('/materials/study')
+        .set('Authorization', auth)
+        .send({
+          title: 'Intento nuevo',
+          groupId: f.group.id,
+          subjectId: f.subject.id,
+          type: 'LINK',
+          resourceUrl: 'https://example.com/material',
+          visibility: 'GROUP',
+        });
+      const temario = await request(app!.getHttpServer())
+        .get(`/materials/syllabi/${syllabus.id}`)
+        .set('Authorization', auth);
+      const newSyllabus = await request(app!.getHttpServer())
+        .post('/materials/syllabi')
+        .set('Authorization', auth)
+        .send({
+          groupId: f.group.id,
+          subjectId: f.subject.id,
+          title: 'Intento nuevo',
+        });
+      const deleted = await request(app!.getHttpServer())
+        .delete(`/materials/syllabi/${syllabus.id}`)
+        .set('Authorization', auth);
+      const syllabusList = await request(app!.getHttpServer())
+        .get('/materials/syllabi')
+        .set('Authorization', auth);
+      expect([
+        direct.status,
+        post.status,
+        temario.status,
+        newSyllabus.status,
+        deleted.status,
+      ]).toEqual([403, 403, 403, 403, 403]);
+      expect(syllabusList.status).toBe(200);
+      expect(syllabusList.body).toEqual([]);
+      expect(
+        await prisma.syllabus.findUnique({ where: { id: syllabus.id } }),
+      ).toEqual(syllabus);
+      expect(list.status).toBe(200);
+      expect(list.body.data).toEqual([]);
+      expect(
+        await prisma.studyMaterial.findUnique({ where: { id: material.id } }),
+      ).toEqual(material);
+    });
+
     it('P0 materiales: el docente no recibe combinaciones grupo/materia no asignadas ni temarios ajenos a ellas', async () => {
       const group2 = await prisma.group.create({
         data: {
@@ -329,6 +419,9 @@ describe('Materials integration', () => {
       });
       const subject2 = await prisma.subject.create({
         data: { institutionId: tenantA.institution.id, nombre: 'Otra materia' },
+      });
+      await prisma.groupSubject.create({
+        data: { groupId: group2.id, subjectId: subject2.id },
       });
       await prisma.teacherAssignment.create({
         data: {
@@ -446,6 +539,110 @@ describe('Materials integration', () => {
         gradeWide.id,
         current.id,
       ]);
+    });
+
+    it('P0 stale curriculum: matrícula ACTIVE en período cerrado no concede material ni recibe avisos', async () => {
+      const f = tenantA;
+      const original = await prisma.studyMaterial.create({
+        data: {
+          teacherId: f.profesor.id,
+          groupId: f.group.id,
+          subjectId: f.subject.id,
+          title: 'Material anterior',
+          visibility: 'GROUP',
+        },
+      });
+      await prisma.academicPeriod.update({
+        where: { id: f.period.id },
+        data: { estado: 'CLOSED' },
+      });
+      const next = await prisma.academicPeriod.create({
+        data: {
+          institutionId: f.institution.id,
+          nombre: 'Período actual',
+          codigo: 'P-NUEVO',
+          estado: 'ACTIVE',
+          fechaInicio: new Date('2027-01-01'),
+          fechaFin: new Date('2027-12-31'),
+        },
+      });
+      const auth = `Bearer ${f.estudianteToken}`;
+      expect(
+        (
+          await request(app!.getHttpServer())
+            .get('/materials/study')
+            .set('Authorization', auth)
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await request(app!.getHttpServer())
+            .get(`/materials/study/${original.id}`)
+            .set('Authorization', auth)
+        ).status,
+      ).toBe(403);
+      const newGroup = await prisma.group.create({
+        data: {
+          institutionId: f.institution.id,
+          gradeId: f.grade.id,
+          nombre: 'Actual',
+        },
+      });
+      await prisma.groupSubject.create({
+        data: {
+          groupId: newGroup.id,
+          subjectId: f.subject.id,
+          academicPeriodId: next.id,
+        },
+      });
+      await prisma.teacherAssignment.create({
+        data: {
+          teacherId: f.profesor.id,
+          groupId: newGroup.id,
+          subjectId: f.subject.id,
+        },
+      });
+      await prisma.studentGroup.create({
+        data: {
+          studentId: f.estudiante.id,
+          groupId: newGroup.id,
+          academicPeriodId: next.id,
+        },
+      });
+      const teacherAuth = `Bearer ${f.profesorToken}`;
+      const create = (groupId: number, title: string) =>
+        request(app!.getHttpServer())
+          .post('/materials/study')
+          .set('Authorization', teacherAuth)
+          .send({
+            groupId,
+            subjectId: f.subject.id,
+            title,
+            type: 'LINK',
+            visibility: 'GROUP',
+            resourceUrl: 'https://example.com/qa',
+          });
+      expect(
+        (await create(f.group.id, 'No notificar matrícula cerrada')).status,
+      ).toBe(201);
+      const current = await create(newGroup.id, 'Material actual notificado');
+      expect(current.status).toBe(201);
+      const list = await request(app!.getHttpServer())
+        .get('/materials/study')
+        .set('Authorization', auth);
+      expect(list.status).toBe(200);
+      expect(list.body.data.map((row: { id: number }) => row.id)).toEqual([
+        current.body.id,
+      ]);
+      const notices = await prisma.notification.findMany({
+        where: { userId: f.estudiante.id, type: 'MATERIAL' },
+      });
+      expect(
+        notices.some((n) => n.body.includes('No notificar matrícula cerrada')),
+      ).toBe(false);
+      expect(
+        notices.some((n) => n.body.includes('Material actual notificado')),
+      ).toBe(true);
     });
 
     it('P0 materiales: filtros y total se aplican antes de paginar, incluidas búsquedas antiguas y autor', async () => {

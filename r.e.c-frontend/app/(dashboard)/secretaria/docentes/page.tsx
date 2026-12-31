@@ -1,9 +1,10 @@
 "use client";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import Button from "@/components/ui/Button";
 import Input from "@/components/ui/Input";
-import { usersApi, type UserDTO } from "@/lib/usersApi";
+import { type UserDTO, type PaginatedResult } from "@/lib/usersApi";
+import { useApi } from "@/hooks/useApi";
 import Select from "@/components/ui/Select";
 import { academicApi } from "@/lib/academicApi";
 import { getErrorMessage } from "@/lib/errors";
@@ -16,6 +17,7 @@ type TeacherAssignmentItem = {
   subjectId: number;
   groupLabel: string;
   subjectName: string;
+  curriculumActive: boolean;
 };
 
 type TeacherAssignmentsState = {
@@ -34,8 +36,9 @@ type GroupSubjectsState = {
 };
 
 export default function SecretariaDocentesPage() {
-  const [users, setUsers] = useState<UserDTO[]>([]);
   const [query, setQuery] = useState("");
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
   const [groups, setGroups] = useState<{ id: number; label: string }[]>([]);
   const [assignments, setAssignments] = useState<Record<number, { groupId?: string; subjectId?: string }>>({});
   const [assignStatus, setAssignStatus] = useState<Record<number, AssignStatus>>({});
@@ -46,34 +49,64 @@ export default function SecretariaDocentesPage() {
   const [selectedTeachers, setSelectedTeachers] = useState<Record<number, boolean>>({});
   const [bulkAssignment, setBulkAssignment] = useState<{ groupId: string; subjectId: string }>({ groupId: "", subjectId: "" });
   const [bulkStatus, setBulkStatus] = useState<{ loading: boolean; message?: string; tone?: "ok" | "error" }>({ loading: false });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [groupsError, setGroupsError] = useState<string | null>(null);
+  const [groupsLoading, setGroupsLoading] = useState(true);
+  const [groupsAttempt, setGroupsAttempt] = useState(0);
+  const groupRequests = useRef(new Set<number>());
+  const assignmentRequests = useRef(new Set<number>());
 
   useEffect(() => {
-    let cancelled = false;
-    Promise.all([usersApi.list("PROFESOR"), academicApi.listGroups()])
-      .then(([teachers, groupList]) => {
-        if (cancelled) return;
-        setUsers(teachers);
-        setGroups(groupList.map((g) => ({ id: g.id, label: `${g.grade?.nombre ?? g.gradeId}-${g.nombre}` })));
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setError(getErrorMessage(err, "No se pudo cargar el directorio de docentes"));
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    const timer = setTimeout(() => setSearch(query.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [query]);
+  useEffect(() => {
+    const controller = new AbortController();
+    academicApi.listGroups(controller.signal).then(list => {
+      if (controller.signal.aborted) return;
+      setGroups(list.map(g => ({id:g.id,label:`${g.grade?.nombre ?? g.gradeId}-${g.nombre}`})));
+      setGroupsError(null);
+    }).catch((cause: unknown) => {
+      if (!controller.signal.aborted) setGroupsError(getErrorMessage(cause,"No se pudieron cargar los grupos."));
+    }).finally(() => {
+      if (!controller.signal.aborted) setGroupsLoading(false);
+    });
+    return () => controller.abort();
+  }, [groupsAttempt]);
+  const params = new URLSearchParams({ role:"PROFESOR", page:String(page), limit:"20" });
+  if (search) params.set("q",search);
+  const ready = search === query.trim();
+  const {data:directory, isLoading, isValidating, error, mutate} = useApi<PaginatedResult<UserDTO>>(
+    ready ? `/users?${params}` : null, {shouldRetryOnError:false,keepPreviousData:false},
+  );
+  const loading = !ready || isLoading;
+  const visible = ready && !error ? directory?.data ?? [] : [];
+  const meta = ready && !error ? directory?.meta : undefined;
+  const selectedVisibleTeacherIds = visible.filter(u=>selectedTeachers[u.id]).map(u=>u.id);
+  const mutating = bulkStatus.loading || removingAssignmentId !== null || Object.values(assignStatus).some(status=>status==="loading");
+  const unavailable = loading || isValidating || Boolean(error) || !meta || groupsLoading || Boolean(groupsError);
+  const bulkGroupId = Number(bulkAssignment.groupId || 0);
+  const bulkSubjectOptions = bulkGroupId ? (groupSubjectsMap[bulkGroupId]?.options ?? []) : [];
+  const census = loading ? "Cargando el directorio…" : error || !meta ? "No se pudo consultar el directorio"
+    : `${meta.total} ${search ? (meta.total===1?"docente encontrado":"docentes encontrados") : (meta.total===1?"docente":"docentes")}${groupsLoading||groupsError?"":` · ${groups.length} ${groups.length===1?"grupo disponible":"grupos disponibles"}`}`;
+
+  function changePage(next: number) {
+    setPage(next);
+    setSelectedTeachers({});
+    setBulkStatus({loading:false});
+  }
+  function mergeAssignment(teacherId:number,item:TeacherAssignmentItem) {
+    setTeacherAssignmentsMap(prev=>{
+      const current=prev[teacherId];
+      if(!current?.loaded)return prev;
+      return {...prev,[teacherId]:{...current,items:[...current.items.filter(a=>a.groupId!==item.groupId||a.subjectId!==item.subjectId),item]}};
+    });
+  }
 
   async function ensureGroupSubjects(groupId: number) {
     if (!groupId) return;
     const cached = groupSubjectsMap[groupId];
-    if (cached?.loaded || cached?.loading) return;
+    if (cached?.loaded || groupRequests.current.has(groupId)) return;
+    groupRequests.current.add(groupId);
 
     setGroupSubjectsMap((prev) => ({
       ...prev,
@@ -92,10 +125,12 @@ export default function SecretariaDocentesPage() {
         ...prev,
         [groupId]: { loading: false, loaded: false, options: prev[groupId]?.options ?? [],error:getErrorMessage(cause,"No se pudieron cargar las materias.") },
       }));
-    }
+    } finally { groupRequests.current.delete(groupId); }
   }
 
   async function loadTeacherAssignments(teacherId: number, expandAfterLoad = false): Promise<TeacherAssignmentItem[]> {
+    if (assignmentRequests.current.has(teacherId)) return [];
+    assignmentRequests.current.add(teacherId);
     setTeacherAssignmentsMap((prev) => ({
       ...prev,
       [teacherId]: {
@@ -114,6 +149,7 @@ export default function SecretariaDocentesPage() {
         subjectId: a.subject.id,
         groupLabel: `${a.group.grade?.nombre}-${a.group.nombre}`,
         subjectName: a.subject.nombre,
+        curriculumActive: a.curriculumActive !== false,
       }));
 
       setTeacherAssignmentsMap((prev) => ({
@@ -139,99 +175,39 @@ export default function SecretariaDocentesPage() {
         },
       }));
       return [];
-    }
+    } finally { assignmentRequests.current.delete(teacherId); }
   }
-
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return users.filter((u) => !q || `${u.nombres} ${u.apellidos} ${u.email} ${u.codigo}`.toLowerCase().includes(q));
-  }, [users, query]);
-
-  const selectedVisibleTeacherIds = useMemo(
-    () => visible.filter((u) => selectedTeachers[u.id]).map((u) => u.id),
-    [visible, selectedTeachers],
-  );
-
-  const bulkGroupId = Number(bulkAssignment.groupId || 0);
-  const bulkSubjectOptions = bulkGroupId ? (groupSubjectsMap[bulkGroupId]?.options ?? []) : [];
-  const census = loading
-    ? "Cargando el directorio…"
-    : `${users.length} ${users.length === 1 ? "docente" : "docentes"} · ${groups.length} ${groups.length === 1 ? "grupo disponible" : "grupos disponibles"}`;
 
   async function runBulkTeacherAssignment() {
     const groupId = Number(bulkAssignment.groupId);
     const subjectId = Number(bulkAssignment.subjectId);
-    if (!groupId || !subjectId || selectedVisibleTeacherIds.length === 0) return;
-
-    const groupLabel = groups.find((g) => g.id === groupId)?.label ?? String(groupId);
-    const subjectName = bulkSubjectOptions.find((s) => s.id === subjectId)?.nombre ?? String(subjectId);
-    let assigned = 0;
-    let failed = 0;
-
-    setBulkStatus({ loading: true });
-    setAssignStatus((prev) => {
-      const next = { ...prev };
-      for (const id of selectedVisibleTeacherIds) next[id] = "loading";
-      return next;
-    });
-
-    const results = await Promise.allSettled(
-      selectedVisibleTeacherIds.map(async (teacherId) => {
-        const created = await academicApi.assignTeacher(teacherId, groupId, subjectId);
-        return { teacherId, assignmentId: created.id };
-      }),
-    );
-
-    const nextStatus: Record<number, AssignStatus> = {};
-    const updates: Record<number, TeacherAssignmentsState> = {};
-
-    for (let i = 0; i < results.length; i += 1) {
-      const result = results[i];
-      const teacherId = selectedVisibleTeacherIds[i];
-
-      if (result.status === "fulfilled") {
-        assigned += 1;
-        nextStatus[teacherId] = "ok";
-        const prevState = teacherAssignmentsMap[teacherId];
-        if (prevState?.loaded) {
-          updates[teacherId] = {
-            ...prevState,
-            items: [
-              ...prevState.items,
-              {
-                id: result.value.assignmentId,
-                groupId,
-                subjectId,
-                groupLabel,
-                subjectName,
-              },
-            ],
-          };
-        }
-      } else {
-        failed += 1;
-        nextStatus[teacherId] = "error";
+    if (!groupId || !subjectId || selectedVisibleTeacherIds.length===0 || unavailable || mutating || !bulkSubjectOptions.some(s=>s.id===subjectId)) return;
+    const groupLabel = groups.find(g=>g.id===groupId)?.label ?? String(groupId);
+    const subjectName = bulkSubjectOptions.find(s=>s.id===subjectId)?.nombre ?? String(subjectId);
+    const ids = [...selectedVisibleTeacherIds];
+    if (!window.confirm(`¿Confirmar la materia ${subjectName} en ${groupLabel} para ${ids.length} docentes de esta página? Las asignaciones existentes se conservan.`)) return;
+    let assigned=0;
+    let failed=0;
+    const retry:Record<number,boolean>={};
+    setBulkStatus({loading:true});
+    setAssignStatus(prev=>({...prev,...Object.fromEntries(ids.map(id=>[id,"loading" as const]))}));
+    // The API serializes curriculum writes for the same school. Avoid
+    // flooding its single lock with 20 simultaneous transactions.
+    for(const teacherId of ids) {
+      try {
+        const created=await academicApi.assignTeacher(teacherId,groupId,subjectId);
+        mergeAssignment(teacherId,{id:created.id,groupId,subjectId,groupLabel,subjectName,curriculumActive:true});
+        setAssignStatus(prev=>({...prev,[teacherId]:"ok"}));
+        setAssignmentError(prev=>({...prev,[teacherId]:""}));
+        assigned++;
+      } catch(cause) {
+        failed++;retry[teacherId]=true;
+        setAssignStatus(prev=>({...prev,[teacherId]:"error"}));
+        setAssignmentError(prev=>({...prev,[teacherId]:getErrorMessage(cause,"No se pudo asignar la materia.")}));
       }
     }
-
-    setAssignStatus((prev) => ({ ...prev, ...nextStatus }));
-    if (Object.keys(updates).length > 0) {
-      setTeacherAssignmentsMap((prev) => ({ ...prev, ...updates }));
-    }
-
-    setAssignments((prev) => {
-      const next = { ...prev };
-      for (const id of selectedVisibleTeacherIds) {
-        next[id] = { groupId: "", subjectId: "" };
-      }
-      return next;
-    });
-    setSelectedTeachers({});
-    setBulkStatus({
-      loading: false,
-      tone: failed > 0 ? "error" : "ok",
-      message: `Asignados: ${assigned}. Fallidos: ${failed}.`,
-    });
+    setSelectedTeachers(retry);
+    setBulkStatus({loading:false,tone:failed?"error":"ok",message:`Asignaciones confirmadas: ${assigned}. Fallidas: ${failed}.`});
   }
 
   async function toggleAssignments(teacher: UserDTO) {
@@ -243,17 +219,15 @@ export default function SecretariaDocentesPage() {
       }));
       return;
     }
-    if (!state?.loaded) {
-      await loadTeacherAssignments(Number(teacher.id), true);
-      return;
-    }
-    setTeacherAssignmentsMap((m) => ({ ...m, [teacher.id]: { ...m[teacher.id], expanded: true } }));
+    // Reopen against the server: another secretary could have changed the
+    // assignment while this row was collapsed.
+    await loadTeacherAssignments(Number(teacher.id), true);
   }
 
   async function assignOne(teacher: UserDTO) {
     const gid = Number(assignments[teacher.id]?.groupId);
     const sid = Number(assignments[teacher.id]?.subjectId);
-    if (!gid || !sid || assignStatus[teacher.id]==="loading") return;
+    if (!gid || !sid || unavailable || mutating || !subjectOptions(gid).some(s=>s.id===sid)) return;
     try {
       setAssignStatus(s=>({...s,[teacher.id]:"loading"}));
       setAssignmentError(s=>({...s,[teacher.id]:""}));
@@ -265,7 +239,7 @@ export default function SecretariaDocentesPage() {
       if(teacherAssignmentsMap[teacher.id]?.loaded){
         setTeacherAssignmentsMap(m=>{
           const current=m[teacher.id];
-          const newItem={id:created.id,groupId:gid,subjectId:sid,groupLabel,subjectName};
+          const newItem={id:created.id,groupId:gid,subjectId:sid,groupLabel,subjectName,curriculumActive:true};
           return {...m,[teacher.id]:{...current,items:[...current.items.filter(item=>item.groupId!==gid||item.subjectId!==sid),newItem],expanded:true}};
         });
       }else{
@@ -285,7 +259,7 @@ export default function SecretariaDocentesPage() {
   }
 
   async function removeAssignment(teacher: UserDTO, item: TeacherAssignmentItem) {
-    if(removingAssignmentId!==null)return;
+    if(unavailable||mutating)return;
     if (!window.confirm(`¿Quitar ${item.subjectName} de ${teacher.nombres} ${teacher.apellidos} en ${item.groupLabel}? Se retira su asignación actual; las notas anteriores se conservan.`)) return;
     setRemovingAssignmentId(item.id);
     setAssignmentError(s=>({...s,[teacher.id]:""}));
@@ -318,7 +292,7 @@ export default function SecretariaDocentesPage() {
               setAssignments((prev) => ({ ...prev, [teacher.id]: { groupId: nextGroupId, subjectId: "" } }));
               if (nextGroupId) void ensureGroupSubjects(Number(nextGroupId));
             }}
-            disabled={groups.length === 0 || assignStatus[teacher.id] === "loading"}
+            disabled={unavailable || mutating || groups.length === 0}
           />
           <Select
             label="Materia"
@@ -328,7 +302,7 @@ export default function SecretariaDocentesPage() {
             ]}
             value={assignments[teacher.id]?.subjectId || ""}
             onChange={(e) => setAssignments((prev) => ({ ...prev, [teacher.id]: { ...(prev[teacher.id] || {}), subjectId: e.target.value } }))}
-            disabled={!selectedGroupId || loadingSubjects || assignStatus[teacher.id] === "loading"}
+            disabled={unavailable || mutating || !selectedGroupId || loadingSubjects || Boolean(groupSubjectsMap[selectedGroupId]?.error)}
           />
         </div>
         {selectedGroupId&&groupSubjectsMap[selectedGroupId]?.error ? <div role="alert" className="text-xs text-rec-danger-text">
@@ -338,7 +312,7 @@ export default function SecretariaDocentesPage() {
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
-            disabled={!assignments[teacher.id]?.groupId || !assignments[teacher.id]?.subjectId || assignStatus[teacher.id] === "loading"}
+            disabled={unavailable || mutating || !assignments[teacher.id]?.groupId || !assignments[teacher.id]?.subjectId || !options.some(s=>s.id===Number(assignments[teacher.id]?.subjectId))}
             onClick={() => void assignOne(teacher)}
           >
             Asignar materia
@@ -365,8 +339,8 @@ export default function SecretariaDocentesPage() {
         <ul aria-label="Asignaciones" className="space-y-2">
           {state.items.map((item) => (
             <li key={item.id} className="flex items-center justify-between gap-3 text-sm">
-              <span className="min-w-0 text-rec-text-primary">{item.subjectName} · {item.groupLabel}</span>
-              <button type="button" aria-label={`Quitar ${item.subjectName} de ${item.groupLabel}`} disabled={removingAssignmentId!==null} className="shrink-0 text-xs font-semibold text-rec-danger-text disabled:opacity-50" onClick={() => void removeAssignment(teacher, item)}>
+              <span className="min-w-0 text-rec-text-primary">{item.subjectName} · {item.groupLabel}{!item.curriculumActive && <span className="block text-xs text-rec-warning-text">Vínculo sin materia vigente. No otorga acceso.</span>}</span>
+              <button type="button" aria-label={`Quitar ${item.subjectName} de ${item.groupLabel}`} disabled={unavailable||mutating||state.loading||Boolean(state.error)} className="shrink-0 text-xs font-semibold text-rec-danger-text disabled:opacity-50" onClick={() => void removeAssignment(teacher, item)}>
                 Quitar
               </button>
             </li>
@@ -384,7 +358,7 @@ export default function SecretariaDocentesPage() {
           Acciones
         </summary>
         <div className="absolute right-0 z-10 mt-1 min-w-48 rounded-lg border border-rec-border-default bg-rec-bg-elevated p-1 shadow-sm">
-          <button type="button" aria-expanded={expanded} className="block w-full rounded-md px-3 py-2 text-left text-sm text-rec-text-primary hover:bg-rec-bg-muted" onClick={() => void toggleAssignments(teacher)}>
+          <button type="button" aria-expanded={expanded} disabled={mutating||Boolean(teacherAssignmentsMap[teacher.id]?.loading)} className="block w-full rounded-md px-3 py-2 text-left text-sm text-rec-text-primary hover:bg-rec-bg-muted" onClick={() => void toggleAssignments(teacher)}>
             {expanded ? "Ocultar asignaciones" : "Ver asignaciones"}
           </button>
           <Link href={`/secretaria/usuarios/edit/${teacher.publicId}`} prefetch={false} className="block rounded-md px-3 py-2 text-sm text-rec-text-primary hover:bg-rec-bg-muted">Editar</Link>
@@ -412,13 +386,20 @@ export default function SecretariaDocentesPage() {
         </div>
       </header>
 
-      {error ? <p className="rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text" role="alert">{error}</p> : null}
+      {!loading && error ? <div className="flex flex-wrap items-center gap-3 rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text" role="alert">
+        {getErrorMessage(error,"No se pudo cargar el directorio de docentes.")}
+        <Button variant="secondary" onClick={()=>void mutate()}>Reintentar directorio</Button>
+      </div> : null}
+      {groupsError ? <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-rec-danger-text">{groupsError}
+        <Button variant="secondary" onClick={()=>{setGroupsLoading(true);setGroupsAttempt(n=>n+1);}}>Reintentar grupos</Button>
+      </div>:null}
 
-      <Input label="Buscar" placeholder="Nombre, correo o código" value={query} onChange={(e) => setQuery(e.target.value)} />
+      <Input label="Buscar" placeholder="Nombre, correo o código" value={query} maxLength={120} disabled={mutating} onChange={e=>{setQuery(e.target.value);changePage(1);}} />
+      {meta && <p className="text-sm text-rec-text-secondary" role="status">{meta.total} {meta.total===1?"docente":"docentes"} {search?(meta.total===1?"encontrado":"encontrados"):"en el colegio"} · Página {meta.page} de {Math.max(1,meta.totalPages)} · {visible.length} {visible.length===1?"visible":"visibles"}.</p>}
 
-      <section className="space-y-3 border-y border-rec-border-default py-4">
+      <section aria-labelledby="teacher-bulk-title" className="space-y-3 border-y border-rec-border-default py-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
-          <h2 className="text-sm font-semibold text-rec-text-primary">Asignación masiva</h2>
+          <h2 id="teacher-bulk-title" className="text-sm font-semibold text-rec-text-primary">Asignación masiva</h2>
           <p className="text-xs text-rec-text-muted">{selectedVisibleTeacherIds.length} seleccionados en esta vista</p>
         </div>
         <div className="grid gap-3 lg:grid-cols-2">
@@ -431,7 +412,7 @@ export default function SecretariaDocentesPage() {
               setBulkAssignment({ groupId: nextGroupId, subjectId: "" });
               if (nextGroupId) void ensureGroupSubjects(Number(nextGroupId));
             }}
-            disabled={bulkStatus.loading || groups.length === 0}
+            disabled={unavailable || mutating || groups.length === 0}
           />
           <Select
             label="Materia"
@@ -441,9 +422,10 @@ export default function SecretariaDocentesPage() {
             ]}
             value={bulkAssignment.subjectId}
             onChange={(e) => setBulkAssignment((prev) => ({ ...prev, subjectId: e.target.value }))}
-            disabled={!bulkAssignment.groupId || bulkStatus.loading || Boolean(groupSubjectsMap[bulkGroupId]?.loading)}
+            disabled={unavailable || mutating || !bulkAssignment.groupId || Boolean(groupSubjectsMap[bulkGroupId]?.loading) || Boolean(groupSubjectsMap[bulkGroupId]?.error)}
           />
         </div>
+        {bulkGroupId && groupSubjectsMap[bulkGroupId]?.error ? <div role="alert" className="text-sm text-rec-danger-text">{groupSubjectsMap[bulkGroupId].error} <button type="button" className="underline font-semibold" onClick={()=>void ensureGroupSubjects(bulkGroupId)}>Reintentar materias</button></div>:null}
         <div className="flex flex-wrap gap-2">
           <Button
             variant="secondary"
@@ -455,16 +437,16 @@ export default function SecretariaDocentesPage() {
                 return next;
               });
             }}
-            disabled={visible.length === 0 || bulkStatus.loading}
+            disabled={visible.length === 0 || unavailable || mutating}
           >
             Seleccionar visibles
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => setSelectedTeachers({})} disabled={selectedVisibleTeacherIds.length === 0 || bulkStatus.loading}>
+          <Button variant="secondary" size="sm" onClick={() => setSelectedTeachers({})} disabled={selectedVisibleTeacherIds.length === 0 || mutating}>
             Limpiar selección
           </Button>
           <Button
             size="sm"
-            disabled={!bulkAssignment.groupId || !bulkAssignment.subjectId || selectedVisibleTeacherIds.length === 0 || bulkStatus.loading}
+            disabled={unavailable || mutating || !bulkAssignment.groupId || !bulkAssignment.subjectId || selectedVisibleTeacherIds.length === 0 || !bulkSubjectOptions.some(s=>s.id===Number(bulkAssignment.subjectId))}
             onClick={() => void runBulkTeacherAssignment()}
           >
             {bulkStatus.loading ? "Asignando…" : "Asignar materia"}
@@ -478,7 +460,7 @@ export default function SecretariaDocentesPage() {
       {loading ? <p className="text-sm text-rec-text-muted">Cargando docentes…</p> : null}
       {!loading && !error && visible.length === 0 ? (
         <p className="text-sm text-rec-text-muted">
-          {users.length === 0 ? "Todavía no hay docentes. El registro individual está arriba." : "Ningún docente coincide con la búsqueda."}
+          {search ? "Ningún docente coincide con la búsqueda." : meta?.total===0 ? "Todavía no hay docentes. El registro individual está arriba." : "No hay docentes en esta página."}
         </p>
       ) : null}
 
@@ -494,6 +476,7 @@ export default function SecretariaDocentesPage() {
                       className="mt-1 size-4"
                       aria-label={`Seleccionar a ${teacher.nombres} ${teacher.apellidos}`}
                       checked={Boolean(selectedTeachers[teacher.id])}
+                      disabled={unavailable||mutating}
                       onChange={(e) => setSelectedTeachers((prev) => ({ ...prev, [teacher.id]: e.target.checked }))}
                     />
                     <span className="min-w-0">
@@ -530,6 +513,7 @@ export default function SecretariaDocentesPage() {
                         className="size-4"
                         aria-label={`Seleccionar a ${teacher.nombres} ${teacher.apellidos}`}
                         checked={Boolean(selectedTeachers[teacher.id])}
+                      disabled={unavailable||mutating}
                         onChange={(e) => setSelectedTeachers((prev) => ({ ...prev, [teacher.id]: e.target.checked }))}
                       />
                     </td>
@@ -544,7 +528,7 @@ export default function SecretariaDocentesPage() {
                     </td>
                     <td className="py-3">
                       <div className="flex flex-col items-start gap-1">
-                        <button type="button" aria-expanded={Boolean(teacherAssignmentsMap[teacher.id]?.expanded)} className="text-sm font-semibold text-rec-text-primary" onClick={() => void toggleAssignments(teacher)}>
+                        <button type="button" aria-expanded={Boolean(teacherAssignmentsMap[teacher.id]?.expanded)} disabled={mutating||Boolean(teacherAssignmentsMap[teacher.id]?.loading)} className="text-sm font-semibold text-rec-text-primary" onClick={() => void toggleAssignments(teacher)}>
                           {teacherAssignmentsMap[teacher.id]?.expanded ? "Ocultar asignaciones" : "Ver asignaciones"}
                         </button>
                         <Link href={`/secretaria/usuarios/edit/${teacher.publicId}`} prefetch={false} className="text-sm font-semibold text-rec-primary">Editar</Link>
@@ -558,6 +542,11 @@ export default function SecretariaDocentesPage() {
           </div>
         </>
       ) : null}
+      {meta && meta.totalPages>1 ? <nav aria-label="Paginación de docentes" className="flex flex-wrap items-center justify-between gap-3 border-t border-rec-border-default pt-3">
+        <Button variant="secondary" disabled={page<=1||mutating||isValidating} onClick={()=>changePage(page-1)}>Anterior</Button>
+        <span className="text-sm text-rec-text-secondary">Página {meta.page} de {meta.totalPages}</span>
+        <Button variant="secondary" disabled={page>=meta.totalPages||mutating||isValidating} onClick={()=>changePage(page+1)}>Siguiente</Button>
+      </nav>:null}
     </section>
   );
 }

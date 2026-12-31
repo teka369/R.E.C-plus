@@ -290,6 +290,13 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
     });
     it('no crea una observación nueva en un grupo histórico y conserva la lectura personal', async () => {
       const f = await moveWithHistory();
+      await prisma.groupSubject.create({
+        data: {
+          groupId: f.currentGroup.id,
+          subjectId: tenantA.subject.id,
+          academicPeriodId: f.currentPeriod.id,
+        },
+      });
       const post = (gid: number) =>
         request(app.getHttpServer())
           .post('/communication/feedback')
@@ -1745,11 +1752,15 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
   // ─── MATERIALS ────────────────────────────────────────────────────
   describe('Materials: Profesor A no ve materiales de B', () => {
     it('GET /materials/study no devuelve materiales de B', async () => {
+      await prisma.groupSubject.create({
+        data: { groupId: tenantA.group.id, subjectId: tenantA.subject.id },
+      });
       const res = await request(app.getHttpServer())
         .get('/materials/study')
         .set('Authorization', `Bearer ${tenantA.profesorToken}`);
       expect(res.status).toBe(200);
       const titles = (res.body.data ?? res.body).map((m: any) => m.title);
+      expect(titles).toContain(tenantA.material.title);
       expect(titles).not.toContain(tenantB.material.title);
     });
 

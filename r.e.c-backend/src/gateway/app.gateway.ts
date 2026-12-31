@@ -8,7 +8,13 @@ import {
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
-import { Inject, UsePipes, ValidationPipe, forwardRef } from '@nestjs/common';
+import {
+  HttpException,
+  Inject,
+  UsePipes,
+  ValidationPipe,
+  forwardRef,
+} from '@nestjs/common';
 import type { Namespace } from 'socket.io';
 import { RecoveryService } from '../recovery/recovery.service';
 import { AppGatewayService } from './app-gateway.service';
@@ -109,22 +115,29 @@ export class AppGateway
     const actor = client.data.user;
     if (!actor || !payload?.requestId) return;
 
-    await this.recoveryService.assertRequestAccess(actor, payload.requestId);
-    const saved = await this.recoveryService.createMessage(
-      actor,
-      payload.requestId,
-      {
-        body: payload.body,
-      },
-    );
-    const room = this.getRecoveryRoom(actor, payload.requestId);
-    await this.access.deliver(
-      this.server,
-      room,
-      'recovery:newMessage',
-      saved,
-      payload.requestId,
-    );
-    return saved;
+    try {
+      const saved = await this.recoveryService.createMessage(
+        actor,
+        payload.requestId,
+        {
+          body: payload.body,
+        },
+      );
+      const room = this.getRecoveryRoom(actor, payload.requestId);
+      await this.access.deliver(
+        this.server,
+        room,
+        'recovery:newMessage',
+        saved,
+        payload.requestId,
+      );
+      return saved;
+    } catch (error) {
+      // Preserve the successful message ACK contract. Expected domain errors
+      // also get an acknowledgement, so a client never clears an unsent draft.
+      if (error instanceof HttpException && error.getStatus() < 500)
+        return { error: error.message };
+      throw error;
+    }
   }
 }

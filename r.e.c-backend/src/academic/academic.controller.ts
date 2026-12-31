@@ -38,6 +38,7 @@ import { PromoteGradeDto } from './dto/promote-grade.dto';
 import { PaginationQuery } from '../common/dto/pagination.dto';
 import { UpdateGradingPolicyDto } from './dto/update-grading-policy.dto';
 import { TeacherLoadSummaryDto } from './dto/teacher-load-summary.dto';
+import { TeacherLoadSummaryQuery } from './dto/teacher-load-summary-query.dto';
 
 type AuthenticatedRequest = {
   user: {
@@ -376,8 +377,9 @@ export class AcademicController {
   @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
   async getTeacherLoadSummary(
     @Req() req: AuthenticatedRequest,
+    @Query() query: TeacherLoadSummaryQuery,
   ): Promise<TeacherLoadSummaryDto[]> {
-    return this.academic.getTeacherLoadSummary(req.user);
+    return this.academic.getTeacherLoadSummary(req.user, query.limit);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)

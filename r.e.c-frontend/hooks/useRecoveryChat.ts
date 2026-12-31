@@ -1,83 +1,105 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useAuth } from "@/hooks/useAuth";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSocket } from "@/hooks/useSocket";
 import type { RecoveryMessage } from "@/lib/recoveryApi";
 
-type SendPayload = {
-  body: string;
-  requestId: number;
-};
+type SendPayload = { body: string; requestId: number };
 
-export function useRecoveryChat(requestId: number | null, initialMessages: RecoveryMessage[]) {
-  const { user } = useAuth();
+export function useRecoveryChat(
+  requestId: number | null,
+  initialMessages: RecoveryMessage[],
+) {
   const { socket, isConnected, joinRecovery, leaveRecovery } = useSocket();
-  const [messages, setMessages] = useState<RecoveryMessage[]>(initialMessages);
-  const optimisticIdRef = useRef(-1);
-  const incomingKey = `${requestId ?? "none"}:${initialMessages.map((m) => m.id).join(",")}`;
-  const [seenKey, setSeenKey] = useState(incomingKey);
-  if (incomingKey !== seenKey) {
-    setSeenKey(incomingKey);
-    setMessages(initialMessages);
-  }
+  const [live, setLive] = useState<Record<number, RecoveryMessage[]>>({});
+  const pending = useRef(new Set<number>());
+  const [sendingIds, setSendingIds] = useState<number[]>([]);
+  const receive = useCallback((message: RecoveryMessage) => {
+    setLive((prev) => {
+      const known = prev[message.requestId] ?? [];
+      if (known.some((m) => m.id === message.id)) return prev;
+      return { ...prev, [message.requestId]: [...known, message] };
+    });
+  }, []);
+
+  const messages = useMemo(() => {
+    if (!requestId) return [];
+    const byId = new Map<number, RecoveryMessage>();
+    for (const m of [...initialMessages, ...(live[requestId] ?? [])])
+      if (m.requestId === requestId) byId.set(m.id, m);
+    return [...byId.values()].sort((a, b) => a.id - b.id);
+  }, [requestId, initialMessages, live]);
 
   useEffect(() => {
-    if (!requestId || !socket || !isConnected) {
-      return;
-    }
+    if (!requestId || !socket || !isConnected) return;
     const onMessage = (incoming: RecoveryMessage) => {
-      if (incoming.requestId !== requestId) return;
-      setMessages((prev) => {
-        if (prev.some((m) => m.id === incoming.id)) return prev;
-        const next = [...prev];
-        const optimisticIdx = next.findIndex(
-          (m) =>
-            m.id < 0 &&
-            m.authorId === incoming.authorId &&
-            m.body === incoming.body &&
-            Math.abs(new Date(m.createdAt).getTime() - new Date(incoming.createdAt).getTime()) < 15000,
-        );
-        if (optimisticIdx >= 0) next.splice(optimisticIdx, 1);
-        next.push(incoming);
-        return next;
-      });
+      if (incoming.requestId === requestId) receive(incoming);
     };
     socket.on("recovery:newMessage", onMessage);
     joinRecovery(requestId);
-
     return () => {
       socket.off("recovery:newMessage", onMessage);
       leaveRecovery(requestId);
     };
-  }, [requestId, socket, isConnected, joinRecovery, leaveRecovery]);
+  }, [requestId, socket, isConnected, joinRecovery, leaveRecovery, receive]);
 
   const sendMessage = useCallback(
-    (body: string) => {
+    async (body: string) => {
       const trimmed = body.trim();
-      if (!socket?.connected || !requestId || !trimmed) return;
-
-      const optimistic: RecoveryMessage = {
-        id: optimisticIdRef.current--,
-        requestId,
-        authorId: Number(user?.id ?? 0),
-        body: trimmed,
-        createdAt: new Date().toISOString(),
-        author: user
-          ? {
-              id: Number(user.id),
-              nombres: user.name || "",
-              apellidos: "",
-              role: user.role as "SECRETARIA" | "PROFESOR" | "ESTUDIANTE",
-            }
-          : undefined,
-      };
-
-      setMessages((prev) => [...prev, optimistic]);
-      socket.emit("sendRecoveryMessage", { body: trimmed, requestId } satisfies SendPayload);
+      if (!requestId || !trimmed) throw new Error("Escribe un mensaje.");
+      if (!socket?.connected)
+        throw new Error(
+          "Sin conexión en tiempo real. Tu mensaje sigue en el campo de texto.",
+        );
+      if (pending.current.has(requestId))
+        throw new Error("Ya hay un mensaje pendiente de confirmación.");
+      pending.current.add(requestId);
+      setSendingIds((ids) => [...ids, requestId]);
+      try {
+        let reply: unknown;
+        try {
+          reply = await socket
+            .timeout(8000)
+            .emitWithAck("sendRecoveryMessage", {
+              body: trimmed,
+              requestId,
+            } satisfies SendPayload);
+        } catch {
+          throw new Error(
+            "No se confirmó el envío. Actualiza los mensajes antes de reintentar.",
+          );
+        }
+        if (
+          reply &&
+          typeof reply === "object" &&
+          "error" in reply &&
+          typeof reply.error === "string"
+        )
+          throw new Error(reply.error);
+        if (
+          !reply ||
+          typeof reply !== "object" ||
+          !("id" in reply) ||
+          typeof reply.id !== "number" ||
+          !("requestId" in reply) ||
+          reply.requestId !== requestId
+        )
+          throw new Error(
+            "No se confirmó el envío. Actualiza los mensajes antes de reintentar.",
+          );
+        receive(reply as RecoveryMessage);
+      } finally {
+        pending.current.delete(requestId);
+        setSendingIds((ids) => ids.filter((id) => id !== requestId));
+      }
     },
-    [requestId, socket, user],
+    [requestId, socket, receive],
   );
 
-  return { messages, sendMessage, isConnected };
+  return {
+    messages,
+    sendMessage,
+    isConnected,
+    sending: requestId !== null && sendingIds.includes(requestId),
+  };
 }

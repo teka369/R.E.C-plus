@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { recoverySettingsApi, type RecoveryConfig } from "@/lib/recoverySettingsApi";
+import { useState } from "react";
+import {useRecoveryWindow} from "@/hooks/useRecoveryWindow";
+import { recoverySettingsApi } from "@/lib/recoverySettingsApi";
 
 // -- Helpers --
 
@@ -50,25 +51,6 @@ function fmtDuration(ms: number): string {
   if (days > 0) return `${days}d ${hours}h`;
   const mins = Math.floor((ms % 3600000) / 60000);
   return `${hours}h ${mins}m`;
-}
-
-// -- Countdown Hook --
-
-function useCountdown(targetIso: string | null) {
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  const remaining = targetIso ? Math.max(0, new Date(targetIso).getTime() - nowMs) : 0;
-  const days = Math.floor(remaining / 86400000);
-  const hours = Math.floor((remaining % 86400000) / 3600000);
-  const minutes = Math.floor((remaining % 3600000) / 60000);
-  const seconds = Math.floor((remaining % 60000) / 1000);
-
-  return { remaining, days, hours, minutes, seconds, now: nowMs };
 }
 
 // -- CountdownDisplay --
@@ -120,8 +102,7 @@ function CountdownDisplay({
 // -- Main Component --
 
 export default function RecoveryConfigPage() {
-  const [config, setConfig] = useState<RecoveryConfig | null>(null);
-  const [loading, setLoading] = useState(true);
+  const {config,periodLoading:loading,periodError,periodActive:isActiveNow,nowMs:now,retryPeriod:loadConfig}=useRecoveryWindow();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -134,42 +115,26 @@ export default function RecoveryConfigPage() {
   const [editEndAt, setEditEndAt] = useState("");
   const [extendEndAt, setExtendEndAt] = useState("");
 
+  const hasActivePeriod=config?.academicPeriodId!=null;
   const hasDateWindow =
     config != null && config.startAt != null && config.endAt != null;
 
-  const countdownTarget = useMemo(() => {
-    if (!config || !hasDateWindow) return null;
-    const now = Date.now();
-    const start = new Date(config.startAt!).getTime();
-    if (config.active) return config.endAt;
-    if (start > now) return config.startAt;
-    return null;
-  }, [config, hasDateWindow]);
-
-  const { remaining, days, hours, minutes, seconds, now } = useCountdown(countdownTarget);
-
-  const progress = useMemo(() => {
-    if (!config || !hasDateWindow) return 0;
-    const start = new Date(config.startAt!).getTime();
-    const end = new Date(config.endAt!).getTime();
-    const total = end - start;
-    if (total <= 0) return 0;
-    return Math.min(100, Math.max(0, ((now - start) / total) * 100));
-  }, [config, hasDateWindow, now]);
-
-  const totalDuration =
-    config && hasDateWindow
-      ? new Date(config.endAt!).getTime() - new Date(config.startAt!).getTime()
-      : NaN;
-
-  const isFuture =
-    !!config && hasDateWindow && new Date(config.startAt!).getTime() > now;
-  const isPast =
-    !!config && hasDateWindow && new Date(config.endAt!).getTime() < now;
+  const startMs=config?.startAt?Date.parse(config.startAt):null;
+  const endMs=config?.endAt?Date.parse(config.endAt):null;
+  const isFuture=startMs!==null&&startMs>now;
+  const isPast=endMs!==null&&endMs<now;
+  const countdownTarget=isActiveNow?config?.endAt:isFuture?config?.startAt:null;
+  const remaining=countdownTarget?Math.max(0,Date.parse(countdownTarget)-now):0;
+  const days=Math.floor(remaining/86400000);
+  const hours=Math.floor((remaining%86400000)/3600000);
+  const minutes=Math.floor((remaining%3600000)/60000);
+  const seconds=Math.floor((remaining%60000)/1000);
+  const totalDuration=startMs!==null&&endMs!==null?endMs-startMs:NaN;
+  const progress=startMs!==null&&totalDuration>0?Math.min(100,Math.max(0,(now-startMs)/totalDuration*100)):0;
 
   const statusLabel = !config
     ? ""
-    : config.active
+    : isActiveNow
       ? "Activo"
       : !hasDateWindow
         ? "Sin configurar"
@@ -177,32 +142,13 @@ export default function RecoveryConfigPage() {
           ? "Proximo"
           : "Finalizado";
 
-  const statusColor = config?.active
+  const statusColor = isActiveNow
     ? "border-rec-success-border bg-rec-success-bg text-rec-success-text"
     : !hasDateWindow
       ? "border-rec-border-strong bg-rec-bg-base text-rec-text-muted"
       : isFuture
         ? "border-rec-info-border bg-rec-info-bg text-rec-info-text"
         : "border-rec-border-strong bg-rec-bg-base text-rec-text-muted";
-
-  const loadConfig = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const data = await recoverySettingsApi.getConfig();
-      setConfig(data);
-      setEditStartAt(data.startAt != null ? toLocalDateTime(data.startAt) : "");
-      setEditEndAt(data.endAt != null ? toLocalDateTime(data.endAt) : "");
-    } catch {
-      setError("No se pudo cargar la configuracion");
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadConfig();
-  }, [loadConfig]);
 
   const showMsg = (msg: string) => {
     setSuccess(msg);
@@ -211,7 +157,7 @@ export default function RecoveryConfigPage() {
 
   const onSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editStartAt || !editEndAt) return;
+    if (!hasActivePeriod || !editStartAt || !editEndAt || saving) return;
     if (new Date(editEndAt) <= new Date(editStartAt)) {
       setError("La fecha de fin debe ser posterior a la de inicio.");
       return;
@@ -220,103 +166,99 @@ export default function RecoveryConfigPage() {
       setSaving(true);
       setError(null);
       const saved = await recoverySettingsApi.setConfig({
+        expectedAcademicPeriodId:config?.academicPeriodId??undefined,
         startAt: toIso(editStartAt),
         endAt: toIso(editEndAt),
       });
-      setConfig(saved);
+      loadConfig();
       setEditStartAt(saved.startAt != null ? toLocalDateTime(saved.startAt) : "");
       setEditEndAt(saved.endAt != null ? toLocalDateTime(saved.endAt) : "");
       setShowEditForm(false);
       showMsg("Configuracion guardada. El periodo se activara automaticamente en la fecha de inicio.");
     } catch (err: unknown) {
-      setError(getErrorMessage(err, "No se pudo guardar la configuracion"));
+      setError(getErrorMessage(err, "No se pudo guardar la configuración"));
+      if((err as {response?:{status?:number}})?.response?.status===409){setShowEditForm(false);loadConfig();}
     } finally {
       setSaving(false);
     }
   };
 
   const onDeactivate = async () => {
-    if (!config) return;
+    if (!config || !hasActivePeriod || saving) return;
     if (config.startAt == null || config.endAt == null) {
       setError("No hay fechas de periodo para desactivar. Define fechas primero.");
       return;
     }
-    const endNow = new Date(Date.now() - 5000).toISOString();
+    const end=Date.now()-1;
+    if(end<=Date.parse(config.startAt)){
+      setError("El periodo acaba de empezar. Espera un instante para cerrarlo.");
+      return;
+    }
+    const endNow=new Date(end).toISOString();
     try {
       setSaving(true);
       setError(null);
       const saved = await recoverySettingsApi.setConfig({
+        expectedAcademicPeriodId:config.academicPeriodId??undefined,
         startAt: config.startAt,
         endAt: endNow,
       });
-      setConfig(saved);
+      loadConfig();
       setEditStartAt(saved.startAt != null ? toLocalDateTime(saved.startAt) : "");
       setEditEndAt(saved.endAt != null ? toLocalDateTime(saved.endAt) : "");
       setConfirmDeactivate(false);
       showMsg("Periodo desactivado. Docentes y estudiantes ya no pueden crear ni modificar solicitudes.");
     } catch (err: unknown) {
       setError(getErrorMessage(err, "No se pudo desactivar el periodo"));
+      if((err as {response?:{status?:number}})?.response?.status===409){setConfirmDeactivate(false);loadConfig();}
     } finally {
       setSaving(false);
     }
   };
 
-  const onActivateNow = async () => {
-    if (!config) return;
-    const nowIso = new Date().toISOString();
-    const newEndStr: string =
-      config.endAt == null || new Date(config.endAt).getTime() < Date.now()
-        ? new Date(Date.now() + 7 * 86400000).toISOString()
-        : config.endAt;
-    try {
-      setSaving(true);
-      setError(null);
-      const saved = await recoverySettingsApi.setConfig({
-        startAt: nowIso,
-        endAt: newEndStr,
-      });
-      setConfig(saved);
-      setEditStartAt(saved.startAt != null ? toLocalDateTime(saved.startAt) : "");
-      setEditEndAt(saved.endAt != null ? toLocalDateTime(saved.endAt) : "");
-      showMsg("Periodo activado. Docentes y estudiantes ya pueden operar.");
-    } catch (err: unknown) {
-      setError(getErrorMessage(err, "No se pudo activar el periodo"));
-    } finally {
-      setSaving(false);
-    }
+  const onActivateNow = () => {
+    if(!config||!hasActivePeriod)return;
+    setError(null);
+    setEditStartAt(toLocalDateTime(new Date().toISOString()));
+    setEditEndAt(config.endAt&&Date.parse(config.endAt)>Date.now()?toLocalDateTime(config.endAt):"");
+    setShowEditForm(true);
+    setShowExtendForm(false);
+    setConfirmDeactivate(false);
   };
 
   const onExtend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!extendEndAt || !config) return;
+    if (!extendEndAt || !config || !hasActivePeriod || saving) return;
     if (config.startAt == null) {
       setError("No hay fecha de inicio. Usa Editar fechas para definir el periodo.");
       return;
     }
-    if (new Date(extendEndAt) <= new Date()) {
-      setError("La nueva fecha de fin debe ser en el futuro.");
+    if (new Date(extendEndAt) <= new Date() || (config.endAt && Date.parse(extendEndAt)<=Date.parse(config.endAt))) {
+      setError("La nueva fecha de fin debe ser posterior al cierre actual.");
       return;
     }
     try {
       setSaving(true);
       setError(null);
       const saved = await recoverySettingsApi.setConfig({
+        expectedAcademicPeriodId:config.academicPeriodId??undefined,
         startAt: config.startAt,
         endAt: toIso(extendEndAt),
       });
-      setConfig(saved);
+      loadConfig();
       setEditEndAt(saved.endAt != null ? toLocalDateTime(saved.endAt) : "");
       setExtendEndAt("");
       setShowExtendForm(false);
       showMsg("Periodo extendido correctamente.");
     } catch (err: unknown) {
       setError(getErrorMessage(err, "No se pudo extender el periodo"));
+      if((err as {response?:{status?:number}})?.response?.status===409){setShowExtendForm(false);loadConfig();}
     } finally {
       setSaving(false);
     }
   };
 
-  const titleTone = config?.active
+  const titleTone = isActiveNow
     ? "text-rec-success-text"
     : !hasDateWindow
       ? "text-rec-text-muted"
@@ -330,22 +272,24 @@ export default function RecoveryConfigPage() {
         <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Secretaría</p>
         <h1 className="sec-title mt-1">Configurar periodo</h1>
         <p className={`sec-subtitle max-w-2xl ${statusColor}`}>
-          {loading ? "Cargando el periodo…" : statusLabel || "Define fechas, activa o extiende el periodo oficial."}
+          {loading ? "Cargando el periodo…" : periodError ? "Periodo sin verificar" : statusLabel || "Define fechas, activa o extiende el periodo oficial."}
         </p>
       </header>
 
-      {!loading && config && !config.active && (
+      {!loading&&config&&!hasActivePeriod&&<div role="status" className="rounded-lg border border-rec-warning-border bg-rec-warning-bg p-4 text-sm text-rec-warning-text">No existe un período académico activo. Actívalo en Gestión académica antes de configurar recuperaciones.</div>}
+      {!loading && config && hasActivePeriod && !isActiveNow && (
         <div
           role="status"
           className="rounded-xl border border-rec-warning-border bg-rec-warning-bg px-4 py-3 text-sm text-rec-warning-text"
         >
           <p className="font-semibold">No hay período de recuperaciones activo</p>
           <p className="mt-1 text-xs opacity-90">
-            Define fechas con <strong>Editar fechas</strong> o <strong>Activar ahora</strong> para habilitar docentes y estudiantes.
+            Define fechas con <strong>Editar fechas</strong> o prepara la apertura con <strong>Activar ahora</strong>. Confirmarás el inicio y el fin.
           </p>
         </div>
       )}
 
+      {periodError&&<div role="alert" className="rounded-lg border border-rec-danger-border bg-rec-danger-bg p-4 text-sm text-rec-danger-text">No se pudo verificar el periodo. No se puede modificar hasta recuperar la conexión. <button type="button" className="min-h-11 font-semibold underline" onClick={loadConfig}>Reintentar periodo</button></div>}
       {error && (
         <div className="flex items-center justify-between rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text">
           <span>{error}</span>
@@ -366,11 +310,11 @@ export default function RecoveryConfigPage() {
         </div>
       )}
 
-      {!loading && config && (
+      {!loading && config && hasActivePeriod && (
         <>
           <div
             className={`rounded-xl border-2 p-5 ${
-              config.active
+              isActiveNow
                 ? "border-rec-success-border bg-rec-success-bg"
                 : !hasDateWindow
                   ? "border-rec-border-strong bg-rec-bg-base"
@@ -382,17 +326,17 @@ export default function RecoveryConfigPage() {
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div>
                 <p className={`text-lg font-bold ${titleTone}`}>
-                  {config.active
+                  {isActiveNow
                     ? "Periodo activo — operaciones habilitadas"
                     : !hasDateWindow
                       ? "Sin periodo configurado — define fechas para continuar"
                       : isFuture
-                        ? "Periodo proximo — aun no ha comenzado"
+                        ? "Periodo próximo — aún no ha comenzado"
                         : "Periodo finalizado — acceso de solo lectura"}
                 </p>
                 <p className="mt-0.5 text-sm opacity-70">
-                  {config.active
-                    ? "Docentes y estudiantes pueden crear y gestionar solicitudes de recuperacion."
+                  {isActiveNow
+                    ? "Estudiantes con matrícula vigente pueden solicitar; docentes asignados pueden gestionar."
                     : !hasDateWindow
                       ? "Aun no hay ventana de recuperaciones para este periodo academico activo."
                       : isFuture
@@ -401,12 +345,12 @@ export default function RecoveryConfigPage() {
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
-                {config.active && (
+                {isActiveNow && (
                   <>
                     <button
                       type="button"
                       onClick={() => {
-                        setExtendEndAt(editEndAt);
+                        setExtendEndAt(toLocalDateTime(config.endAt));
                         setShowExtendForm(true);
                         setShowEditForm(false);
                         setConfirmDeactivate(false);
@@ -430,7 +374,7 @@ export default function RecoveryConfigPage() {
                     </button>
                   </>
                 )}
-                {!config.active && (
+                {!isActiveNow && (
                   <button
                     type="button"
                     onClick={onActivateNow}
@@ -443,6 +387,8 @@ export default function RecoveryConfigPage() {
                 <button
                   type="button"
                   onClick={() => {
+                    setEditStartAt(toLocalDateTime(config.startAt));
+                    setEditEndAt(toLocalDateTime(config.endAt));
                     setShowEditForm((p) => !p);
                     setShowExtendForm(false);
                     setConfirmDeactivate(false);
@@ -462,9 +408,9 @@ export default function RecoveryConfigPage() {
                   hours={hours}
                   minutes={minutes}
                   seconds={seconds}
-                  label={config.active ? "Tiempo restante del periodo" : "Comienza en"}
+                  label={isActiveNow ? "Tiempo restante del periodo" : "Comienza en"}
                   color={
-                    config.active
+                    isActiveNow
                       ? remaining < 86400000
                         ? "border-rec-danger-border bg-rec-danger-bg text-rec-danger-text"
                         : remaining < 3 * 86400000
@@ -513,7 +459,7 @@ export default function RecoveryConfigPage() {
             <div className="relative h-4 overflow-hidden rounded-full bg-rec-bg-muted">
               <div
                 className={`h-full rounded-full transition-all duration-1000 ${
-                  config.active
+                  isActiveNow
                     ? remaining < 86400000
                       ? "bg-rec-danger-solid"
                       : remaining < 3 * 86400000
@@ -555,7 +501,7 @@ export default function RecoveryConfigPage() {
                   disabled={saving}
                   className="rec-gradient-danger-action rounded-lg px-4 py-2 text-sm font-semibold shadow-sm disabled:opacity-50"
                 >
-                  {saving ? "Desactivando..." : "Si, desactivar"}
+                  {saving ? "Desactivando..." : "Sí, desactivar"}
                 </button>
                 <button
                   type="button"
@@ -581,6 +527,7 @@ export default function RecoveryConfigPage() {
                   </label>
                   <input
                     type="datetime-local"
+                    aria-label="Nueva fecha y hora de fin"
                     value={extendEndAt}
                     onChange={(e) => setExtendEndAt(e.target.value)}
                     required
@@ -593,7 +540,7 @@ export default function RecoveryConfigPage() {
                     disabled={saving || !extendEndAt}
                     className="rec-gradient-info-action rounded-lg px-4 py-2 text-sm font-semibold shadow-sm disabled:opacity-50"
                   >
-                    {saving ? "Guardando..." : "Confirmar extension"}
+                    {saving ? "Guardando..." : "Confirmar extensión"}
                   </button>
                   <button
                     type="button"
@@ -611,7 +558,7 @@ export default function RecoveryConfigPage() {
             <div className="rounded-xl border-2 border-rec-border-strong bg-rec-bg-elevated p-5">
               <h3 className="mb-1 font-semibold text-rec-text-primary">Editar fechas del periodo</h3>
               <p className="mb-4 text-sm text-rec-text-subtle">
-                Modifica el inicio y el fin. El sistema activara o desactivara el acceso automaticamente.
+                Define el inicio y fin según las reglas del colegio. Las horas se muestran en la zona horaria de este dispositivo. El sistema actualiza el acceso automáticamente.
               </p>
               <form onSubmit={onSaveEdit} className="space-y-4">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -619,6 +566,7 @@ export default function RecoveryConfigPage() {
                     <label className="mb-1 block text-xs font-medium text-rec-text-muted">Fecha y hora de inicio</label>
                     <input
                       type="datetime-local"
+                      aria-label="Fecha y hora de inicio"
                       value={editStartAt}
                       onChange={(e) => setEditStartAt(e.target.value)}
                       required
@@ -630,6 +578,7 @@ export default function RecoveryConfigPage() {
                     <label className="mb-1 block text-xs font-medium text-rec-text-muted">Fecha y hora de fin</label>
                     <input
                       type="datetime-local"
+                      aria-label="Fecha y hora de fin"
                       value={editEndAt}
                       onChange={(e) => setEditEndAt(e.target.value)}
                       required
@@ -654,7 +603,7 @@ export default function RecoveryConfigPage() {
                     disabled={saving || !editStartAt || !editEndAt}
                     className="rec-gradient-primary-action rounded-lg px-5 py-2 text-sm font-semibold shadow-sm disabled:opacity-50"
                   >
-                    {saving ? "Guardando..." : "Guardar configuracion"}
+                    {saving ? "Guardando..." : "Guardar configuración"}
                   </button>
                   <button
                     type="button"
@@ -685,7 +634,7 @@ export default function RecoveryConfigPage() {
                 <ul className="list-inside list-disc space-y-0.5 text-xs text-rec-text-muted">
                   <li>No se pueden crear nuevas solicitudes</li>
                   <li>No se pueden modificar solicitudes existentes</li>
-                  <li>Solo se permite consultar el historial</li>
+                  <li>Docentes y estudiantes consultan el historial; Secretaría puede resolver casos institucionales.</li>
                   <li>El boton Nueva solicitud aparece deshabilitado</li>
                 </ul>
               </div>

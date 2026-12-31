@@ -5,6 +5,10 @@ import { RedisAdapter } from '@socket.io/redis-adapter';
 import type { DefaultEventsMap, Namespace, Socket } from 'socket.io';
 import { PrismaService } from '../prisma/prisma.service';
 import { UserRole } from '../users/dto/user-role.enum';
+import {
+  canReadRecoveryRequest,
+  recoveryAccessSelect,
+} from '../common/recovery-request-scope';
 import { getRecTokenFromHandshakeCookie } from '../common/ws-handshake.util';
 import { isSessionFamilyId } from './session-family.util';
 import {
@@ -169,11 +173,7 @@ export class SocketAccessService {
           ? undefined
           : await this.prisma.recoveryRequest.findUnique({
               where: { id: delivery.recoveryId },
-              select: {
-                studentId: true,
-                teacherId: true,
-                group: { select: { institutionId: true } },
-              },
+              select: recoveryAccessSelect,
             });
       for (const socket of sockets) {
         const actor = socket.data.user;
@@ -186,18 +186,7 @@ export class SocketAccessService {
         // receiving messages. The school scope is rechecked independently.
         if (
           delivery.recoveryId !== undefined &&
-          (!recovery ||
-            (actor.role !== UserRole.SUPER_ADMIN &&
-              (recovery.group.institutionId !== actor.institutionId ||
-                (actor.role !== UserRole.SECRETARIA &&
-                  !(
-                    actor.role === UserRole.PROFESOR &&
-                    recovery.teacherId === actor.userId
-                  ) &&
-                  !(
-                    actor.role === UserRole.ESTUDIANTE &&
-                    recovery.studentId === actor.userId
-                  )))))
+          (!recovery || !canReadRecoveryRequest(actor, recovery))
         ) {
           await socket.leave(delivery.room);
           continue;

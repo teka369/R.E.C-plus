@@ -200,6 +200,9 @@ describe('AppController (e2e)', () => {
       },
     });
 
+    await prisma.groupSubject.create({
+      data: { groupId, subjectId: subject.id },
+    });
     await prisma.teacherAssignment.create({
       data: {
         teacherId: profesorId,
