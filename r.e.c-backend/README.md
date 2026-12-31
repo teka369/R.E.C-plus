@@ -26,6 +26,37 @@ npm run start:dev
 
 Backend en `http://localhost:4001` (según `PORT`).
 
+### Semillas de usuarios de desarrollo (solo datos ficticios)
+
+Las herramientas históricas `seed:json`, `scripts/create-teacher.js`,
+`scripts/create-secretaria.js` y `scripts/seed-secretaria.js` comparten la
+misma política de altas locales. No las uses para colegios reales: para eso
+existen las operaciones autenticadas de Secretaría y de aprovisionamiento.
+
+- Configura `DATABASE_URL` para PostgreSQL local (`rec_db`, `recedu_test` o
+  `recedu_e2e`); en QA se exige además `E2E_DATABASE=1` y una base desechable. Se
+  comprueba la conexión efectiva, no solo el texto de la URL.
+- Define `INSTITUTION_ID` explícitamente. Debe ser un colegio local activo,
+  existente y no archivado; nunca se elige automáticamente el primero.
+- `seed:json` exige la ruta explícita de un JSON sintético de 1–200 objetos con
+  `nombres`, `apellidos`, `email`, `password` y, opcionalmente, `role` (por
+  defecto `ESTUDIANTE`). No colocar datos ni contraseñas reales en el repositorio.
+  Solo se aceptan los tres roles institucionales; no se crea SUPER_ADMIN.
+- Cada lote es atómico. Se normaliza el correo, se rechazan duplicados del lote
+  y cuentas de otro colegio/rol o archivadas; las cuentas existentes compatibles
+  se conservan, sin modificar credenciales. Los cupos se revalidan con bloqueo
+  del colegio, respetando la excepción existente de Secretaría.
+- Los scripts individuales requieren `TEACHER_EMAIL`/`TEACHER_PASSWORD` o
+  `SECRETARIA_EMAIL`/`SECRETARIA_PASSWORD`, respectivamente. El alias
+  `seed-secretaria.js` acepta `SECRETARIA_BOOTSTRAP_PASSWORD` (mínimo 12
+  caracteres) o `SECRETARIA_PASSWORD` con ese mismo mínimo. No imprimen secretos.
+
+Desde `r.e.c-backend`, con el entorno local y la institución de prueba explícitos:
+
+```bash
+INSTITUTION_ID=123 pnpm run seed:json /ruta/a/usuarios-sinteticos.json
+```
+
 ## Producción en Docker
 
 ```bash
