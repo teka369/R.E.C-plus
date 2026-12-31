@@ -27,34 +27,61 @@ function dateBand(at: Date, period: Reference | null) {
   return 'WITHIN';
 }
 
-function dateFilter(
-  band: PendingInboxQuery['band'],
-  period: Reference | null,
-): Prisma.RecoveryRequestWhereInput {
-  if (!band) return {};
-  if (!period) return { id: { in: [] } };
-  if (band === 'BEFORE') return { requestedAt: { lt: period.fechaInicio } };
-  if (band === 'AFTER') return { requestedAt: { gt: period.fechaFin } };
-  return { requestedAt: { gte: period.fechaInicio, lte: period.fechaFin } };
+function dateFilter(band: PendingInboxQuery['band'], period: Reference | null) {
+  if (!band) return Prisma.empty;
+  if (!period) return Prisma.sql`AND FALSE`;
+  if (band === 'BEFORE')
+    return Prisma.sql`AND r."requestedAt" < ${period.fechaInicio}`;
+  if (band === 'AFTER')
+    return Prisma.sql`AND r."requestedAt" > ${period.fechaFin}`;
+  return Prisma.sql`AND r."requestedAt" BETWEEN ${period.fechaInicio} AND ${period.fechaFin}`;
 }
 
-function matchWord(word: string): Prisma.RecoveryRequestWhereInput {
-  // Prisma's case-insensitive contains uses PostgreSQL ILIKE.
-  const text = {
-    contains: word.replace(/[\\%_]/g, '\\$&'),
-    mode: Prisma.QueryMode.insensitive,
-  };
-  return {
-    OR: [
-      { student: { nombres: text } },
-      { student: { apellidos: text } },
-      { teacher: { nombres: text } },
-      { teacher: { apellidos: text } },
-      { group: { nombre: text } },
-      { group: { grade: { nombre: text } } },
-      { subject: { nombre: text } },
-    ],
-  };
+// Join each relation once for all terms. A literal match must not treat a
+// percent sign or underscore in a name as a wildcard.
+function searchFilter(q?: string) {
+  const words = q?.trim().split(/\s+/).filter(Boolean);
+  if (!words?.length) return Prisma.empty;
+  const patterns = words.map(
+    (word) => '%' + word.replace(/[\\%_]/g, '\\$&') + '%',
+  );
+  return Prisma.sql`AND concat_ws(' ', student.nombres, student.apellidos,
+    teacher.nombres, teacher.apellidos, g.nombre, gr.nombre, s.nombre)
+    ILIKE ALL(ARRAY[${Prisma.join(patterns)}]::text[])`;
+}
+
+// Same tenant boundary as recoveryRequestTenantWhere, including archived
+// participants. Reapply the shared Prisma predicate before returning details.
+function schoolScope(school: number) {
+  return Prisma.sql`
+    FROM "RecoveryRequest" r
+    JOIN "Group" g ON g.id = r."groupId"
+    JOIN "Grade" gr ON gr.id = g."gradeId"
+    JOIN "Subject" s ON s.id = r."subjectId"
+    JOIN "User" student ON student.id = r."studentId"
+    JOIN "User" teacher ON teacher.id = r."teacherId"
+    WHERE r."deletedAt" IS NULL AND r.status = 'PENDING'
+      AND g."institutionId" = ${school} AND gr."institutionId" = ${school}
+      AND s."institutionId" = ${school}
+      AND student."institutionId" = ${school} AND teacher."institutionId" = ${school}
+  `;
+}
+
+async function countPending(
+  tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  scope: Prisma.Sql,
+) {
+  const [row] = await tx.$queryRaw<{ total: number }[]>`
+    SELECT count(*)::int AS total ${scope}
+  `;
+  return row.total;
+}
+
+export function countSchoolPending(
+  tx: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  school: number,
+) {
+  return countPending(tx, schoolScope(school));
 }
 
 export async function readPendingInbox(
@@ -67,24 +94,31 @@ export async function readPendingInbox(
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: { id: true, nombre: true, fechaInicio: true, fechaFin: true },
   });
-  const words = query.q?.trim().split(/\s+/).filter(Boolean) ?? [];
-  const where: Prisma.RecoveryRequestWhereInput = {
-    ...pendingInSchool(school),
-    ...(query.type ? { type: query.type } : {}),
-    ...dateFilter(query.band, period),
-    AND: words.map(matchWord),
-  };
+  const scope = Prisma.sql`
+    ${schoolScope(school)}
+    ${query.type ? Prisma.sql`AND r.type = ${query.type}::"RecoveryRequestType"` : Prisma.empty}
+    ${dateFilter(query.band, period)}
+    ${searchFilter(query.q)}
+  `;
   const { page, limit } = paginateParams(query);
-  const total = await tx.recoveryRequest.count({ where });
-  // The last pending item on a page may have been answered since the last read.
+  const total = await countPending(tx, scope);
+  // A response can remove the last pending item between page visits.
   const actualPage = Math.min(page, Math.max(1, Math.ceil(total / limit)));
+  const ids = total
+    ? await tx.$queryRaw<{ id: number }[]>`
+      SELECT r.id ${scope}
+      ORDER BY r."requestedAt", r.id
+      LIMIT ${limit} OFFSET ${(actualPage - 1) * limit}
+    `
+    : [];
   const names = { nombres: true, apellidos: true };
-  const rows = total
+  const rows = ids.length
     ? await tx.recoveryRequest.findMany({
-        where,
+        where: {
+          ...pendingInSchool(school),
+          id: { in: ids.map((row) => row.id) },
+        },
         orderBy: [{ requestedAt: 'asc' }, { id: 'asc' }],
-        skip: (actualPage - 1) * limit,
-        take: limit,
         select: {
           id: true,
           type: true,

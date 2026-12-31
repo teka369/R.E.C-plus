@@ -55,7 +55,11 @@ import {
   recoveryAccessSelect,
   recoveryRequestTenantWhere,
 } from '../common/recovery-request-scope';
-import { pendingInSchool, readPendingInbox } from './pending-inbox';
+import {
+  countSchoolPending,
+  pendingInSchool,
+  readPendingInbox,
+} from './pending-inbox';
 import { isRecoveryWindowActive } from './recovery.utils';
 import { TenantScopedService } from '../common/tenant-scoped.service';
 import { AppGatewayService } from '../gateway/app-gateway.service';
@@ -751,24 +755,16 @@ export class RecoveryService extends TenantScopedService {
       return { pending: 0 };
     }
 
-    const pendingWhere = pendingInSchool(this.getActorInstitutionId(actor));
-
-    if (actor.role === UserRole.ESTUDIANTE) {
-      const pending = await this.prisma.recoveryRequest.count({
-        where: { ...pendingWhere, studentId: actor.userId },
-      });
-      return { pending };
+    const school = this.getActorInstitutionId(actor);
+    if (actor.role === UserRole.SECRETARIA) {
+      return { pending: await countSchoolPending(this.prisma, school) };
     }
-
-    if (actor.role === UserRole.PROFESOR) {
-      const pending = await this.prisma.recoveryRequest.count({
-        where: { ...pendingWhere, teacherId: actor.userId },
-      });
-      return { pending };
-    }
-
+    const own =
+      actor.role === UserRole.ESTUDIANTE
+        ? { studentId: actor.userId }
+        : { teacherId: actor.userId };
     const pending = await this.prisma.recoveryRequest.count({
-      where: pendingWhere,
+      where: { ...pendingInSchool(school), ...own },
     });
     return { pending };
   }

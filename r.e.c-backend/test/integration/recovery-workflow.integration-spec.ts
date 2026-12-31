@@ -857,7 +857,18 @@ describe('Recovery workflow and academic scope', () => {
     });
     await foreign.create();
     await f.create(f.teacher.id, foreign.subject.id);
-    await f.create(foreign.teacher.id);
+    // Student, teacher and group must already agree at insertion time.
+    // A legacy subject or grade can still point outside the institution.
+    const mixedGrade = await prisma.group.create({
+      data: {
+        nombre: 'Grado de otro colegio',
+        institutionId: f.institutionId,
+        gradeId: foreign.group.gradeId,
+      },
+    });
+    await prisma.recoveryRequest.create({
+      data: { ...original, groupId: mixedGrade.id },
+    });
     await f.create(f.teacher.id, f.subject.id, 'PENDING', date(0));
     await f.create(f.teacher.id, f.subject.id, 'COMPLETED');
     expect((await count()).body.pending).toBe(4);
