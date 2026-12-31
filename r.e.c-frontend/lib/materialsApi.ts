@@ -77,6 +77,10 @@ export type Syllabus = {
   teacherId: number;
   title: string;
   period?: string | null;
+  subjectName?: string | null;
+  groupName?: string | null;
+  academicPeriodId?: number | null;
+  academicOfferingId?: number | null;
   status?: "BORRADOR" | "ACTIVO" | "ARCHIVADO";
   duration?: string | null;
   content?: string | null;
@@ -112,7 +116,17 @@ export type UpdateGroupInfoInput = Partial<Omit<GroupInfo, "groupId">>;
 
 export type LeagueGroup = { groupId: number; nombre: string; info: GroupInfo };
 
+export type MaterialsDashboardSummary = {
+  materialsTotal: number;
+  syllabiTotal: number;
+  bySubject: { subjectId: number; materials: number; syllabi: number }[];
+  studentGroup: { groupId: number; gradeId: number; groupName: string; gradeName: string; label: string; subjects: { id: number; nombre: string }[] } | null;
+};
+
 export const materialsApi = {
+  async dashboardSummary(signal?: AbortSignal): Promise<MaterialsDashboardSummary> {
+    return (await api.get<MaterialsDashboardSummary>("/materials/dashboard-summary", {signal})).data;
+  },
   getStudyFileUrl(id: number): string {
     return `${API_BASE_URL}/materials/study/${id}/file`;
   },
@@ -159,12 +173,16 @@ export const materialsApi = {
     return res.data;
   },
 
-  async listSyllabi(): Promise<Syllabus[]> {
-    const res = await api.get<Syllabus[]>("/materials/syllabi");
+  async listSyllabi(signal?: AbortSignal): Promise<Syllabus[]> {
+    const res = await api.get<Syllabus[]>("/materials/syllabi", { signal });
     return res.data;
   },
-  async getSyllabus(id: number): Promise<Syllabus> {
-    const res = await api.get<Syllabus>(`/materials/syllabi/${id}`);
+  async studentSyllabiOverview(signal?: AbortSignal): Promise<{ studentGroup: MaterialsDashboardSummary["studentGroup"]; syllabi: Syllabus[] }> {
+    const res = await api.get<{ studentGroup: MaterialsDashboardSummary["studentGroup"]; syllabi: Syllabus[] }>("/materials/syllabi/student-overview", { signal });
+    return res.data;
+  },
+  async getSyllabus(id: number, signal?: AbortSignal): Promise<Syllabus> {
+    const res = await api.get<Syllabus>(`/materials/syllabi/${id}`, { signal });
     return res.data;
   },
   async createSyllabus(payload: CreateSyllabusInput): Promise<Syllabus> {
@@ -175,8 +193,8 @@ export const materialsApi = {
     const res = await api.put<Syllabus>(`/materials/syllabi/${id}`, payload);
     return res.data;
   },
-  async deleteSyllabus(id: number): Promise<{ deleted: true }> {
-    const res = await api.delete<{ deleted: true }>(`/materials/syllabi/${id}`);
+  async deleteSyllabus(id: number): Promise<{ deleted: true; archived: true }> {
+    const res = await api.delete<{ deleted: true; archived: true }>(`/materials/syllabi/${id}`);
     return res.data;
   },
 

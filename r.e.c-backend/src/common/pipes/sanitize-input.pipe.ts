@@ -4,6 +4,7 @@ import {
   Injectable,
   PipeTransform,
 } from '@nestjs/common';
+import { multilineTextFields } from './multiline-text.decorator';
 
 const DANGEROUS_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
@@ -14,10 +15,19 @@ export class SanitizeInputPipe implements PipeTransform {
       return value;
     }
 
-    return this.sanitize(value);
+    return this.sanitize(
+      value,
+      metadata.type === 'body'
+        ? multilineTextFields(metadata.metatype)
+        : undefined,
+    );
   }
 
-  private sanitize(value: unknown): unknown {
+  private sanitize(
+    value: unknown,
+    multilineFields?: ReadonlySet<string | symbol>,
+    preserveLines = false,
+  ): unknown {
     if (Array.isArray(value)) {
       return value.map((item) => this.sanitize(item));
     }
@@ -32,18 +42,27 @@ export class SanitizeInputPipe implements PipeTransform {
             'Payload contiene claves no permitidas',
           );
         }
-        output[key] = this.sanitize(nested);
+        output[key] = this.sanitize(
+          nested,
+          undefined,
+          multilineFields?.has(key) ?? false,
+        );
       }
       return output;
     }
 
     if (typeof value === 'string') {
       // Sanitizacion defensiva para entradas comunes de inyeccion
-      const trimmed = value.trim();
+      const trimmed = (
+        preserveLines ? value.replace(/\r\n?/g, '\n') : value
+      ).trim();
       const normalized = Array.from(trimmed)
         .filter((char) => {
           const code = char.charCodeAt(0);
-          return code >= 32 && code !== 127;
+          return (
+            (code >= 32 && code !== 127) ||
+            (preserveLines && (code === 10 || code === 9))
+          );
         })
         .join('');
       return normalized;

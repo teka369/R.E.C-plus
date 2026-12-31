@@ -25,21 +25,33 @@ import {
   CreateScheduleEventDto,
   UpdateScheduleEventDto,
 } from './dto/event.dto';
+import type { Actor } from '../common/tenant';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 
-type AuthenticatedRequest = {
-  user: {
-    userId: number;
-    role: UserRole;
-    institutionId?: number | null;
-  };
-};
+type AuthenticatedRequest = { user: Actor };
 
 @Controller('schedule')
 @ApiTags('Schedule')
 @ApiBearerAuth()
 export class ScheduleController {
   constructor(private readonly schedule: ScheduleService) {}
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.PROFESOR)
+  @Get('my-groups')
+  myGroups(@Req() req: AuthenticatedRequest) {
+    return this.schedule.myGroups(req.user);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.PROFESOR)
+  @Get('groups/:groupId/overview')
+  overview(
+    @Param('groupId', ParseIntPipe) groupId: number,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.schedule.overview(req.user, groupId);
+  }
 
   // Weekly entries
   @UseGuards(JwtAuthGuard)

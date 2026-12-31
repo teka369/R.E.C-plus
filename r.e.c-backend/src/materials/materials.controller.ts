@@ -42,6 +42,13 @@ type AuthenticatedRequest = {
 export class MaterialsController {
   constructor(private readonly materials: MaterialsService) {}
 
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.PROFESOR, UserRole.ESTUDIANTE)
+  @Get('dashboard-summary')
+  dashboardSummary(@Req() req: AuthenticatedRequest) {
+    return this.materials.dashboardSummary(req.user);
+  }
+
   // Study Materials
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
@@ -159,6 +166,13 @@ export class MaterialsController {
   @Get('syllabi')
   listSyllabi(@Req() req: AuthenticatedRequest) {
     return this.materials.listSyllabi(req.user);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ESTUDIANTE)
+  @Get('syllabi/student-overview')
+  studentSyllabiOverview(@Req() req: AuthenticatedRequest) {
+    return this.materials.studentSyllabiOverview(req.user);
   }
 
   @UseGuards(JwtAuthGuard)

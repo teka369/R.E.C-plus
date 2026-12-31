@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from '../../src/app.module';
+import { SanitizeInputPipe } from '../../src/common/pipes/sanitize-input.pipe';
 import { prismaTestClient as prisma } from '../helpers/prisma-test-client';
 import * as bcrypt from 'bcryptjs';
 
@@ -150,6 +151,7 @@ describe('Materials integration', () => {
 
     app = moduleFixture.createNestApplication({ forceCloseConnections: true });
     app.useGlobalPipes(
+      new SanitizeInputPipe(),
       new ValidationPipe({
         whitelist: true,
         forbidNonWhitelisted: true,
@@ -169,9 +171,429 @@ describe('Materials integration', () => {
     await app?.close();
   });
 
+  it('P0 dashboard counts all scoped materials and temarios, grade visibility and no enrollment without sending content', async () => {
+    const a = tenantA,
+      b = tenantB;
+    const second = await prisma.group.create({
+      data: {
+        institutionId: a.institution.id,
+        gradeId: a.grade.id,
+        nombre: 'Otro grupo',
+      },
+    });
+    await prisma.groupSubject.create({
+      data: {
+        groupId: second.id,
+        subjectId: a.subject.id,
+        academicPeriodId: a.period.id,
+      },
+    });
+    await prisma.teacherAssignment.create({
+      data: {
+        teacherId: a.profesor.id,
+        groupId: second.id,
+        subjectId: a.subject.id,
+      },
+    });
+    const other = await prisma.user.create({
+      data: {
+        institutionId: a.institution.id,
+        nombres: 'Otro',
+        apellidos: 'Docente',
+        email: `dashboard.other.${Date.now()}@test.edu`,
+        password: HASHED_PASSWORD,
+        role: 'PROFESOR',
+      },
+    });
+    const own = {
+      groupId: a.group.id,
+      subjectId: a.subject.id,
+      teacherId: a.profesor.id,
+      type: 'LINK' as const,
+      title: 'Material sintético',
+      resourceUrl: 'https://example.com/test',
+    };
+    await prisma.studyMaterial.createMany({
+      data: Array.from({ length: 25 }, () => ({ ...own, visibility: 'GROUP' })),
+    });
+    await prisma.studyMaterial.createMany({
+      data: [
+        { ...own, groupId: second.id, visibility: 'GRADE' },
+        { ...own, groupId: second.id, visibility: 'GROUP' },
+        { ...own, teacherId: other.id, visibility: 'GROUP' },
+        { ...own, visibility: 'GROUP', deletedAt: new Date() },
+        {
+          groupId: b.group.id,
+          subjectId: b.subject.id,
+          teacherId: b.profesor.id,
+          title: 'Material ajeno',
+          type: 'LINK',
+          visibility: 'GRADE',
+        },
+      ],
+    });
+    const syllabus = {
+      groupId: a.group.id,
+      subjectId: a.subject.id,
+      teacherId: a.profesor.id,
+      title: 'Temario sintético',
+      status: 'ACTIVO' as const,
+      content: 'Contenido que no se descarga',
+    };
+    await prisma.syllabus.createMany({
+      data: [
+        ...Array.from({ length: 5 }, () => syllabus),
+        { ...syllabus, groupId: second.id },
+        { ...syllabus, teacherId: other.id },
+        {
+          groupId: b.group.id,
+          subjectId: b.subject.id,
+          teacherId: b.profesor.id,
+          title: 'Ajeno',
+          status: 'ACTIVO',
+        },
+      ],
+    });
+    const get = (token: string) =>
+      request(app!.getHttpServer())
+        .get('/materials/dashboard-summary')
+        .set('Authorization', 'Bearer ' + token);
+    const teacher = await get(a.profesorToken),
+      student = await get(a.estudianteToken),
+      foreign = await get(b.estudianteToken);
+    expect([teacher.status, student.status, foreign.status]).toEqual([
+      200, 200, 200,
+    ]);
+    expect(teacher.body).toMatchObject({
+      materialsTotal: 27,
+      syllabiTotal: 6,
+      bySubject: [{ subjectId: a.subject.id, materials: 27, syllabi: 6 }],
+      studentGroup: null,
+    });
+    expect(student.body).toMatchObject({
+      materialsTotal: 27,
+      syllabiTotal: 6,
+      bySubject: [{ subjectId: a.subject.id, materials: 27, syllabi: 6 }],
+      studentGroup: { groupId: a.group.id, subjects: [{ id: a.subject.id }] },
+    });
+    expect(foreign.body).toMatchObject({
+      materialsTotal: 1,
+      syllabiTotal: 1,
+      bySubject: [{ subjectId: b.subject.id, materials: 1, syllabi: 1 }],
+    });
+    expect(JSON.stringify(student.body)).not.toContain(
+      'Contenido que no se descarga',
+    );
+    await prisma.groupSubject.updateMany({
+      where: { groupId: second.id, subjectId: a.subject.id },
+      data: { isActive: false },
+    });
+    expect((await get(a.profesorToken)).body).toMatchObject({
+      materialsTotal: 25,
+      syllabiTotal: 5,
+    });
+    await prisma.studentGroup.updateMany({
+      where: { studentId: a.estudiante.id },
+      data: { status: 'WITHDRAWN', endedAt: new Date() },
+    });
+    expect((await get(a.estudianteToken)).body).toEqual({
+      materialsTotal: 0,
+      syllabiTotal: 0,
+      bySubject: [],
+      studentGroup: null,
+    });
+  });
+
   // ─── Syllabus ────────────────────────────────────────────────────────────
 
   describe('Syllabus', () => {
+    it('P0 publication is explicit: student API, detail and dashboard expose only published current group subjects; notices follow publication', async () => {
+      const a = tenantA;
+      const group = await prisma.group.create({
+        data: {
+          institutionId: a.institution.id,
+          gradeId: a.grade.id,
+          nombre: 'Otro grupo del mismo grado',
+        },
+      });
+      const otherSubject = await prisma.subject.create({
+        data: { institutionId: a.institution.id, nombre: 'Materia retirada' },
+      });
+      const otherGroup = await prisma.syllabus.create({
+        data: {
+          groupId: group.id,
+          subjectId: a.subject.id,
+          teacherId: a.profesor.id,
+          title: 'Otro grupo privado',
+          status: 'ACTIVO',
+        },
+      });
+      const retired = await prisma.syllabus.create({
+        data: {
+          groupId: a.group.id,
+          subjectId: otherSubject.id,
+          teacherId: a.profesor.id,
+          title: 'Materia no vigente',
+          status: 'ACTIVO',
+        },
+      });
+      const archived = await prisma.syllabus.create({
+        data: {
+          groupId: a.group.id,
+          subjectId: a.subject.id,
+          teacherId: a.profesor.id,
+          title: 'Versión archivada',
+          status: 'ARCHIVADO',
+        },
+      });
+      const foreign = await prisma.syllabus.create({
+        data: {
+          groupId: tenantB.group.id,
+          subjectId: tenantB.subject.id,
+          teacherId: tenantB.profesor.id,
+          title: 'Otro colegio',
+          status: 'ACTIVO',
+        },
+      });
+      const offering = await prisma.academicOffering.create({
+        data: {
+          groupId: a.group.id,
+          subjectId: a.subject.id,
+          academicPeriodId: a.period.id,
+          isActive: true,
+        },
+      });
+      const auth = (token: string) => 'Bearer ' + token;
+      const api = () => request(app!.getHttpServer());
+      const post = (body: object) =>
+        api()
+          .post('/materials/syllabi')
+          .set('Authorization', auth(a.profesorToken))
+          .send(body);
+      const list = () =>
+        api()
+          .get('/materials/syllabi')
+          .set('Authorization', auth(a.estudianteToken));
+      const detail = (id: number) =>
+        api()
+          .get('/materials/syllabi/' + id)
+          .set('Authorization', auth(a.estudianteToken));
+      const update = (id: number, body: object) =>
+        api()
+          .put('/materials/syllabi/' + id)
+          .set('Authorization', auth(a.profesorToken))
+          .send(body);
+      const counts = () =>
+        api()
+          .get('/materials/dashboard-summary')
+          .set('Authorization', auth(a.estudianteToken));
+      const notifications = () =>
+        prisma.notification.count({
+          where: { userId: a.estudiante.id, type: 'MATERIAL' },
+        });
+      const initialNotices = await notifications();
+      const draft = await post({
+        groupId: a.group.id,
+        subjectId: a.subject.id,
+        title: 'Borrador interno',
+        content: 'Respuesta privada',
+        duration: '2 semanas',
+      });
+      expect(draft.status).toBe(201);
+      const id = Number(draft.body.id);
+      const beforeList = await list();
+      const beforeDetails = await Promise.all(
+        [id, otherGroup.id, retired.id, archived.id, foreign.id].map(detail),
+      );
+      const beforeCount = await counts();
+      const afterDraftNotices = await notifications();
+      const updatedDraft = await update(id, {
+        title: 'Borrador corregido',
+        content: '',
+        duration: '',
+      });
+      expect(updatedDraft.status).toBe(200);
+      const afterEditNotices = await notifications();
+      const published = await Promise.all([
+        update(id, { status: 'ACTIVO' }),
+        update(id, { status: 'ACTIVO' }),
+      ]);
+      const afterList = await list();
+      const afterDetail = await detail(id);
+      const afterCount = await counts();
+      const overview = await api()
+        .get('/materials/syllabi/student-overview')
+        .set('Authorization', auth(a.estudianteToken));
+      expect(overview.status).toBe(200);
+      expect(overview.body).toMatchObject({
+        studentGroup: { groupId: a.group.id, subjects: [{ id: a.subject.id }] },
+        syllabi: [
+          {
+            id,
+            status: 'ACTIVO',
+            subjectName: expect.any(String),
+            groupName: expect.any(String),
+          },
+        ],
+      });
+      expect(overview.body.syllabi).toHaveLength(1);
+      expect(
+        (
+          await api()
+            .get('/materials/syllabi/student-overview')
+            .set('Authorization', auth(a.profesorToken))
+        ).status,
+      ).toBe(403);
+      const afterPublishNotices = await notifications();
+      const remove = await api()
+        .delete('/materials/syllabi/' + id)
+        .set('Authorization', auth(a.profesorToken));
+      const afterArchiveList = await list();
+      const stored = await prisma.syllabus.findUnique({ where: { id } });
+      const afterArchiveNotices = await notifications();
+
+      // Aggregate diagnostics makes baseline failures visible together, not only the first.
+      expect({
+        beforeList: (beforeList.body as { id: number }[]).map((row) => row.id),
+        beforeDetailStatus: beforeDetails.map((r) =>
+          [403, 404].includes(r.status),
+        ),
+        beforeSummary: beforeCount.body.syllabiTotal,
+        draftNotices: afterDraftNotices - initialNotices,
+        editedDraftNotices: afterEditNotices - initialNotices,
+        publishedStatuses: published.map((r) => r.status),
+        afterList: (afterList.body as { id: number }[]).map((row) => row.id),
+        detailStatus: afterDetail.status,
+        afterSummary: afterCount.body.syllabiTotal,
+        publishedNotices: afterPublishNotices - initialNotices,
+        periodId: draft.body.academicPeriodId,
+        offeringId: draft.body.academicOfferingId,
+        archiveStatus: remove.status,
+        archiveList: (afterArchiveList.body as { id: number }[]).map(
+          (row) => row.id,
+        ),
+        archivedStored: stored?.status ?? null,
+        archiveNotices: afterArchiveNotices - initialNotices,
+      }).toEqual({
+        beforeList: [],
+        beforeDetailStatus: [true, true, true, true, true],
+        beforeSummary: 0,
+        draftNotices: 0,
+        editedDraftNotices: 0,
+        publishedStatuses: [200, 200],
+        afterList: [id],
+        detailStatus: 200,
+        afterSummary: 1,
+        publishedNotices: 1,
+        periodId: a.period.id,
+        offeringId: offering.id,
+        archiveStatus: 200,
+        archiveList: [],
+        archivedStored: 'ARCHIVADO',
+        archiveNotices: 1,
+      });
+      expect(afterDetail.body.content).toBe('');
+      expect(afterDetail.body.duration).toBe('');
+      expect(afterDetail.body.period).toBeTruthy();
+      expect((await detail(id)).status).toBe(404);
+      const teacherDetails = await api()
+        .get('/materials/syllabi/' + id)
+        .set('Authorization', auth(a.profesorToken));
+      expect(teacherDetails.status).toBe(200);
+      expect(teacherDetails.body.status).toBe('ARCHIVADO');
+    });
+
+    it('P0 period from a coherent historical offering is shown, unknown legacy stays unknown and published create notifies once', async () => {
+      const a = tenantA;
+      const oldPeriod = await prisma.academicPeriod.create({
+        data: {
+          institutionId: a.institution.id,
+          nombre: 'Periodo anterior real',
+          codigo: 'OLD-37',
+          estado: 'CLOSED',
+          fechaInicio: new Date('2025-01-01'),
+          fechaFin: new Date('2025-12-31'),
+        },
+      });
+      const oldOffering = await prisma.academicOffering.create({
+        data: {
+          groupId: a.group.id,
+          subjectId: a.subject.id,
+          academicPeriodId: oldPeriod.id,
+          isActive: false,
+        },
+      });
+      const old = await prisma.syllabus.create({
+        data: {
+          groupId: a.group.id,
+          subjectId: a.subject.id,
+          teacherId: a.profesor.id,
+          academicOfferingId: oldOffering.id,
+          title: 'Temario histórico',
+          status: 'ACTIVO',
+        },
+      });
+      const unknown = await prisma.syllabus.create({
+        data: {
+          groupId: a.group.id,
+          subjectId: a.subject.id,
+          teacherId: a.profesor.id,
+          title: 'Sin procedencia',
+          status: 'ACTIVO',
+        },
+      });
+      const get = (id: number) =>
+        request(app!.getHttpServer())
+          .get('/materials/syllabi/' + id)
+          .set('Authorization', 'Bearer ' + a.estudianteToken);
+      expect((await get(old.id)).body).toMatchObject({
+        id: old.id,
+        period: oldPeriod.nombre,
+        academicPeriodId: null,
+      });
+      expect((await get(unknown.id)).body).toMatchObject({
+        id: unknown.id,
+        period: null,
+        academicPeriodId: null,
+      });
+      const count = () =>
+        prisma.notification.count({
+          where: { userId: a.estudiante.id, type: 'MATERIAL' },
+        });
+      const before = await count();
+      const published = await request(app!.getHttpServer())
+        .post('/materials/syllabi')
+        .set('Authorization', 'Bearer ' + a.profesorToken)
+        .send({
+          groupId: a.group.id,
+          subjectId: a.subject.id,
+          title: 'Publicado directamente',
+          status: 'ACTIVO',
+          content: '## Objetivos\r\nActividad\tcon tabulación\u0000',
+        });
+      expect(published.status).toBe(201);
+      expect(published.body).toMatchObject({
+        academicPeriodId: a.period.id,
+        status: 'ACTIVO',
+      });
+      expect(await count()).toBe(before + 1);
+      expect((await get(published.body.id)).body.content).toBe(
+        '## Objetivos\nActividad\tcon tabulación',
+      );
+      await prisma.groupSubject.updateMany({
+        where: { groupId: a.group.id, subjectId: a.subject.id },
+        data: { isActive: false },
+      });
+      expect((await get(published.body.id)).status).toBe(404);
+      const overview = await request(app!.getHttpServer())
+        .get('/materials/syllabi/student-overview')
+        .set('Authorization', 'Bearer ' + a.estudianteToken);
+      expect(overview.body.syllabi).toEqual([]);
+      expect(
+        await prisma.syllabus.findUnique({ where: { id: old.id } }),
+      ).toBeTruthy();
+    });
+
     it('PROFESOR puede crear un syllabus para su grupo → 201', async () => {
       const res = await request(app.getHttpServer())
         .post('/materials/syllabi')
@@ -257,6 +679,7 @@ describe('Materials integration', () => {
           subjectId: tenantA.subject.id,
           groupId: tenantA.group.id,
           title: 'Temario visible al alumno',
+          status: 'ACTIVO',
         });
 
       const res = await request(app.getHttpServer())
@@ -276,6 +699,7 @@ describe('Materials integration', () => {
           subjectId: tenantA.subject.id,
           groupId: tenantA.group.id,
           title: 'Temario exclusivo A',
+          status: 'ACTIVO',
         });
 
       const res = await request(app.getHttpServer())

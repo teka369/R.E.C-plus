@@ -11,10 +11,15 @@ import { Prisma } from '@prisma/client';
 import { withInstitutionPeriodLock } from '../common/academic-period-activation';
 import { activeRecoveryWindow } from '../common/recovery-window';
 import { UserRole } from '../users/dto/user-role.enum';
+import {
+  discardUnpublishedRecoveryFile,
+  readRecoveryFile,
+  recoveryScheduleDirectory,
+  stageRecoveryFile,
+  validateRecoveryUpload,
+} from '../common/utils/recovery-files';
 import { isRecoveryScheduleMimeType } from '../common/utils/recovery-download';
-import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
-import { randomUUID } from 'node:crypto';
 
 import { isRecoveryWindowActive } from '../recovery/recovery.utils';
 
@@ -160,17 +165,35 @@ export class RecoverySettingsService extends TenantScopedService {
       throw new NotFoundException('No hay horario de recuperación cargado');
     }
 
-    const absPath = path.join(this.uploadsRoot, schedule.filePath);
     try {
-      const fileContent = await fs.readFile(absPath);
+      // Flat schedules/<file> is retained for legacy rows. Reject ambiguous
+      // shared legacy pointers rather than disclose another period's file.
+      const normalized = schedule.filePath.replaceAll('\\', '/');
+      if (
+        /^schedules\/[^/]+$/.test(normalized) &&
+        (await this.prisma.recoverySchedule.findFirst({
+          where: {
+            academicPeriodId: { not: activePeriodId },
+            filePath: { in: [normalized, normalized.replaceAll('/', '\\')] },
+          },
+          select: { id: true },
+        }))
+      )
+        throw new Error('Ambiguous legacy schedule path');
+      // Newly published files have an exact period directory.
+      const fileContent = await readRecoveryFile(
+        this.uploadsRoot,
+        schedule.filePath,
+        [recoveryScheduleDirectory(activePeriodId), 'schedules'],
+      );
       return {
         originalName: schedule.originalName,
         mimeType: schedule.mimeType,
         fileContent,
       };
     } catch {
-      this.logger.error(
-        `Archivo de horario no encontrado en disco: ${absPath}`,
+      this.logger.warn(
+        `Archivo de horario no accesible para período ${activePeriodId}`,
       );
       throw new NotFoundException(
         'El archivo de horario no se encuentra en el servidor',
@@ -194,28 +217,12 @@ export class RecoverySettingsService extends TenantScopedService {
       );
     }
 
-    if (!file?.buffer || !file.originalname || !file.mimetype) {
-      throw new BadRequestException('Archivo inválido');
-    }
-
-    if (file.buffer.length > 10 * 1024 * 1024) {
-      throw new BadRequestException('El archivo supera el límite de 10MB');
-    }
-    if (!isRecoveryScheduleMimeType(file.mimetype)) {
-      throw new BadRequestException(
-        'Selecciona un archivo PDF, imagen PNG/JPG o documento Word',
-      );
-    }
-
-    const ext = path.extname(file.originalname) || '';
-    const safeName = `${randomUUID()}${ext}`;
-    const relDir = 'schedules';
-    const absDir = path.join(this.uploadsRoot, relDir);
-    await fs.mkdir(absDir, { recursive: true });
-
-    const diskPath = path.join(absDir, safeName);
-    await fs.writeFile(diskPath, file.buffer);
-    const dbPath = path.join(relDir, safeName);
+    const input = validateRecoveryUpload(file, isRecoveryScheduleMimeType);
+    const staged = await stageRecoveryFile(
+      this.uploadsRoot,
+      recoveryScheduleDirectory(activePeriodId),
+      input,
+    );
 
     // Disk I/O stays outside the database lock. If the period changed while
     // uploading, do not publish the file to a new or closed semester.
@@ -231,9 +238,9 @@ export class RecoverySettingsService extends TenantScopedService {
             'El período académico cambió. Vuelve a cargar el horario.',
           );
         const data = {
-          originalName: file.originalname,
-          mimeType: file.mimetype,
-          filePath: dbPath,
+          originalName: input.originalName,
+          mimeType: input.mimeType,
+          filePath: staged.filePath,
           uploadedById: actor.userId,
         };
         return tx.recoverySchedule.upsert({
@@ -251,7 +258,14 @@ export class RecoverySettingsService extends TenantScopedService {
     ).catch(async (error) => {
       // A failed new file has no published reference; do not remove old
       // files here (another reader may still be downloading them).
-      await fs.unlink(diskPath).catch(() => undefined);
+      await discardUnpublishedRecoveryFile(staged, async (filePath) =>
+        Boolean(
+          await this.prisma.recoverySchedule.findFirst({
+            where: { filePath },
+            select: { id: true },
+          }),
+        ),
+      );
       throw error;
     });
 

@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
-import { materialsApi, type Syllabus } from "@/lib/materialsApi";
-import { academicApi, type Subject, type Group, type Grade } from "@/lib/academicApi";
-import { getErrorMessage } from "@/lib/errors";
+import { useCallback } from "react";
+import { useAuth } from "@/hooks/useAuth";
+import { useKeyedQuery } from "@/hooks/useKeyedQuery";
+import { materialsApi } from "@/lib/materialsApi";
 const formatDate = (value?: string) => {
   if (!value) return "";
   const date = new Date(value);
@@ -18,143 +18,26 @@ const formatDate = (value?: string) => {
 
 const STATUS_OPTIONS = [
   { value: "BORRADOR", label: "Borrador" },
-  { value: "ACTIVO", label: "Activo" },
+  { value: "ACTIVO", label: "Publicado" },
   { value: "ARCHIVADO", label: "Archivado" },
 ] as const;
 
-type SyllabusSections = {
-  objetivos: string;
-  contenidos: string;
-  actividades: string;
-  evaluacion: string;
-  recursos: string;
-  notas: string;
-};
-
-const EMPTY_SECTIONS: SyllabusSections = {
-  objetivos: "",
-  contenidos: "",
-  actividades: "",
-  evaluacion: "",
-  recursos: "",
-  notas: "",
-};
-
-const normalizeHeader = (value: string) =>
-  value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .trim()
-    .toLowerCase();
-
-const HEADER_TO_KEY: Record<string, keyof SyllabusSections> = {
-  objetivos: "objetivos",
-  contenidos: "contenidos",
-  actividades: "actividades",
-  evaluacion: "evaluacion",
-  recursos: "recursos",
-  notas: "notas",
-};
-
-const SECTION_TITLES: Record<keyof SyllabusSections, string> = {
-  objetivos: "Objetivos",
-  contenidos: "Contenidos",
-  actividades: "Actividades",
-  evaluacion: "Evaluacion",
-  recursos: "Recursos",
-  notas: "Notas",
-};
-
-const parseSyllabusContent = (content?: string | null): SyllabusSections => {
-  if (!content?.trim()) return { ...EMPTY_SECTIONS };
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
-  const sections: SyllabusSections = { ...EMPTY_SECTIONS };
-  let current: keyof SyllabusSections | null = null;
-  let foundHeaders = false;
-
-  for (const line of lines) {
-    const headerMatch = line.match(/^##\s+(.+)$/);
-    if (headerMatch) {
-      const mapped = HEADER_TO_KEY[normalizeHeader(headerMatch[1])];
-      if (mapped) {
-        current = mapped;
-        foundHeaders = true;
-        continue;
-      }
-    }
-
-    if (current) {
-      sections[current] = sections[current] ? `${sections[current]}\n${line}` : line;
-    } else {
-      sections.notas = sections.notas ? `${sections.notas}\n${line}` : line;
-    }
-  }
-
-  if (!foundHeaders) return { ...EMPTY_SECTIONS, notas: content.trim() };
-  (Object.keys(sections) as Array<keyof SyllabusSections>).forEach((key) => {
-    sections[key] = sections[key].trim();
-  });
-  return sections;
-};
-
-const hasStructuredSyllabusContent = (content?: string | null): boolean => {
-  if (!content?.trim()) return false;
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
-  return lines.some((line) => {
-    const headerMatch = line.match(/^##\s+(.+)$/);
-    if (!headerMatch) return false;
-    return Boolean(HEADER_TO_KEY[normalizeHeader(headerMatch[1])]);
-  });
-};
+import { EMPTY_SECTIONS, SECTION_TITLES, parseSyllabusContent, hasStructuredSyllabusContent, type SyllabusSections } from "@/lib/syllabus-content";
 
 export default function DocenteSyllabusDetailPage() {
   const params = useParams<{ id: string }>();
   const id = Number(params?.id);
 
-  const [syllabus, setSyllabus] = useState<Syllabus | null>(null);
-  const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [groups, setGroups] = useState<Array<Group & { grade?: Grade }>>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const load = async () => {
-      if (!Number.isFinite(id) || id <= 0) {
-        setError("El identificador del temario no es válido.");
-        setLoading(false);
-        return;
-      }
-      try {
-        setLoading(true);
-        setError(null);
-        const [syllabusData, subjectsData, groupsData] = await Promise.all([
-          materialsApi.getSyllabus(id),
-          academicApi.listSubjects(),
-          academicApi.listGroups(),
-        ]);
-        setSyllabus(syllabusData);
-        setSubjects(subjectsData);
-        setGroups(groupsData);
-      } catch (err) {
-        const status = typeof err === "object" && err !== null && "response" in err
-          ? (err as { response?: { status?: number } }).response?.status
-          : undefined;
-        setError(status === 404 ? "No se encontró el temario." : getErrorMessage(err, "No se pudo cargar el temario"));
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    void load();
-  }, [id]);
-
-  const subjectName = syllabus
-    ? subjects.find((subject) => subject.id === syllabus.subjectId)?.nombre ?? `Materia #${syllabus.subjectId}`
-    : "";
-
-  const groupName = syllabus
-    ? groups.find((group) => group.id === syllabus.groupId)?.nombre ?? `Grupo #${syllabus.groupId}`
-    : "";
+  const { user } = useAuth();
+  const validId = Number.isSafeInteger(id) && id > 0;
+  const load = useCallback((signal: AbortSignal) => materialsApi.getSyllabus(id, signal), [id]);
+  const query = useKeyedQuery(validId && user?.id ? `teacher-syllabus:${user.id}:${id}` : null, load);
+  const syllabus = query.data;
+  const loading = validId && (!user?.id || query.loading);
+  const error = !validId ? "El identificador del temario no es válido." :
+    query.error ? "No se pudo abrir este temario. Puede estar archivado, sin publicar o fuera de tu grupo." : null;
+  const subjectName = syllabus?.subjectName ?? (syllabus ? `Materia #${syllabus.subjectId}` : "");
+  const groupName = syllabus?.groupName ?? (syllabus ? `Grupo #${syllabus.groupId}` : "");
 
   const hasStructuredContent = hasStructuredSyllabusContent(syllabus?.content);
   const sections = hasStructuredContent ? parseSyllabusContent(syllabus?.content) : { ...EMPTY_SECTIONS };
@@ -180,11 +63,11 @@ export default function DocenteSyllabusDetailPage() {
       {loading ? (
         <p className="text-sm text-rec-text-muted">Cargando temario…</p>
       ) : error ? (
-        <p className="rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text" role="alert">{error}</p>
+        <p className="rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text" role="alert">{error}{validId && <button type="button" onClick={query.reload} className="ml-2 underline">Reintentar</button>}</p>
       ) : syllabus ? (
         <article className="space-y-6">
           <p id="tour-tem-det-meta" className="text-sm text-rec-text-secondary">
-            Periodo {syllabus.period?.trim() || "no definido"} · duración {syllabus.duration?.trim() || "no especificada"} · {statusLabel}
+            Periodo {syllabus.period?.trim() || "sin período vinculado"} · duración {syllabus.duration?.trim() || "no especificada"} · {statusLabel}
           </p>
           <p id="tour-tem-det-fechas" className="text-xs text-rec-text-muted">
             Creado {formatDate(syllabus.createdAt) || "sin fecha"} · actualizado {formatDate(syllabus.updatedAt) || "sin fecha"}

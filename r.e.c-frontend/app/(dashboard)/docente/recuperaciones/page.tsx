@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 
-import { type FormEvent, useCallback, useMemo, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useRecoveryChat } from "@/hooks/useRecoveryChat";
 import { academicApi, type TeacherAssignment } from "@/lib/academicApi";
@@ -134,6 +134,8 @@ export default function DocenteRecuperacionesPage() {
 
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const successTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  useEffect(()=>()=>{if(successTimer.current)clearTimeout(successTimer.current);},[]);
   const { periodActive, periodLoading, periodEndAt, periodError, nowMs, retryPeriod } = useRecoveryWindow();
 
   // Request status form
@@ -150,6 +152,11 @@ export default function DocenteRecuperacionesPage() {
   const [activityDueAt, setActivityDueAt] = useState("");
   const [activityFile, setActivityFile] = useState<File | null>(null);
   const [activityFormOpen, setActivityFormOpen] = useState(false);
+  const [activitySaving,setActivitySaving]=useState(false);
+  const activitySubmitLock=useRef(false);
+  const uploadLocks=useRef(new Set<number>());
+  const [uploadingIds,setUploadingIds]=useState<number[]>([]);
+  const [pendingAttachments,setPendingAttachments]=useState<Record<number,File>>({});
 
   const {requests,meta,page,setPage,statusFilter,setStatusFilter,loading,error:pageError,reload,stats,statsError}=useRecoveryRequests('teacher',Number(user?.id)||null,selectedGroupId);
   const selectedRequest=requests.find(item=>item.id===preferredRequestId)??requests[0]??null;
@@ -200,8 +207,9 @@ export default function DocenteRecuperacionesPage() {
   }
 
   const showSuccess = (msg: string) => {
+    if(successTimer.current)clearTimeout(successTimer.current);
     setSuccess(msg);
-    setTimeout(() => setSuccess(null), 3500);
+    successTimer.current=setTimeout(() => {setSuccess(null);successTimer.current=null;},3500);
   };
 
   // Actions
@@ -227,10 +235,46 @@ export default function DocenteRecuperacionesPage() {
     }
   };
 
+  const clearPendingAttachment=(id:number)=>{
+    setPendingAttachments(prev=>{
+      if(!(id in prev))return prev;
+      const next={...prev};delete next[id];return next;
+    });
+  };
+
+  const onUploadActivityAttachment = async (activityId: number, file: File, refresh=true):Promise<boolean> => {
+    if (disabled) { setError("Esta solicitud es de solo consulta o el periodo está inactivo."); return false; }
+    if(file.size===0||file.size>10*1024*1024){setError("El archivo debe tener contenido y pesar máximo 10 MB.");return false;}
+    if(uploadLocks.current.has(activityId))return false;
+    uploadLocks.current.add(activityId);
+    setUploadingIds(prev=>[...prev,activityId]);
+    setError(null);
+    setSuccess(null);
+    try {
+      await recoveryApi.uploadActivityAttachment(activityId, file);
+      clearPendingAttachment(activityId);
+      if(refresh)reloadDetail();
+      showSuccess("Adjunto publicado correctamente.");
+      return true;
+    } catch (err: unknown) {
+      setError(getErrorMessage(err, "No se pudo cargar el adjunto"));
+      return false;
+    } finally {
+      uploadLocks.current.delete(activityId);
+      setUploadingIds(prev=>prev.filter(id=>id!==activityId));
+    }
+  };
+
   const onCreateActivity = async (event: FormEvent) => {
     event.preventDefault();
-    if (!selectedRequestId || !activityTitle.trim() || !activityDescription.trim() || !activityDueAt) return;
+    if (activitySubmitLock.current || !selectedRequestId || !activityTitle.trim() || !activityDescription.trim() || !activityDueAt) return;
     if (disabled) { setError("Esta solicitud es de solo consulta o el periodo está inactivo."); return; }
+    if(activityFile&&(activityFile.size===0||activityFile.size>10*1024*1024)){
+      setError("El adjunto debe tener contenido y pesar máximo 10 MB.");return;
+    }
+    activitySubmitLock.current=true;
+    setActivitySaving(true);
+    setError(null);
     try {
       const created = await recoveryApi.createActivity(selectedRequestId, {
         title: activityTitle.trim(),
@@ -239,23 +283,22 @@ export default function DocenteRecuperacionesPage() {
         startAt: activityStartAt ? new Date(activityStartAt).toISOString() : undefined,
         dueAt: new Date(activityDueAt).toISOString(),
       });
-      if (activityFile) await recoveryApi.uploadActivityAttachment(created.id, activityFile);
+      // The activity is already committed. Never repeat its POST just because
+      // the independent file upload failed. Keep the selected file by ID.
       setActivityTitle(""); setActivityDescription(""); setActivityStartAt(""); setActivityDueAt(""); setActivityFile(null);
       setActivityFormOpen(false);
       showSuccess("Actividad creada correctamente.");
+      if(activityFile){
+        setPendingAttachments(prev=>({...prev,[created.id]:activityFile}));
+        const uploaded=await onUploadActivityAttachment(created.id,activityFile,false);
+        if(!uploaded)setError("La actividad se creó, pero el adjunto no se publicó. Reintenta el adjunto en esa actividad; no necesitas volver a crearla.");
+      }
       reloadDetail();
     } catch (err: unknown) {
       setError(getErrorMessage(err, "No se pudo crear la actividad"));
-    }
-  };
-
-  const onUploadActivityAttachment = async (activityId: number, file: File) => {
-    if (disabled) { setError("Esta solicitud es de solo consulta o el periodo está inactivo."); return; }
-    try {
-      await recoveryApi.uploadActivityAttachment(activityId, file);
-      reloadDetail();
-    } catch (err: unknown) {
-      setError(getErrorMessage(err, "No se pudo cargar el adjunto"));
+    } finally {
+      activitySubmitLock.current=false;
+      setActivitySaving(false);
     }
   };
 
@@ -288,6 +331,7 @@ export default function DocenteRecuperacionesPage() {
     if (!window.confirm("¿Eliminar esta actividad?")) return;
     try {
       await recoveryApi.deleteActivity(activityId);
+      clearPendingAttachment(activityId);
       reloadDetail();
       showSuccess("Actividad eliminada.");
     } catch (err: unknown) {
@@ -342,13 +386,13 @@ export default function DocenteRecuperacionesPage() {
       >
         <p className="px-1 text-xs font-semibold uppercase tracking-wide text-rec-text-subtle">Estado del periodo y alertas</p>
         {error && (
-          <div className="flex items-center justify-between rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text">
+          <div role="alert" className="flex items-center justify-between rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text">
             <span>{error}</span>
-            <button type="button" onClick={() => setError(null)} className="ml-3 text-base font-bold leading-none hover:text-rec-danger-text">x</button>
+            <button type="button" aria-label="Cerrar alerta" onClick={() => setError(null)} className="ml-3 text-base font-bold leading-none hover:text-rec-danger-text">x</button>
           </div>
         )}
         {success && (
-          <div className="rounded-lg px-4 py-3 text-sm" style={{ border: "1px solid var(--rec-soft)", background: "var(--rec-soft)", color: "var(--rec-primary-strong)" }}>{success}</div>
+          <div role="status" className="rounded-lg px-4 py-3 text-sm" style={{ border: "1px solid var(--rec-soft)", background: "var(--rec-soft)", color: "var(--rec-primary-strong)" }}>{success}</div>
         )}
         {periodError && (
           <div role="alert" className="rounded-lg border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text">
@@ -671,6 +715,8 @@ export default function DocenteRecuperacionesPage() {
                           onSave={onUpdateActivityQuick}
                           onUpload={onUploadActivityAttachment}
                           onDelete={onDeleteActivity}
+                          pendingFile={pendingAttachments[item.id]}
+                          uploading={uploadingIds.includes(item.id)}
                           disabledActions={disabled}
                         />
                       ))}
@@ -682,7 +728,7 @@ export default function DocenteRecuperacionesPage() {
                         type="button"
                         onClick={() => setActivityFormOpen((prev) => !prev)}
                         disabled={
-                          disabled ||
+                          disabled || activitySaving ||
                           selectedRequest.status === "REJECTED" ||
                           selectedRequest.status === "COMPLETED"
                         }
@@ -693,12 +739,13 @@ export default function DocenteRecuperacionesPage() {
                       </button>
                       {activityFormOpen && (
                         <form onSubmit={onCreateActivity} className="border-t border-rec-border-default p-4 space-y-3">
-                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <fieldset disabled={activitySaving||disabled} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                             <div className="sm:col-span-2">
-                              <label className="mb-1 block text-xs font-medium text-rec-text-muted">Título *</label>
+                              <label htmlFor="recovery-activity-title" className="mb-1 block text-xs font-medium text-rec-text-muted">Título *</label>
                               <input
                                 className="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
                                 style={{ borderColor: "var(--rec-soft)" }}
+                                id="recovery-activity-title"
                                 placeholder="Ej: Examen de recuperación Unidad 3"
                                 value={activityTitle}
                                 onChange={(e) => setActivityTitle(e.target.value)}
@@ -706,10 +753,11 @@ export default function DocenteRecuperacionesPage() {
                               />
                             </div>
                             <div className="sm:col-span-2">
-                              <label className="mb-1 block text-xs font-medium text-rec-text-muted">Descripción *</label>
+                              <label htmlFor="recovery-activity-description" className="mb-1 block text-xs font-medium text-rec-text-muted">Descripción *</label>
                               <textarea
                                 className="min-h-16 w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
                                 style={{ borderColor: "var(--rec-soft)" }}
+                                id="recovery-activity-description"
                                 placeholder="Instrucciones detalladas"
                                 value={activityDescription}
                                 onChange={(e) => setActivityDescription(e.target.value)}
@@ -717,10 +765,11 @@ export default function DocenteRecuperacionesPage() {
                               />
                             </div>
                             <div>
-                              <label className="mb-1 block text-xs font-medium text-rec-text-muted">Tipo</label>
+                              <label htmlFor="recovery-activity-type" className="mb-1 block text-xs font-medium text-rec-text-muted">Tipo</label>
                               <select
                                 className="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
                                 style={{ borderColor: "var(--rec-soft)" }}
+                                id="recovery-activity-type"
                                 value={activityType}
                                 onChange={(e) => setActivityType(e.target.value as RecoveryActivityType)}
                               >
@@ -732,41 +781,43 @@ export default function DocenteRecuperacionesPage() {
                               </select>
                             </div>
                             <div>
-                              <label className="mb-1 block text-xs font-medium text-rec-text-muted">Fecha límite *</label>
+                              <label htmlFor="recovery-activity-due" className="mb-1 block text-xs font-medium text-rec-text-muted">Fecha límite *</label>
                               <input
                                 type="datetime-local"
                                 className="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
                                 style={{ borderColor: "var(--rec-soft)" }}
+                                id="recovery-activity-due"
                                 value={activityDueAt}
                                 onChange={(e) => setActivityDueAt(e.target.value)}
                                 required
                               />
                             </div>
                             <div>
-                              <label className="mb-1 block text-xs font-medium text-rec-text-muted">Fecha inicio (opcional)</label>
+                              <label htmlFor="recovery-activity-start" className="mb-1 block text-xs font-medium text-rec-text-muted">Fecha inicio (opcional)</label>
                               <input
                                 type="datetime-local"
                                 className="w-full rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
                                 style={{ borderColor: "var(--rec-soft)" }}
+                                id="recovery-activity-start"
                                 value={activityStartAt}
                                 onChange={(e) => setActivityStartAt(e.target.value)}
                               />
                             </div>
                             <div>
-                              <label className="mb-1 block text-xs font-medium text-rec-text-muted">Adjunto (opcional)</label>
+                              <label htmlFor="recovery-activity-file" className="mb-1 block text-xs font-medium text-rec-text-muted">Adjunto (opcional, máximo 10 MB)</label>
                               <input
-                                type="file"
+                                type="file" id="recovery-activity-file" accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.txt,.zip"
                                 className="w-full rounded-lg border border-rec-border-strong px-3 py-1.5 text-sm"
                                 onChange={(e) => setActivityFile(e.target.files?.[0] ?? null)}
                               />
                             </div>
-                          </div>
+                          </fieldset>
                           <button
-                            type="submit"
-                            className="rounded-lg px-4 py-2 text-sm font-semibold text-rec-text-on-media shadow-sm hover:opacity-90"
+                            type="submit" disabled={activitySaving||disabled}
+                            className="min-h-11 rounded-lg px-4 py-2 text-sm font-semibold text-rec-text-on-media shadow-sm hover:opacity-90 disabled:opacity-50"
                             style={{ background: "var(--rec-primary)" }}
                           >
-                            Crear actividad
+                            {activitySaving?"Guardando actividad…":"Crear actividad"}
                           </button>
                         </form>
                       )}
@@ -856,17 +907,22 @@ function ActivityItem({
   onUpload,
   onDelete,
   disabledActions,
+  pendingFile,
+  uploading,
 }: {
   item: RecoveryActivity;
   onSave: (activityId: number, status: RecoveryActivityStatus, scoreText: string) => Promise<void>;
-  onUpload: (activityId: number, file: File) => Promise<void>;
+  onUpload: (activityId: number, file: File) => Promise<boolean>;
   onDelete: (activityId: number) => Promise<void>;
   disabledActions: boolean;
+  pendingFile?:File;
+  uploading:boolean;
 }) {
   const [status, setStatus] = useState<RecoveryActivityStatus>(item.status);
   const [score, setScore] = useState(item.score != null ? String(item.score) : "");
   const [file, setFile] = useState<File | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const fileInput=useRef<HTMLInputElement>(null);
 
   return (
     <div className="overflow-hidden rounded-lg border border-rec-border-default bg-rec-bg-elevated">
@@ -892,6 +948,16 @@ function ActivityItem({
         <span className="mt-1 text-xs text-rec-text-subtle">{expanded ? "Ocultar" : "Ver"}</span>
       </button>
 
+      {pendingFile && (
+        <div className="flex flex-wrap items-center gap-2 px-4 pb-3 text-sm">
+          <span role="status" className="break-all text-rec-text-secondary">Adjunto pendiente: {pendingFile.name}</span>
+          <button type="button" disabled={disabledActions||uploading}
+            onClick={()=>void onUpload(item.id,pendingFile)}
+            className="min-h-11 rounded-lg border px-3 text-rec-text-primary disabled:opacity-50">
+            {uploading?"Publicando…":"Reintentar adjunto"}
+          </button>
+        </div>
+      )}
       {expanded && (
         <div className="border-t border-rec-border-default px-4 py-3 space-y-3">
           <p className="text-sm text-rec-text-secondary">{item.description}</p>
@@ -950,24 +1016,24 @@ function ActivityItem({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <input
-              type="file"
-              className="text-xs"
+              type="file" ref={fileInput} aria-label="Archivo para adjuntar" accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.txt,.zip" disabled={disabledActions||uploading}
+              className="max-w-full text-xs"
               onChange={(e) => setFile(e.target.files?.[0] ?? null)}
             />
             <button
               type="button"
-              disabled={disabledActions || !file}
+              disabled={disabledActions || uploading || !file}
               onClick={() => {
-                if (file) { void onUpload(item.id, file).then(() => setFile(null)); }
+                if (file) { void onUpload(item.id, file).then(ok=>{if(ok){setFile(null);if(fileInput.current)fileInput.current.value="";}}); }
               }}
               className="rounded-lg border px-3 py-1.5 text-xs font-medium text-rec-text-secondary hover:bg-rec-bg-base disabled:opacity-50"
               style={{ borderColor: "var(--rec-soft)" }}
             >
-              Adjuntar archivo
+              {uploading?"Publicando…":"Adjuntar archivo"}
             </button>
             <button
               type="button"
-              disabled={disabledActions}
+              disabled={disabledActions||uploading}
               onClick={() => onDelete(item.id)}
               className="rounded-lg border border-rec-danger-border bg-rec-danger-bg px-3 py-1.5 text-xs font-medium text-rec-danger-text hover:bg-rec-danger-bg-strong disabled:opacity-50"
             >

@@ -107,7 +107,18 @@ export type RecoveryRequestPage = {
   meta: { total: number; page: number; limit: number; totalPages: number };
 };
 
+export type RecoveryDashboardSummary = {
+  history: Omit<RecoveryGroupStats, "groupId">;
+  currentPending: number;
+  historicalPending: number;
+  pendingPreview: { id: number; groupName: string; subjectName: string; studentName: string | null; requestedAt: string; dueDate: string | null }[];
+  window: { academicPeriodId: number | null; active: boolean; startAt: string | null; endAt: string | null };
+};
+
 export const recoveryApi = {
+  async dashboardSummary(signal?: AbortSignal): Promise<RecoveryDashboardSummary> {
+    return (await api.get<RecoveryDashboardSummary>("/recovery/dashboard-summary", {signal})).data;
+  },
   async listGroupRequestPage(groupId: number, options: RecoveryRequestPageOptions): Promise<RecoveryRequestPage> {
     const { page, limit, status, signal } = options;
     const res = await api.get<RecoveryRequestPage>(`/recovery/groups/${groupId}/requests`, { params: { page, limit, status }, signal });

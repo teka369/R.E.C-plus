@@ -174,8 +174,8 @@ export const academicApi = {
     const res = await api.get<TeacherLoadSummary[]>(`/academic/teachers/load-summary`, {params:limit===undefined?undefined:{limit}});
     return res.data;
   },
-  async getStudentGroup(studentId: number): Promise<StudentGroup | null> {
-    const res = await api.get<StudentGroup | null>(`/academic/students/${studentId}/group`);
+  async getStudentGroup(studentId: number, signal?: AbortSignal): Promise<StudentGroup | null> {
+    const res = await api.get<StudentGroup | null>(`/academic/students/${studentId}/group`, { signal });
     return res.data;
   },
   async assignStudentToGroup(studentId: number, groupId: number, expectedGroupId?: number | null, expectedPeriodId?: number): Promise<StudentGroup> {
@@ -186,8 +186,8 @@ export const academicApi = {
     const res = await api.delete(`/academic/students/${studentId}/group`, { params: { expectedGroupId, expectedPeriodId } });
     return res.data;
   },
-  async listGroupSubjects(groupId: number): Promise<GroupSubject[]> {
-    const res = await api.get<GroupSubject[]>(`/academic/groups/${groupId}/subjects`);
+  async listGroupSubjects(groupId: number, signal?: AbortSignal): Promise<GroupSubject[]> {
+    const res = await api.get<GroupSubject[]>(`/academic/groups/${groupId}/subjects`, { signal });
     return res.data;
   },
   async listStudentSubjects(studentId: number, signal?: AbortSignal): Promise<GroupSubject[]> {

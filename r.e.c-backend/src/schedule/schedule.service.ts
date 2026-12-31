@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -22,7 +23,11 @@ import {
 } from '../common/current-enrollment';
 
 import { Actor } from '../common/tenant';
-import { hasTeacherCurriculum } from '../common/teacher-curriculum';
+import { currentSchoolUserScope } from '../common/current-school-user-scope';
+import {
+  hasTeacherCurriculum,
+  readTeacherCurriculum,
+} from '../common/teacher-curriculum';
 import { TenantScopedService } from '../common/tenant-scoped.service';
 import { AppGatewayService } from '../gateway/app-gateway.service';
 import { FirebaseAdminService } from '../services/firebase-admin.service';
@@ -96,9 +101,13 @@ export class ScheduleService extends TenantScopedService {
     }
   }
 
-  private async ensureGroupInScope(actor: Actor, groupId: number) {
+  private async ensureGroupInScope(
+    actor: Actor,
+    groupId: number,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
     if (actor.role === UserRole.SUPER_ADMIN) {
-      const group = await this.prisma.group.findUnique({
+      const group = await db.group.findUnique({
         where: { id: groupId },
         select: { id: true },
       });
@@ -106,15 +115,23 @@ export class ScheduleService extends TenantScopedService {
       return;
     }
 
-    const group = await this.prisma.group.findFirst({
-      where: { id: groupId, institutionId: this.getActorInstitutionId(actor) },
+    const group = await db.group.findFirst({
+      where: {
+        id: groupId,
+        institutionId: this.getActorInstitutionId(actor),
+        grade: { institutionId: this.getActorInstitutionId(actor) },
+      },
       select: { id: true },
     });
     if (!group) throw new ForbiddenException('Grupo fuera de su institucion');
   }
 
-  private async ensureViewAccess(actor: Actor, groupId: number) {
-    await this.ensureGroupInScope(actor, groupId);
+  private async ensureViewAccess(
+    actor: Actor,
+    groupId: number,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
+    await this.ensureGroupInScope(actor, groupId, db);
 
     if (
       actor.role === UserRole.SECRETARIA ||
@@ -122,7 +139,7 @@ export class ScheduleService extends TenantScopedService {
     )
       return;
     if (actor.role === UserRole.PROFESOR) {
-      const isDirector = await this.prisma.group.findFirst({
+      const isDirector = await db.group.findFirst({
         where: {
           id: groupId,
           directorId: actor.userId,
@@ -131,7 +148,7 @@ export class ScheduleService extends TenantScopedService {
       });
       if (isDirector) return;
       const assign = await hasTeacherCurriculum(
-        this.prisma,
+        db,
         this.getActorInstitutionId(actor),
         actor.userId,
         { groupId },
@@ -141,7 +158,7 @@ export class ScheduleService extends TenantScopedService {
       return;
     }
     // Estudiante debe pertenecer al grupo
-    const sg = await this.prisma.studentGroup.findFirst({
+    const sg = await db.studentGroup.findFirst({
       where: {
         groupId,
         studentId: actor.userId,
@@ -169,11 +186,113 @@ export class ScheduleService extends TenantScopedService {
       );
   }
 
+  /** Only the teacher's operational curriculum and directed groups. Never
+   * download the school's catalog just to discover director permissions. */
+  async myGroups(actor: Actor) {
+    if (actor.role !== UserRole.PROFESOR)
+      throw new ForbiddenException('Solo profesores');
+    const school = this.getActorInstitutionId(actor);
+    return this.prisma.$transaction(
+      async (tx) => {
+        const activeActor = await tx.user.findFirst({
+          where: {
+            id: actor.userId,
+            role: UserRole.PROFESOR,
+            deletedAt: null,
+            ...currentSchoolUserScope(actor),
+          },
+          select: { id: true },
+        });
+        if (!activeActor) throw new ForbiddenException('No autorizado');
+        const curriculum = await readTeacherCurriculum(
+          tx,
+          school,
+          actor.userId,
+        );
+        const groups = await tx.group.findMany({
+          where: {
+            institutionId: school,
+            grade: { institutionId: school },
+            OR: [
+              { directorId: actor.userId },
+              {
+                id: { in: [...new Set(curriculum.map((row) => row.groupId))] },
+              },
+            ],
+          },
+          select: {
+            id: true,
+            nombre: true,
+            grade: { select: { nombre: true } },
+            directorId: true,
+          },
+          orderBy: { id: 'asc' },
+        });
+        return groups.map(({ id, nombre, grade, directorId }) => ({
+          id,
+          nombre,
+          gradeNombre: grade.nombre,
+          isDirector: directorId === actor.userId,
+        }));
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+
+  /** One authorization and one consistent snapshot for the schedule page. */
+  async overview(actor: Actor, groupId: number) {
+    if (actor.role !== UserRole.PROFESOR)
+      throw new ForbiddenException('Solo profesores');
+    const school = this.getActorInstitutionId(actor);
+    return this.prisma.$transaction(
+      async (tx) => {
+        const activeActor = await tx.user.findFirst({
+          where: {
+            id: actor.userId,
+            role: UserRole.PROFESOR,
+            deletedAt: null,
+            ...currentSchoolUserScope(actor),
+          },
+          select: { id: true },
+        });
+        if (!activeActor) throw new ForbiddenException('No autorizado');
+        await this.ensureViewAccess(actor, groupId, tx);
+        const entries = await tx.weeklyScheduleEntry.findMany({
+          where: { groupId, deletedAt: null },
+          orderBy: [
+            { dayOfWeek: 'asc' },
+            { startMinutes: 'asc' },
+            { id: 'asc' },
+          ],
+        });
+        const events = await tx.scheduleEvent.findMany({
+          where: { groupId, deletedAt: null },
+          orderBy: [{ startAt: 'asc' }, { id: 'asc' }],
+        });
+        const notes = await tx.scheduleNote.findMany({
+          where: { groupId, deletedAt: null },
+          orderBy: { id: 'desc' },
+        });
+        const subjects = await tx.groupSubject.findMany({
+          where: {
+            groupId,
+            isActive: true,
+            subject: { institutionId: school, deletedAt: null },
+          },
+          select: { id: true, subject: { select: { id: true, nombre: true } } },
+          orderBy: { id: 'asc' },
+        });
+        return { entries, events, notes, subjects };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+
   // Entries
   async listEntries(actor: Actor, groupId: number) {
     await this.ensureViewAccess(actor, groupId);
     return this.prisma.weeklyScheduleEntry.findMany({
-      where: { groupId },
+      where: { groupId, deletedAt: null },
       orderBy: [{ dayOfWeek: 'asc' }, { startMinutes: 'asc' }],
     });
   }
@@ -184,7 +303,11 @@ export class ScheduleService extends TenantScopedService {
     dto: CreateScheduleEntryDto,
   ) {
     await this.ensureManageAccess(actor, groupId);
-    if (dto.endMinutes <= dto.startMinutes)
+    if (
+      dto.endMinutes <= dto.startMinutes ||
+      dto.startMinutes < 0 ||
+      dto.endMinutes > 1440
+    )
       throw new BadRequestException('Rango de tiempo inválido');
     // Si subjectId presente, validar que la materia pertenezca al grupo
     if (dto.subjectId) {
@@ -219,17 +342,27 @@ export class ScheduleService extends TenantScopedService {
     return created;
   }
 
+  private rethrowScheduleConflict(error: unknown): never {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2025'
+    ) {
+      throw new ConflictException(
+        'El horario cambió mientras lo editabas. Actualiza el grupo e inténtalo de nuevo.',
+      );
+    }
+    throw error;
+  }
+
   async updateEntry(actor: Actor, id: number, dto: UpdateScheduleEntryDto) {
     const entry = await this.prisma.weeklyScheduleEntry.findUnique({
       where: { id },
     });
     if (!entry) throw new NotFoundException('Entrada no encontrada');
     await this.ensureManageAccess(actor, entry.groupId);
-    if (
-      dto.startMinutes != null &&
-      dto.endMinutes != null &&
-      dto.endMinutes <= dto.startMinutes
-    ) {
+    const start = dto.startMinutes ?? entry.startMinutes;
+    const end = dto.endMinutes ?? entry.endMinutes;
+    if (end <= start || start < 0 || end > 1440) {
       throw new BadRequestException('Rango de tiempo inválido');
     }
     if (dto.subjectId) {
@@ -246,17 +379,30 @@ export class ScheduleService extends TenantScopedService {
       if (!gs)
         throw new BadRequestException('La materia no pertenece al grupo');
     }
-    const updated = await this.prisma.weeklyScheduleEntry.update({
-      where: { id },
-      data: {
-        dayOfWeek: dto.dayOfWeek ?? undefined,
-        startMinutes: dto.startMinutes ?? undefined,
-        endMinutes: dto.endMinutes ?? undefined,
-        title: dto.title ?? undefined,
-        subjectId: dto.subjectId ?? undefined,
-        location: dto.location ?? undefined,
-      },
-    });
+    const updated = await this.prisma.weeklyScheduleEntry
+      .update({
+        // Compare the bounds read above in the UPDATE itself: two concurrent
+        // partial changes must not combine into an inverted interval.
+        where: {
+          id,
+          startMinutes: entry.startMinutes,
+          endMinutes: entry.endMinutes,
+          deletedAt: null,
+          group: {
+            institutionId: this.getActorInstitutionId(actor),
+            directorId: actor.userId,
+          },
+        },
+        data: {
+          dayOfWeek: dto.dayOfWeek ?? undefined,
+          startMinutes: dto.startMinutes ?? undefined,
+          endMinutes: dto.endMinutes ?? undefined,
+          title: dto.title ?? undefined,
+          subjectId: dto.subjectId ?? undefined,
+          location: dto.location ?? undefined,
+        },
+      })
+      .catch((error: unknown) => this.rethrowScheduleConflict(error));
     await this.notifyGroup(
       entry.groupId,
       '🗓️ Horario actualizado',
@@ -272,13 +418,13 @@ export class ScheduleService extends TenantScopedService {
     });
     if (!entry) throw new NotFoundException('Entrada no encontrada');
     await this.ensureManageAccess(actor, entry.groupId);
+    await this.prisma.weeklyScheduleEntry.delete({ where: { id } });
     await this.notifyGroup(
       entry.groupId,
       '🗓️ Clase eliminada del horario',
       `Una clase fue eliminada de tu horario semanal.`,
       'SCHEDULE',
     );
-    await this.prisma.weeklyScheduleEntry.delete({ where: { id } });
     return { deleted: true };
   }
 
@@ -286,7 +432,7 @@ export class ScheduleService extends TenantScopedService {
   async listNotes(actor: Actor, groupId: number) {
     await this.ensureViewAccess(actor, groupId);
     return this.prisma.scheduleNote.findMany({
-      where: { groupId },
+      where: { groupId, deletedAt: null },
       orderBy: { id: 'desc' },
     });
   }
@@ -324,7 +470,7 @@ export class ScheduleService extends TenantScopedService {
     endAt?: string,
   ) {
     await this.ensureViewAccess(actor, groupId);
-    const where: Prisma.ScheduleEventWhereInput = { groupId };
+    const where: Prisma.ScheduleEventWhereInput = { groupId, deletedAt: null };
     if (startAt) {
       where.startAt = { gte: new Date(startAt) };
     }
@@ -370,23 +516,32 @@ export class ScheduleService extends TenantScopedService {
     const ev = await this.prisma.scheduleEvent.findUnique({ where: { id } });
     if (!ev) throw new NotFoundException('Evento no encontrado');
     await this.ensureManageAccess(actor, ev.groupId);
-    if (dto.startAt && dto.endAt) {
-      if (new Date(dto.endAt).getTime() <= new Date(dto.startAt).getTime()) {
-        throw new BadRequestException(
-          'La fecha fin debe ser posterior a inicio',
-        );
-      }
+    const start = dto.startAt ? new Date(dto.startAt) : ev.startAt;
+    const end = dto.endAt ? new Date(dto.endAt) : ev.endAt;
+    if (end.getTime() <= start.getTime()) {
+      throw new BadRequestException('La fecha fin debe ser posterior a inicio');
     }
-    const updated = await this.prisma.scheduleEvent.update({
-      where: { id },
-      data: {
-        title: dto.title ?? undefined,
-        description: dto.description ?? undefined,
-        startAt: dto.startAt ? new Date(dto.startAt) : undefined,
-        endAt: dto.endAt ? new Date(dto.endAt) : undefined,
-        location: dto.location ?? undefined,
-      },
-    });
+    const updated = await this.prisma.scheduleEvent
+      .update({
+        where: {
+          id,
+          startAt: ev.startAt,
+          endAt: ev.endAt,
+          deletedAt: null,
+          group: {
+            institutionId: this.getActorInstitutionId(actor),
+            directorId: actor.userId,
+          },
+        },
+        data: {
+          title: dto.title ?? undefined,
+          description: dto.description ?? undefined,
+          startAt: dto.startAt ? new Date(dto.startAt) : undefined,
+          endAt: dto.endAt ? new Date(dto.endAt) : undefined,
+          location: dto.location ?? undefined,
+        },
+      })
+      .catch((error: unknown) => this.rethrowScheduleConflict(error));
     await this.notifyGroup(
       ev.groupId,
       '📅 Evento actualizado',
@@ -400,13 +555,13 @@ export class ScheduleService extends TenantScopedService {
     const ev = await this.prisma.scheduleEvent.findUnique({ where: { id } });
     if (!ev) throw new NotFoundException('Evento no encontrado');
     await this.ensureManageAccess(actor, ev.groupId);
+    await this.prisma.scheduleEvent.delete({ where: { id } });
     await this.notifyGroup(
       ev.groupId,
       '📅 Evento cancelado',
       `El evento "${ev.title}" fue cancelado.`,
       'SCHEDULE',
     );
-    await this.prisma.scheduleEvent.delete({ where: { id } });
     return { deleted: true };
   }
 }

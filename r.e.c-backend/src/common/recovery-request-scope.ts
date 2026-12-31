@@ -56,15 +56,8 @@ export function canReadRecoveryRequest(actor: Actor, row: RecoveryIdentity) {
  * It does not infer the origin period of a legacy request; it tests only
  * current operational eligibility. Secretaría's historical intervention
  * remains separate. */
-export async function currentRecoveryRequestIds(
-  db: Pick<Prisma.TransactionClient, '$queryRaw'>,
-  school: number,
-  ids: number[],
-  periodId?: number,
-) {
-  if (!ids.length) return new Set<number>();
-  const rows = await db.$queryRaw<{ id: number }[]>`
-    SELECT DISTINCT r.id
+function currentRecoveryScope(school: number, periodId?: number) {
+  return Prisma.sql`
     FROM "RecoveryRequest" r
     JOIN "Group" g ON g.id = r."groupId"
     JOIN "Grade" gr ON gr.id = g."gradeId"
@@ -76,7 +69,7 @@ export async function currentRecoveryRequestIds(
     JOIN "GroupSubject" gs ON gs."groupId" = r."groupId" AND gs."subjectId" = r."subjectId"
     JOIN "TeacherAssignment" a ON a."teacherId" = r."teacherId"
       AND a."groupId" = r."groupId" AND a."subjectId" = r."subjectId"
-    WHERE r.id IN (${Prisma.join(ids)}) AND r."deletedAt" IS NULL
+      WHERE r."deletedAt" IS NULL
       AND g."institutionId" = ${school} AND gr."institutionId" = ${school}
       AND s."institutionId" = ${school} AND s."deletedAt" IS NULL
       AND student."institutionId" = ${school} AND student.role = 'ESTUDIANTE' AND student."deletedAt" IS NULL
@@ -86,5 +79,68 @@ export async function currentRecoveryRequestIds(
       AND gs."isActive" AND (gs."academicPeriodId" IS NULL OR gs."academicPeriodId" = p.id)
       ${periodId === undefined ? Prisma.empty : Prisma.sql`AND p.id = ${periodId}`}
   `;
+}
+
+export async function currentRecoveryRequestIds(
+  db: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  school: number,
+  ids: number[],
+  periodId?: number,
+) {
+  if (!ids.length) return new Set<number>();
+  const rows = await db.$queryRaw<{ id: number }[]>`
+    SELECT DISTINCT r.id
+    ${currentRecoveryScope(school, periodId)}
+    AND r.id IN (${Prisma.join(ids)})
+  `;
   return new Set(rows.map((row) => row.id));
+}
+
+export type RecoveryPendingPreview = {
+  id: number;
+  groupName: string;
+  subjectName: string;
+  studentName: string | null;
+  requestedAt: Date;
+  dueDate: Date | null;
+};
+
+/** No history is downloaded: the DB counts eligible pending rows, then
+ * returns at most four oldest waiting requests (stable ID tie-breaker). */
+export async function currentRecoveryPendingPreview(
+  db: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  school: number,
+  actor: Actor,
+  periodId: number,
+) {
+  if (actor.role !== UserRole.PROFESOR && actor.role !== UserRole.ESTUDIANTE)
+    throw new Error('Unsupported recovery dashboard role');
+  const actorCondition =
+    actor.role === UserRole.PROFESOR
+      ? Prisma.sql`r."teacherId"=${actor.userId}`
+      : Prisma.sql`r."studentId"=${actor.userId}`;
+  const rows = await db.$queryRaw<
+    (RecoveryPendingPreview & { pending: number })[]
+  >`
+    WITH eligible AS (
+      SELECT DISTINCT r.id,g.nombre AS "groupName",s.nombre AS "subjectName",
+        CASE WHEN ${actor.role === UserRole.PROFESOR} THEN concat_ws(' ',student.nombres,student.apellidos) ELSE NULL END AS "studentName",
+        r."requestedAt",r."dueDate"
+      ${currentRecoveryScope(school, periodId)}
+      AND ${actorCondition} AND r.status='PENDING'
+    )
+    SELECT *, COUNT(*) OVER()::int AS pending
+    FROM eligible ORDER BY "requestedAt" ASC,id ASC LIMIT 4
+  `;
+  return {
+    currentPending: rows[0]?.pending ?? 0,
+    pendingPreview: rows.map((row) => ({
+      id: row.id,
+      groupName: row.groupName,
+      subjectName: row.subjectName,
+      studentName: row.studentName,
+      requestedAt: row.requestedAt,
+      dueDate: row.dueDate,
+    })),
+  };
 }

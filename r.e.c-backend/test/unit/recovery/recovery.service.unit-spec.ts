@@ -83,6 +83,19 @@ describe('RecoveryService (unit)', () => {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const superAdmin: Actor = { userId: 1, role: UserRole.SUPER_ADMIN };
 
+  const activitySnapshot = {
+    id: 1,
+    requestId: 1,
+    teacherId: 5,
+    activityType: 'HOMEWORK',
+    status: 'PENDING',
+    score: null,
+    startAt: null,
+    dueAt: new Date('2026-03-15T00:00:00Z'),
+    attachmentUrl: null,
+    teacher: { institutionId: 1 },
+  };
+
   const mockRequest = {
     id: 1,
     studentId: 30,
@@ -125,6 +138,7 @@ describe('RecoveryService (unit)', () => {
     prisma.$queryRaw.mockResolvedValue([]);
     prisma.studentGroup.findFirst.mockResolvedValue({ id: 1, groupId: 10 });
     prisma.recoveryRequest.findUnique.mockResolvedValue(mockRequest);
+    prisma.recoveryActivity.findUnique.mockResolvedValue(activitySnapshot);
     prisma.$transaction.mockImplementation(
       (operation: (tx: typeof prisma) => Promise<unknown>) => operation(prisma),
     );
@@ -385,7 +399,7 @@ describe('RecoveryService (unit)', () => {
         status: 'APPROVED',
       });
       prisma.recoveryActivity.create.mockResolvedValue({
-        id: 1,
+        ...activitySnapshot,
         title: 'Taller',
       });
 
@@ -452,14 +466,14 @@ describe('RecoveryService (unit)', () => {
     it('actualiza actividad como profesor creador', async () => {
       setupRecoveryPeriodActive();
       prisma.recoveryActivity.findUnique.mockResolvedValue({
-        id: 1,
+        ...activitySnapshot,
         teacherId: profesor.userId,
         requestId: 1,
         request: mockRequest,
         teacher: { institutionId: 1 },
       });
       prisma.recoveryActivity.update.mockResolvedValue({
-        id: 1,
+        ...activitySnapshot,
         status: 'SUBMITTED',
       });
 
@@ -473,7 +487,7 @@ describe('RecoveryService (unit)', () => {
     it('rechaza EVALUATED sin score', async () => {
       setupRecoveryPeriodActive();
       prisma.recoveryActivity.findUnique.mockResolvedValue({
-        id: 1,
+        ...activitySnapshot,
         teacherId: profesor.userId,
         requestId: 1,
         request: mockRequest,
@@ -559,7 +573,7 @@ describe('RecoveryService (unit)', () => {
     it('secretaria puede eliminar actividad', async () => {
       setupRecoveryPeriodActive();
       prisma.recoveryActivity.findUnique.mockResolvedValue({
-        id: 1,
+        ...activitySnapshot,
         teacherId: 5,
         requestId: 1,
         request: mockRequest,
@@ -571,6 +585,17 @@ describe('RecoveryService (unit)', () => {
       const result = await service.deleteActivity(secretaria, 1);
 
       expect(result.deleted).toBe(true);
+    });
+
+    it('does not notify when deleting an activity fails inside transactional audit', async () => {
+      setupRecoveryPeriodActive();
+      prisma.recoveryActivity.delete.mockResolvedValue(activitySnapshot);
+      prisma.auditLog.create.mockRejectedValue(new Error('Audit unavailable'));
+      await expect(service.deleteActivity(secretaria, 1)).rejects.toThrow(
+        'Audit unavailable',
+      );
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.notification.create).not.toHaveBeenCalled();
     });
 
     it('rechaza si no es secretaria ni profesor creador', async () => {

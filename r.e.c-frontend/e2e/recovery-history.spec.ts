@@ -548,3 +548,207 @@ test('Secretaría schedules explicit dates, sees clock transitions and publishes
       .toBe(0);
   }
 });
+
+test('P0 activity creation survives failed attachment upload without duplicate activity and retries the same file', async ({
+  page,
+  context,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const staff = await browser.newContext();
+  const student = await browser.newContext();
+  const teacherId = await login(context, 'profesor');
+  await login(staff, 'secretaria');
+  await login(student, 'estudiante');
+  const config = await staff.request.get('/api/rec/recovery/config');
+  const previous = await config.json();
+  expect(
+    (
+      await staff.request.post('/api/rec/recovery/config', {
+        data: {
+          startAt: new Date(Date.now() - 86_400_000).toISOString(),
+          endAt: new Date(Date.now() + 86_400_000).toISOString(),
+        },
+      })
+    ).status(),
+  ).toBe(201);
+  const assignments = await (
+    await context.request.get(
+      `/api/rec/academic/teachers/${teacherId}/assignments`,
+    )
+  ).json();
+  const f = loadE2eFixture();
+  const assignment = assignments.find(
+    (a: { group: { nombre: string }; subject: { nombre: string } }) =>
+      a.group.nombre === f.group && a.subject.nombre === f.subject,
+  );
+  expect(assignment).toBeTruthy();
+  const created = await student.request.post('/api/rec/recovery/requests', {
+    data: {
+      subjectId: assignment.subject.id,
+      type: 'RECOVERY',
+      reason: 'Solicitud sintética adjunto ciclo 34',
+    },
+  });
+  expect(created.status()).toBe(201);
+  const id = Number((await created.json()).id);
+  const activityTitle = 'Taller de recuperación ciclo 34';
+  const activitiesPath = `/api/rec/recovery/requests/${id}/activities`;
+  const attachment = Buffer.from('Material propio de práctica');
+  let activityPosts = 0,
+    attachmentPosts = 0,
+    failAttachment = true;
+  try {
+    await page.route(
+      '**/api/rec/recovery/requests/*/activities',
+      async (route) => {
+        if (route.request().method() === 'POST') {
+          activityPosts++;
+          await new Promise((resolve) => setTimeout(resolve, 250));
+        }
+        await route.continue();
+      },
+    );
+    await page.route('**/api/rec/recovery/activities/*/attachment', (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      attachmentPosts++;
+      if (failAttachment) {
+        failAttachment = false;
+        return route.fulfill({
+          status: 502,
+          json: { message: 'Fallo sintético de archivo' },
+        });
+      }
+      return route.continue();
+    });
+    await page.goto('/docente/recuperaciones');
+    await dismissWelcomeIfPresent(page, 7000);
+    await expect(
+      page.getByText('Solicitud sintética adjunto ciclo 34', { exact: true }),
+    ).toBeVisible({ timeout: 20000 });
+    await page.getByRole('button', { name: /^Actividades/ }).click();
+    await page.getByRole('button', { name: /Nueva actividad/ }).click();
+    await page.getByLabel('Título *', { exact: true }).fill(activityTitle);
+    await page
+      .getByLabel('Descripción *', { exact: true })
+      .fill('Instrucciones de refuerzo');
+    await page
+      .getByLabel('Fecha límite *', { exact: true })
+      .fill('2027-01-10T16:00');
+    await page
+      .getByLabel('Adjunto (opcional, máximo 10 MB)', { exact: true })
+      .setInputFiles({
+        name: 'refuerzo.txt',
+        mimeType: 'text/plain',
+        buffer: attachment,
+      });
+    const submit = page.getByRole('button', {
+      name: 'Crear actividad',
+      exact: true,
+    });
+    await submit.click();
+    await expect(
+      page.getByRole('button', { name: 'Guardando actividad…' }),
+    ).toBeDisabled();
+    await expect(
+      page.getByText('La actividad se creó, pero el adjunto no se publicó.', {
+        exact: false,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByText('Adjunto pendiente: refuerzo.txt'),
+    ).toBeVisible();
+    expect(activityPosts).toBe(1);
+    const persisted = await (await context.request.get(activitiesPath)).json();
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0]).toMatchObject({
+      title: activityTitle,
+      hasAttachment: false,
+    });
+    const aId = Number(persisted[0].id);
+    await page
+      .getByRole('button', { name: 'Reintentar adjunto', exact: true })
+      .click();
+    await expect(page.getByText('Adjunto pendiente: refuerzo.txt')).toHaveCount(
+      0,
+    );
+    await expect(
+      page.getByText('Adjunto publicado correctamente.'),
+    ).toBeVisible();
+    const downloaded = await student.request.get(
+      `/api/rec/recovery/activities/${aId}/attachment`,
+    );
+    expect(downloaded.status()).toBe(200);
+    expect(await downloaded.body()).toEqual(attachment);
+    expect(activityPosts).toBe(1);
+    expect(attachmentPosts).toBe(2);
+
+    // Replacing a file also keeps the same selected file after a 502; the
+    // previous publication is still readable until retry succeeds.
+    await page.getByRole('button').filter({ hasText: activityTitle }).click();
+    const replacement = Buffer.from('Material revisado');
+    failAttachment = true;
+    await page.getByLabel('Archivo para adjuntar').setInputFiles({
+      name: 'revisado.txt',
+      mimeType: 'text/plain',
+      buffer: replacement,
+    });
+    const replace = page.getByRole('button', {
+      name: 'Adjuntar archivo',
+      exact: true,
+    });
+    await replace.click();
+    await expect(
+      page.getByText('Fallo sintético de archivo', { exact: false }),
+    ).toBeVisible();
+    await expect(replace).toBeEnabled();
+    const old = await student.request.get(
+      `/api/rec/recovery/activities/${aId}/attachment`,
+    );
+    expect(old.status()).toBe(200);
+    expect(await old.body()).toEqual(attachment);
+    const publishResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        response.url().endsWith(`/recovery/activities/${aId}/attachment`),
+    );
+    await replace.click();
+    expect((await publishResponse).status()).toBe(201);
+    await expect(
+      page.getByText('Adjunto publicado correctamente.'),
+    ).toBeVisible();
+    const latest = await student.request.get(
+      `/api/rec/recovery/activities/${aId}/attachment`,
+    );
+    expect(latest.status()).toBe(200);
+    expect(await latest.body()).toEqual(replacement);
+    expect(activityPosts).toBe(1);
+    expect(attachmentPosts).toBe(4);
+    expect(
+      await (await context.request.get(activitiesPath)).json(),
+    ).toHaveLength(1);
+    for (const width of [320, 390, 768, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            Math.max(
+              0,
+              document.documentElement.scrollWidth - window.innerWidth,
+            ),
+          ),
+        )
+        .toBe(0);
+    }
+  } finally {
+    expect(
+      (await context.request.delete(`/api/rec/recovery/requests/${id}`)).ok(),
+    ).toBeTruthy();
+    if (previous.startAt && previous.endAt)
+      await staff.request.post('/api/rec/recovery/config', {
+        data: { startAt: previous.startAt, endAt: previous.endAt },
+      });
+    await staff.close();
+    await student.close();
+  }
+});

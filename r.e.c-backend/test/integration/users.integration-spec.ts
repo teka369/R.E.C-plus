@@ -672,6 +672,71 @@ describe('Users integration', () => {
       ).toBe(400);
     });
 
+    it('bulk preflight checks exact school emails beyond page 20, including archived, without exposing foreign accounts', async () => {
+      const old = await prisma.user.create({
+        data: {
+          institutionId: tenantA.institution.id,
+          nombres: 'Antiguo',
+          apellidos: 'Usuario',
+          email: 'archived-import@test.edu',
+          role: 'ESTUDIANTE',
+          password: HASHED_PASSWORD,
+          deletedAt: new Date(),
+        },
+      });
+      await prisma.user.createMany({
+        data: Array.from({ length: 25 }, (_, i) => ({
+          institutionId: tenantA.institution.id,
+          nombres: 'Alumno',
+          apellidos: String(i),
+          email: `preflight-${i}@test.edu`,
+          role: 'ESTUDIANTE' as const,
+          password: HASHED_PASSWORD,
+        })),
+      });
+      const before = await prisma.user.count();
+      const check = (token: string, emails: unknown[]) =>
+        request(app!.getHttpServer())
+          .post('/users/bulk/preflight')
+          .set('Authorization', 'Bearer ' + token)
+          .send({ emails });
+      const result = await check(tenantA.secretariaToken, [
+        tenantA.profesor.email.toUpperCase(),
+        old.email,
+        tenantB.profesor.email,
+        'preflight-0@test.edu',
+        'preflight-24@test.edu',
+        'missing@test.edu',
+        tenantA.profesor.email,
+      ]);
+      expect(result.status).toBe(200);
+      expect(result.body).toEqual({
+        existingEmails: expect.arrayContaining([
+          tenantA.profesor.email,
+          old.email,
+          'preflight-0@test.edu',
+          'preflight-24@test.edu',
+        ]),
+      });
+      expect(result.body.existingEmails).toHaveLength(4);
+      expect(
+        (await check(tenantA.profesorToken, [tenantA.profesor.email])).status,
+      ).toBe(403);
+      expect(
+        (await check(tenantA.estudianteToken, [tenantA.profesor.email])).status,
+      ).toBe(403);
+      expect(
+        (await check(superAdminToken, [tenantA.profesor.email])).status,
+      ).toBe(403);
+      expect(
+        (await check(tenantA.secretariaToken, Array(201).fill('a@test.edu')))
+          .status,
+      ).toBe(400);
+      expect((await check(tenantA.secretariaToken, [123])).status).toBe(400);
+      expect((await check(tenantA.secretariaToken, [])).status).toBe(400);
+      expect(await prisma.user.count()).toBe(before);
+    });
+
     it('P0 bulk validates every row and retains useful partial success without raw Prisma errors', async () => {
       const valid = {
         nombres: 'Nuevo',

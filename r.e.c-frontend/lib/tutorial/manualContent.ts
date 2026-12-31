@@ -14,9 +14,10 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
       {
         type: "list",
         items: [
-          "Usa **Panel** en el menú para volver siempre al tablero principal.",
+          "Usa **Panel** en el menú para volver siempre al tablero principal. El resumen cuenta tus publicaciones en asignaciones vigentes, sin limitarse a una página.",
+          "El conteo de pendientes vigentes de Recuperaciones no borra el historial de casos anteriores. Si la ventana está cerrada, todavía puedes consultarlo. Un aviso de carga fallida permite reintentar.",
           "La barra **Guía docente** (si la activaste en el panel) muestra el progreso. Pulsa **Repetir** para recorrer la pantalla actual y abre el desplegable para ver las secciones y ajustar la voz.",
-          "Desde el pie del panel tienes atajos a materiales, temarios, gestión académica y recuperaciones.",
+          "Desde el pie del panel tienes atajos a Crear material y Temarios. Usa Registrar notas en la cabecera y Gestionar en Recuperaciones.",
         ],
       },
       {
@@ -84,7 +85,7 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
     blocks: [
       {
         type: "p",
-        text: "Los **temarios** estructuran objetivos, contenidos, actividades y evaluación por grupo y materia. Puedes trabajar en borrador, activar el que deben seguir los estudiantes o archivar versiones anteriores.",
+        text: "Los **temarios** estructuran objetivos, contenidos, actividades y evaluación por grupo y materia. Guarda borradores privados, publica para el grupo y materia asignados y archiva versiones sin perderlas. El período se vincula a la configuración académica real; un plan antiguo puede no tener período vinculado.",
       },
       {
         type: "list",
@@ -311,12 +312,12 @@ export const SECRETARIA_MANUAL: ManualChapter[] = [
     blocks: [
       {
         type: "p",
-        text: "**Registro masivo** acelera la carga de muchos estudiantes o docentes mediante plantillas. Es imprescindible seguir el formato indicado y validar una muestra pequeña antes de procesar todo el archivo.",
+        text: "**Registro masivo** crea hasta 200 cuentas de estudiante, docente o Secretaría por archivo CSV, Excel o JSON. Descarga la plantilla e indica nombres, apellidos, correo y rol en cada fila.",
       },
       {
         type: "tip",
         title: "Calidad de datos",
-        text: "Normaliza acentos, correos únicos y códigos de grupo exactamente como figuran en Académico para evitar rechazos en lote.",
+        text: "Espera la comprobación de correos y corrige las filas directamente. Puedes registrar todas las válidas o seleccionar unas pocas. Revisa el resultado con el número de la fila original y comparte las contraseñas temporales por separado. La asignación a grupos se hace después en Académico; el archivo no requiere grupos ni códigos.",
       },
     ],
   },
@@ -392,12 +393,13 @@ export const ESTUDIANTE_MANUAL: ManualChapter[] = [
     blocks: [
       {
         type: "p",
-        text: "Al iniciar sesión llegas al **panel estudiante**: saludo, promedio cuando hay datos, métricas de materias y recuperaciones, actividad reciente, progreso por materia, radar académico, agenda y accesos rápidos.",
+        text: "Al iniciar sesión llegas al **panel estudiante**: saludo, promedio e inasistencias si hay datos, materias actuales, tareas de hoy, materiales y temarios por materia, recuperaciones e historial, agenda próxima y accesos rápidos.",
       },
       {
         type: "list",
         items: [
-          "**Panel** en el menú lateral te devuelve siempre al resumen.",
+          "**Panel** en el menú lateral te devuelve siempre al resumen. Los recursos incluyen materiales visibles de tu grupo o grado y temarios de tu grupo; usa los enlaces por materia.",
+          "En Recuperaciones distingue pendientes vigentes de casos anteriores y consulta el historial completo. Si falla una consulta, usa Reintentar; un dato no disponible no significa cero.",
           "La barra **Guía estudiante** (activable al final del panel) muestra el progreso por sección. Pulsa **Repetir** para explorar la pantalla actual; abre el desplegable para ver las demás guías y ajustar la voz.",
           "Si prefieres más espacio, oculta la barra desde la tarjeta de preferencias al final del panel.",
         ],
@@ -441,7 +443,7 @@ export const ESTUDIANTE_MANUAL: ManualChapter[] = [
     blocks: [
       {
         type: "p",
-        text: "Consulta los **temarios** de tus materias: periodo, estado, extracto del contenido y enlace al **detalle completo** cuando necesites leer objetivos y evaluación.",
+        text: "Consulta los **temarios publicados** para tu grupo y materias, con período cuando esté vinculado, extracto y enlace al detalle completo. Un borrador o temario archivado no está disponible para estudiantes.",
       },
       {
         type: "list",

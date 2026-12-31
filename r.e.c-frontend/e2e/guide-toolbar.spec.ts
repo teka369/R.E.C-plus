@@ -39,6 +39,20 @@ async function login(page: Page, item: (typeof cases)[number]) {
     if (!localStorage.getItem(key))
       localStorage.setItem(key, JSON.stringify({ panel: true }));
   }, item.path);
+  // Independently exercise the countdown + sticky guide collision with a
+  // realistic open-window response, not the state left by another test.
+  await page.route('**/api/rec/recovery/config', (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    return route.fulfill({
+      status: 200,
+      json: {
+        academicPeriodId: 1,
+        active: true,
+        startAt: new Date(Date.now() - 86_400_000).toISOString(),
+        endAt: new Date(Date.now() + 86_400_000).toISOString(),
+      },
+    });
+  });
   await page.goto('/' + item.path);
   await dismissWelcomeIfPresent(page, 8_000);
 }
@@ -142,6 +156,17 @@ for (const item of cases) {
       await toggle.tap();
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       await expect(details).toBeVisible();
+      const countdown = page.locator('[data-recovery-countdown]');
+      await expect(countdown).toBeVisible();
+      await expect
+        .poll(async () => {
+          const banner = await countdown.boundingBox();
+          const footer = await dock.boundingBox();
+          return Boolean(
+            banner && footer && banner.y + banner.height <= footer.y + 1,
+          );
+        })
+        .toBe(true);
       await expect(dock.getByText(/Sección actual:/)).toBeVisible();
       await expect(
         details.getByRole('link', { name: /Panel .*guía completada/ }),

@@ -87,6 +87,13 @@ export class RecoveryController {
     return this.recovery.statsAssigned(req.user);
   }
 
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.PROFESOR, UserRole.ESTUDIANTE)
+  @Get('dashboard-summary')
+  dashboardSummary(@Req() req: AuthenticatedRequest) {
+    return this.recovery.dashboardSummary(req.user);
+  }
+
   @UseGuards(JwtAuthGuard)
   @Get('pending-count')
   getPendingCount(@Req() req: AuthenticatedRequest) {

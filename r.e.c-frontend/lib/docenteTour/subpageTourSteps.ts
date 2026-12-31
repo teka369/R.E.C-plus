@@ -121,12 +121,12 @@ export const HORARIOS_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Indicadores rápidos",
       description:
-        "Clases registradas, horas a la semana, eventos y notas del grupo seleccionado. Son números de referencia antes de entrar al detalle.",
+        "Bloques registrados, horas a la semana, eventos y notas del grupo seleccionado. Son números de referencia antes de entrar al detalle.",
       side: "bottom",
       align: "center",
     },
     voice:
-      "Estas tarjetas resumen clases, horas semanales, eventos y notas del grupo activo.",
+      "Estos indicadores resumen bloques, horas semanales, eventos y notas del grupo activo.",
   },
   {
     selector: "#tour-hor-tabs",
@@ -157,7 +157,7 @@ export const TEMARIOS_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Guía: Temarios",
       description:
-        "Crea y administra temarios por grupo y materia: estados borrador, activo o archivado, filtros ricos y edición de contenidos por secciones.",
+        "Crea y administra temarios por grupo y materia: estados borrador, publicado o archivado, filtros ricos y edición de contenidos por secciones.",
       align: "center",
     },
     voice:
@@ -192,7 +192,7 @@ export const TEMARIOS_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Crear temario",
       description:
-        "Abre un **modal** con título, grupo, materia, periodo, duración, estado y el contenido (objetivos, contenidos, actividades, etc.). Al guardar, el temario aparece en la lista y puedes abrir su detalle.",
+        "Abre un **modal** con título, grupo, materia, duración, estado y el contenido (objetivos, contenidos, actividades, etc.). Al guardar, el temario aparece en la lista y puedes abrir su detalle.",
       side: "left",
       align: "start",
     },
@@ -204,7 +204,7 @@ export const TEMARIOS_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Lista de temarios",
       description:
-        "Cada fila o tarjeta enlaza al detalle: objetivos, contenidos, actividades y estado. Activa solo un temario por contexto cuando toque.",
+        "Cada fila o tarjeta enlaza al detalle: objetivos, contenidos, actividades y estado. Publica solo los planes que deben consultar tus estudiantes; conserva borradores y archivos.",
       side: "top",
       align: "start",
     },
@@ -748,7 +748,7 @@ export const TEMARIO_DETALLE_STEPS: TourStepDef[] = [
     popover: {
       title: "Materia, grupo y estado",
       description:
-        "Periodo, duración y estado (borrador, activo, archivado). Un solo temario **activo** por contexto suele ser la referencia para estudiantes.",
+        "Período vinculado, duración y estado (borrador, publicado, archivado). Los estudiantes solo consultan planes publicados de su grupo y materia.",
       side: "bottom",
       align: "start",
     },
@@ -960,14 +960,14 @@ export const TEMARIO_MODAL_CREAR_TOUR_STEPS: TourStepDef[] = [
   {
     selector: "#tour-tem-modal-crear-meta",
     popover: {
-      title: "Título y periodo",
+      title: "Título y estado",
       description:
-        "Título visible, periodo, estado (borrador o activo) y duración orientativa.",
+        "Título visible, estado y duración orientativa. El servidor vincula el período activo y su oferta cuando corresponden.",
       side: "top",
       align: "start",
     },
     voice:
-      "Completa título, periodo, estado y duración.",
+      "Completa título, estado y duración. No escribas manualmente el período.",
   },
   {
     selector: "#tour-tem-modal-crear-modo",
@@ -1012,7 +1012,7 @@ export const TEMARIO_MODAL_EDITAR_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Guía: editar temario",
       description:
-        "Ajustas título, periodo, estado, duración y el cuerpo con el mismo criterio de modo separado o único que al crear.",
+        "Ajustas título, estado, duración y el cuerpo con el mismo criterio de modo separado o único que al crear.",
       align: "center",
     },
     voice:
@@ -1023,7 +1023,7 @@ export const TEMARIO_MODAL_EDITAR_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Metadatos",
       description:
-        "Título, duración, periodo y estado. Activo implica que los estudiantes pueden tomarlo como referencia según reglas del colegio.",
+        "Título, duración y estado. El período vinculado no se edita aquí. Publicado indica el plan disponible para estudiantes.",
       side: "bottom",
       align: "start",
     },
@@ -1068,21 +1068,21 @@ export const TEMARIO_MODAL_EDITAR_TOUR_STEPS: TourStepDef[] = [
   },
 ];
 
-export const TEMARIO_MODAL_ELIMINAR_TOUR_STEPS: TourStepDef[] = [
+export const TEMARIO_MODAL_ARCHIVAR_TOUR_STEPS: TourStepDef[] = [
   {
     popover: {
-      title: "Guía: eliminar temario",
+      title: "Guía: archivar temario",
       description:
-        "Confirmación irreversible: el temario deja de estar disponible para estudiantes y listados. Verifica el título mostrado.",
+        "Al archivar se oculta a estudiantes, pero se conserva para el autor y la institución. Verifica el título mostrado.",
       align: "center",
     },
     voice:
-      "Estás por eliminar un temario de forma permanente.",
+      "Estás por archivar un temario; podrás volver a publicarlo.",
   },
   {
     selector: "#tour-tem-modal-del-titulo",
     popover: {
-      title: "Qué se borra",
+      title: "Qué se archiva",
       description:
         "Comprueba que el nombre coincide con el ítem que quieres quitar.",
       side: "bottom",
@@ -1096,12 +1096,12 @@ export const TEMARIO_MODAL_ELIMINAR_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Decisión",
       description:
-        "**Cancelar** mantiene todo. **Eliminar** ejecuta el borrado.",
+        "**Cancelar** mantiene todo. **Archivar** retira el temario de la vista del estudiante.",
       side: "top",
       align: "end",
     },
     voice:
-      "Cancelar para volver atrás o Eliminar para confirmar.",
+      "Cancelar para volver atrás o Archivar para confirmar.",
   },
 ];
 

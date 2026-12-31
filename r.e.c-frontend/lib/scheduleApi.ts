@@ -1,4 +1,5 @@
 import api from "@/lib/axios";
+import type { GroupSubject } from "@/lib/academicApi";
 
 export type ScheduleEntry = {
   id: number;
@@ -60,8 +61,14 @@ export type CreateNoteInput = { groupId: number; content: string };
 export type UpdateNoteInput = { content?: string };
 
 export const scheduleApi = {
-  async listEntries(groupId: number): Promise<ScheduleEntry[]> {
-    const res = await api.get<ScheduleEntry[]>(`/schedule/groups/${groupId}/entries`);
+  async myGroups(signal?: AbortSignal): Promise<{ id: number; nombre: string; gradeNombre: string; isDirector: boolean }[]> {
+    return (await api.get("/schedule/my-groups", { signal })).data;
+  },
+  async overview(groupId: number, signal?: AbortSignal): Promise<{ entries: ScheduleEntry[]; events: ScheduleEvent[]; notes: ScheduleNote[]; subjects: GroupSubject[] }> {
+    return (await api.get(`/schedule/groups/${groupId}/overview`, { signal })).data;
+  },
+  async listEntries(groupId: number, signal?: AbortSignal): Promise<ScheduleEntry[]> {
+    const res = await api.get<ScheduleEntry[]>(`/schedule/groups/${groupId}/entries`,{signal});
     return res.data;
   },
   async createEntry(payload: CreateEntryInput): Promise<ScheduleEntry> {
@@ -78,8 +85,8 @@ export const scheduleApi = {
     return res.data;
   },
 
-  async listEvents(groupId: number, params?: { startAt?: string; endAt?: string }): Promise<ScheduleEvent[]> {
-    const res = await api.get<ScheduleEvent[]>(`/schedule/groups/${groupId}/events`, { params });
+  async listEvents(groupId: number, params?: { startAt?: string; endAt?: string }, signal?: AbortSignal): Promise<ScheduleEvent[]> {
+    const res = await api.get<ScheduleEvent[]>(`/schedule/groups/${groupId}/events`, { params, signal });
     return res.data;
   },
   async createEvent(payload: CreateEventInput): Promise<ScheduleEvent> {
@@ -96,8 +103,8 @@ export const scheduleApi = {
     return res.data;
   },
 
-  async listNotes(groupId: number): Promise<ScheduleNote[]> {
-    const res = await api.get<ScheduleNote[]>(`/schedule/groups/${groupId}/notes`);
+  async listNotes(groupId: number, signal?: AbortSignal): Promise<ScheduleNote[]> {
+    const res = await api.get<ScheduleNote[]>(`/schedule/groups/${groupId}/notes`, { signal });
     return res.data;
   },
   async createNote(payload: CreateNoteInput): Promise<ScheduleNote> {
