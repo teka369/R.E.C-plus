@@ -213,6 +213,29 @@ export class UsersService extends TenantScopedService {
     this.assertBelowLimit(institution._count.users, institution.maxUsers);
   }
 
+  /** Platform support mutations must leave an atomic, minimal audit event.
+   * Do not persist emails, names, recovery codes or credential values here. */
+  private async auditPlatformAccount(
+    tx: Prisma.TransactionClient,
+    actor: Actor,
+    target: { publicId: string; institutionId: number | null },
+    action: 'CREATE' | 'UPDATE' | 'ARCHIVE' | 'PASSWORD_RESET',
+    newValues: Prisma.InputJsonObject,
+  ) {
+    if (actor.role !== UserRole.SUPER_ADMIN || target.institutionId === null)
+      return;
+    await tx.auditLog.create({
+      data: {
+        userId: actor.userId,
+        institutionId: target.institutionId,
+        tableName: 'User',
+        recordId: target.publicId,
+        action,
+        newValues,
+      },
+    });
+  }
+
   async create(actor: Actor, data: CreateUserDto) {
     this.assertAdministrator(actor);
     const role = this.normalizeRole(data.role);
@@ -284,7 +307,12 @@ export class UsersService extends TenantScopedService {
             await this.assertAvailableSeat(tx, institutionId);
           else await lockInstitution(tx, institutionId);
         }
-        return createUser(tx);
+        const user = await createUser(tx);
+        await this.auditPlatformAccount(tx, actor, user, 'CREATE', {
+          role: user.role,
+          mustChangePassword: user.mustChangePassword,
+        });
+        return user;
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );
@@ -584,6 +612,10 @@ export class UsersService extends TenantScopedService {
           },
         });
         if (changed) await revokeUserCredentials(tx, id);
+        await this.auditPlatformAccount(tx, actor, current, 'UPDATE', {
+          fields: Object.keys(data),
+          authVersionChanged: changed,
+        });
         return updated;
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
@@ -667,6 +699,10 @@ export class UsersService extends TenantScopedService {
       });
       await revokeUserCredentials(tx, id, now);
       await tx.pushToken.deleteMany({ where: { userId: id } });
+      await this.auditPlatformAccount(tx, actor, current, 'ARCHIVE', {
+        role: current.role,
+        deletedAt: now.toISOString(),
+      });
       return archived;
     });
   }
@@ -829,6 +865,14 @@ export class UsersService extends TenantScopedService {
           },
         });
         await revokeUserCredentials(tx, id);
+        if (!self)
+          await this.auditPlatformAccount(
+            tx,
+            actor,
+            current,
+            'PASSWORD_RESET',
+            { mustChangePassword: true },
+          );
         return user;
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },

@@ -28,6 +28,7 @@ describe('UsersService (unit)', () => {
     pushToken: { deleteMany: jest.fn() },
     authSession: { updateMany: jest.fn(), findFirst: jest.fn() },
     passwordResetToken: { updateMany: jest.fn() },
+    auditLog: { create: jest.fn() },
     $transaction: jest.fn(),
     $queryRaw: jest.fn(),
   };
@@ -208,6 +209,9 @@ describe('UsersService (unit)', () => {
       prisma.authSession.findFirst.mockResolvedValue({ id: 7 });
       prisma.user.create.mockResolvedValue({
         id: 300,
+        publicId: 'uuid-300',
+        institutionId: 5,
+        mustChangePassword: true,
         role: UserRole.SECRETARIA,
       });
       const result = await service.create(

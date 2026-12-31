@@ -315,6 +315,26 @@ describe('Platform minimum privilege and explicit restore', () => {
         })
       ).status,
     ).toBe(200);
+    expect((await remove('/users/' + created.body.publicId)).status).toBe(200);
+    const actions = await prisma.auditLog.findMany({
+      where: {
+        userId: adminId,
+        institutionId: a.id,
+        tableName: 'User',
+        recordId: created.body.publicId,
+      },
+      orderBy: { id: 'asc' },
+    });
+    expect(actions.map((row) => row.action)).toEqual([
+      'CREATE',
+      'UPDATE',
+      'PASSWORD_RESET',
+      'ARCHIVE',
+    ]);
+    const serialized = JSON.stringify(actions);
+    expect(serialized).not.toContain(password);
+    expect(serialized).not.toContain(newPassword);
+    expect(serialized).not.toContain('created-secretary@test.edu');
   });
 
   it('restores only archived secretary in active school, invalidates all old credentials, returns no PII or secrets', async () => {
@@ -665,5 +685,47 @@ describe('Platform minimum privilege and explicit restore', () => {
       await prisma.$executeRaw`DROP FUNCTION IF EXISTS rec40_fail_provision_audit()`;
     }
     expect((await post('/institutions/provision', data)).status).toBe(201);
+  });
+  it('platform password reset rolls back credential changes and revocation on audit failure', async () => {
+    const a = await school('audit-reset');
+    const secretary = await account(
+      a.id,
+      'audit-reset-secretary',
+      'SECRETARIA',
+    );
+    const prior = await token(secretary.email);
+    await prisma.$executeRaw`CREATE FUNCTION rec40_fail_platform_reset_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action='PASSWORD_RESET' THEN RAISE EXCEPTION 'synthetic platform reset audit failure'; END IF; RETURN NEW; END $$`;
+    try {
+      await prisma.$executeRaw`CREATE TRIGGER rec40_fail_platform_reset_audit BEFORE INSERT ON "AuditLog" FOR EACH ROW EXECUTE FUNCTION rec40_fail_platform_reset_audit()`;
+      expect(
+        (
+          await patch('/users/' + secretary.publicId + '/password', {
+            newPassword,
+          })
+        ).status,
+      ).toBe(500);
+      expect(
+        await prisma.user.findUnique({ where: { id: secretary.id } }),
+      ).toMatchObject({
+        password: secretary.password,
+        authVersion: secretary.authVersion,
+        mustChangePassword: false,
+      });
+      expect((await get('/users/me', prior)).status).toBe(200);
+      expect(
+        await prisma.auditLog.count({ where: { action: 'PASSWORD_RESET' } }),
+      ).toBe(0);
+    } finally {
+      await prisma.$executeRaw`DROP TRIGGER IF EXISTS rec40_fail_platform_reset_audit ON "AuditLog"`;
+      await prisma.$executeRaw`DROP FUNCTION IF EXISTS rec40_fail_platform_reset_audit()`;
+    }
+    expect(
+      (
+        await patch('/users/' + secretary.publicId + '/password', {
+          newPassword,
+        })
+      ).status,
+    ).toBe(200);
+    expect((await get('/users/me', prior)).status).toBe(401);
   });
 });
