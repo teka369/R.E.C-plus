@@ -24,7 +24,7 @@ export class ProvisionSecretaryDto {
   email: string;
 
   @IsString()
-  @Length(8, 64)
+  @Length(8, 72)
   password: string;
 }
 

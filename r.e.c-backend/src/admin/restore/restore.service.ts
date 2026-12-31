@@ -131,6 +131,7 @@ export class RestoreService {
           data: {
             deletedAt: null,
             password: invalidatedPassword,
+            passwordExact: true,
             mustChangePassword: true,
             authVersion: { increment: 1 },
           },

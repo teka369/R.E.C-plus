@@ -138,6 +138,7 @@ model User {
   email              String   @unique
   codigo             String   @unique @default(cuid())
   password           String
+  passwordExact      Boolean  @default(false)
   mustChangePassword Boolean  @default(false)
   authVersion        Int      @default(0)
   role               Role     @default(ESTUDIANTE)

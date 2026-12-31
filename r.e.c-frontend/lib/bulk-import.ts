@@ -1,3 +1,4 @@
+import { newPasswordError } from "./new-password";
 import type { CreateUserDto } from "./usersApi";
 
 export const IMPORT_LIMIT = 200;
@@ -141,8 +142,9 @@ export function validateImport(rows: ImportRow[], existing: ReadonlySet<string>,
     if (!row.apellidos || [...row.apellidos].length > 50) errors.push("Apellidos: entre 1 y 50 caracteres.");
     if (!validImportEmail(row.email)) errors.push("Correo inválido.");
     if (!parseImportRole(row.role)) errors.push("Selecciona un rol válido.");
-    if (row.password && ([...row.password].length < 8 || new TextEncoder().encode(row.password).length > 72)) {
-      errors.push("Contraseña: mínimo 8 caracteres, máximo 72 bytes.");
+    if (row.password) {
+      const policyError = newPasswordError(row.password);
+      if (policyError) errors.push(policyError);
     }
     if ((counts.get(row.email) ?? 0) > 1) errors.push("Correo duplicado en el archivo.");
     if (existing.has(row.email)) errors.push("Correo ya reservado en tu institución.");

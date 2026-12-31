@@ -54,6 +54,52 @@ describe('SanitizeInputPipe', () => {
     });
   });
 
+  it('preserves only string credential leaves in body, including nested arrays, not query', () => {
+    const secret = '  a b\u0000 c  ';
+    const input = {
+      password: secret,
+      name: secret,
+      secretarias: [
+        {
+          currentPassword: secret,
+          newPassword: secret,
+          confirmPassword: secret,
+        },
+      ],
+    };
+    expect(pipe.transform(input, bodyMeta)).toEqual({
+      password: secret,
+      name: 'a b c',
+      secretarias: input.secretarias,
+    });
+    expect(pipe.transform(secret, { ...bodyMeta, data: 'password' })).toBe(
+      secret,
+    );
+    expect(
+      pipe.transform(secret, { ...bodyMeta, type: 'query', data: 'password' }),
+    ).toBe('a b c');
+    expect(pipe.transform([{ password: secret }], bodyMeta)).toEqual([
+      { password: secret },
+    ]);
+    expect(pipe.transform(input, { ...bodyMeta, type: 'query' })).toEqual({
+      password: 'a b c',
+      name: 'a b c',
+      secretarias: [
+        {
+          currentPassword: 'a b c',
+          newPassword: 'a b c',
+          confirmPassword: 'a b c',
+        },
+      ],
+    });
+    expect(() =>
+      pipe.transform(
+        JSON.parse('[{"password":{"constructor":{}}}]') as unknown,
+        bodyMeta,
+      ),
+    ).toThrow(BadRequestException);
+  });
+
   it('debe preservar payload en params', () => {
     const output = pipe.transform('   10   ', {
       type: 'param',

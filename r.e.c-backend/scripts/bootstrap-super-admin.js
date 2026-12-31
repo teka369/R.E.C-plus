@@ -1,36 +1,30 @@
 const { createPrismaClient } = require('./create-prisma-client');
 const bcrypt = require('bcryptjs');
+const { assertExactPassword } = require('./password-policy');
 
 const prisma = createPrismaClient();
 
 async function main() {
-  const email = (process.env.SUPER_ADMIN_EMAIL || 'guarinromerojuandavid@gmail.com').trim().toLowerCase();
-  const password = process.env.SUPER_ADMIN_PASSWORD || 'Akaza1314$1043978875';
+  const email = (process.env.SUPER_ADMIN_EMAIL || '').trim().toLowerCase();
+  const password = process.env.SUPER_ADMIN_PASSWORD;
   const nombres = process.env.SUPER_ADMIN_NOMBRES || 'Admin';
   const apellidos = process.env.SUPER_ADMIN_APELLIDOS || 'Plataforma';
   if (!email) {
     throw new Error('SUPER_ADMIN_EMAIL es requerido');
   }
-  if (!password || password.length < 10) {
-    throw new Error('SUPER_ADMIN_PASSWORD es requerido y debe tener al menos 10 caracteres');
-  }
+  assertExactPassword(password, 'SUPER_ADMIN_PASSWORD', 10);
 
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
     console.log(`Ya existe un usuario con email ${email}.`);
-    if (existing.role !== 'SUPER_ADMIN') {
-      await prisma.user.update({
-        where: { id: existing.id },
-        data: { role: 'SUPER_ADMIN', institutionId: null },
-      });
-      console.log('El usuario fue promovido a SUPER_ADMIN.');
-    } else {
-      console.log('El usuario ya es SUPER_ADMIN.');
+    if (existing.role !== 'SUPER_ADMIN' || existing.institutionId !== null || existing.deletedAt) {
+      throw new Error('El correo ya pertenece a una cuenta incompatible; no se promueven ni reactivan cuentas automáticamente.');
     }
+    console.log('El usuario ya es SUPER_ADMIN global.');
     return;
   }
 
-  const hashed = await bcrypt.hash(password, 10);
+  const hashed = await bcrypt.hash(password, 12);
 
   const created = await prisma.user.create({
     data: {
@@ -39,6 +33,8 @@ async function main() {
       apellidos,
       email,
       password: hashed,
+      passwordExact: true,
+      mustChangePassword: true,
       role: 'SUPER_ADMIN',
     },
     select: { id: true, email: true, role: true },

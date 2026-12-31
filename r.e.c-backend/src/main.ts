@@ -1,12 +1,11 @@
 import * as Sentry from '@sentry/node';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
-import { ValidationPipe } from '@nestjs/common';
 import helmet from 'helmet';
 import compression from 'compression';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { json, urlencoded } from 'express';
-import { SanitizeInputPipe } from './common/pipes/sanitize-input.pipe';
+import { createRequestPipes } from './common/pipes/request-pipes';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { sentryV10DataCollection } from './common/sentry-data-collection';
 import { Logger } from 'nestjs-pino';
@@ -109,17 +108,7 @@ async function bootstrap() {
     allowedHeaders: ['Content-Type', 'Authorization', 'x-internal-key'],
     credentials: true,
   });
-  app.useGlobalPipes(
-    new SanitizeInputPipe(),
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      // class-validator 0.15 activa forbidUnknownValues. Se mantiene el
-      // comportamiento anterior: whitelist ya descarta campos extra.
-      forbidUnknownValues: false,
-      transform: true,
-    }),
-  );
+  app.useGlobalPipes(...createRequestPipes());
   app.useGlobalFilters(new AllExceptionsFilter());
   // Swagger documentation
   const swaggerConfig = new DocumentBuilder()

@@ -313,6 +313,7 @@ export class InstitutionsService {
         email: emails[i],
         codigo,
         password: await bcrypt.hash(sec.password, 12),
+        passwordExact: true,
         role: UserRole.SECRETARIA,
         mustChangePassword: true,
       });

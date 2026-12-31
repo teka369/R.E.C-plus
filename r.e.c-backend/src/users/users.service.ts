@@ -33,7 +33,10 @@ import {
   revokeUserCredentials,
 } from '../auth/user-security-lock';
 import { matchesAuthVersion } from '../auth/institution-auth-version';
-import { assertNewPassword } from '../auth/password-policy.util';
+import {
+  assertNewPassword,
+  verifyPassword,
+} from '../auth/password-policy.util';
 import {
   assertGlobalPlatformIdentity,
   lockPlatformAdministrator,
@@ -269,6 +272,7 @@ export class UsersService extends TenantScopedService {
           apellidos: data.apellidos,
           email: this.normalizeEmail(data.email),
           password: hashedPassword,
+          passwordExact: true,
           codigo,
           role,
           mustChangePassword:
@@ -795,6 +799,7 @@ export class UsersService extends TenantScopedService {
         role: true,
         institutionId: true,
         password: true,
+        passwordExact: true,
         codigo: true,
         authVersion: true,
         deletedAt: true,
@@ -830,7 +835,14 @@ export class UsersService extends TenantScopedService {
           'La contraseña almacenada es inválida. Solicite un restablecimiento a Secretaría.',
         );
       }
-      if (!(await bcrypt.compare(dto.currentPassword!, snapshot.password))) {
+      if (
+        !(await verifyPassword(
+          dto.currentPassword!,
+          snapshot.password,
+          snapshot.passwordExact,
+          6,
+        ))
+      ) {
         throw new BadRequestException('La contraseña actual no es correcta');
       }
     }
@@ -844,7 +856,8 @@ export class UsersService extends TenantScopedService {
         // using a stale password or authorization snapshot.
         if (
           current.authVersion !== snapshot.authVersion ||
-          current.password !== snapshot.password
+          current.password !== snapshot.password ||
+          (current.passwordExact === true) !== (snapshot.passwordExact === true)
         ) {
           throw new ConflictException('La cuenta cambió. Vuelve a intentar.');
         }
@@ -853,6 +866,7 @@ export class UsersService extends TenantScopedService {
           where: { id },
           data: {
             password: hashed,
+            passwordExact: true,
             mustChangePassword: !self,
             authVersion: { increment: 1 },
           },

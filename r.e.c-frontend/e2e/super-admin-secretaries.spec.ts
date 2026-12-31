@@ -6,8 +6,8 @@ test('P0 plataforma: apertura de colegio, recuperación de Secretaría y contras
   const fixture=loadE2eFixture();
   const label='Ciclo40 colegio '+Date.now();
   const email='c40-'+Date.now()+'@e2e.test';
-  const firstPassword='InicialSegura2027!';
-  const nextPassword='TemporalSegura2027!';
+  const firstPassword=' InicialSegura2027! ';
+  const nextPassword=' TemporalSegura2027! ';
   await page.setViewportSize({width:390,height:844});
   await page.goto('/acceso-secretaria');
   await page.locator('#secretaria-email').fill(fixture.users.superAdmin.email);
@@ -85,6 +85,7 @@ test('P0 plataforma: apertura de colegio, recuperación de Secretaría y contras
   const isolated=await browser.newContext({baseURL:page.url()});
   try{
     expect((await isolated.request.post('/api/rec/auth/login',{data:{email,password:firstPassword}})).status()).toBe(401);
+    expect((await isolated.request.post('/api/rec/auth/login',{data:{email,password:nextPassword.trim()}})).status()).toBe(401);
     const fresh=await isolated.request.post('/api/rec/auth/login',{data:{email,password:nextPassword}});
     expect(fresh.status()).toBe(201);
     expect((await fresh.json()).user.mustChangePassword).toBe(true);

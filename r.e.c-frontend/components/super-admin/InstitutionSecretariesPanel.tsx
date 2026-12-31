@@ -1,4 +1,5 @@
 "use client";
+import { newPasswordError } from "@/lib/new-password";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import api from "@/lib/axios";
@@ -112,8 +113,9 @@ export default function InstitutionSecretariesPanel({ institutionId, institution
   }
   function reset(e: FormEvent<HTMLFormElement>, account: Secretary) {
     e.preventDefault();
-    if ([...password].length < 8 || new TextEncoder().encode(password).length > 72 || password !== confirmation || password !== password.trim() || [...password].some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)) {
-      setActionError("Usa al menos 8 caracteres, máximo 72 bytes, sin espacios al inicio o al final ni caracteres de control. Confirma la misma contraseña.");
+    const policyError = newPasswordError(password);
+    if (policyError || password !== confirmation) {
+      setActionError(policyError || "Las contraseñas deben coincidir exactamente.");
       return;
     }
     if (!window.confirm(`¿Restablecer la contraseña de ${account.nombres} ${account.apellidos}? Se cerrarán sus sesiones y deberá cambiarla al ingresar.`)) return;

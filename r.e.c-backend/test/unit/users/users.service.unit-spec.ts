@@ -482,6 +482,7 @@ describe('UsersService (unit)', () => {
         expect.objectContaining({
           data: {
             password: 'hashed:NewPass123!',
+            passwordExact: true,
             mustChangePassword: true,
             authVersion: { increment: 1 },
           },
@@ -506,6 +507,7 @@ describe('UsersService (unit)', () => {
         expect.objectContaining({
           data: {
             password: 'hashed:NewPass123!',
+            passwordExact: true,
             mustChangePassword: false,
             authVersion: { increment: 1 },
           },
@@ -516,7 +518,7 @@ describe('UsersService (unit)', () => {
       (bcrypt.compare as jest.Mock).mockResolvedValueOnce(false);
       await expect(
         service.changePassword(self, 5, {
-          currentPassword: 'wrong',
+          currentPassword: 'WrongPass123!',
           newPassword: 'NewPass123!',
         }),
       ).rejects.toThrow(BadRequestException);
@@ -539,7 +541,7 @@ describe('UsersService (unit)', () => {
       ]);
       await expect(
         service.changePassword(self, 5, {
-          currentPassword: 'old',
+          currentPassword: 'OldPass123!',
           newPassword: 'NewPass123!',
         }),
       ).rejects.toThrow(ConflictException);
@@ -549,7 +551,7 @@ describe('UsersService (unit)', () => {
       mockLocks([actorRow, { ...targetRow, authVersion: 1 }]);
       await expect(
         service.changePassword(self, 5, {
-          currentPassword: 'old',
+          currentPassword: 'OldPass123!',
           newPassword: 'NewPass123!',
         }),
       ).rejects.toThrow('La cuenta cambió');
@@ -565,13 +567,13 @@ describe('UsersService (unit)', () => {
     it('rejects bcrypt truncation and user code as new password', async () => {
       await expect(
         service.changePassword(self, 5, {
-          currentPassword: 'old',
+          currentPassword: 'OldPass123!',
           newPassword: 'á'.repeat(40),
         }),
       ).rejects.toThrow(BadRequestException);
       await expect(
         service.changePassword(self, 5, {
-          currentPassword: 'old',
+          currentPassword: 'OldPass123!',
           newPassword: targetRow.codigo,
         }),
       ).rejects.toThrow(BadRequestException);

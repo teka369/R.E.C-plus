@@ -1,4 +1,5 @@
 "use client";
+import { newPasswordError } from "@/lib/new-password";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import InstitutionPeriodsPanel from "@/components/super-admin/InstitutionPeriodsPanel";
@@ -284,8 +285,11 @@ export default function SuperAdminDashboardPage() {
       return;
     }
 
-    if (provisionForm.secretarias.some(({password}) => [...password].length < 8 || new TextEncoder().encode(password).length > 72 || password !== password.trim() || [...password].some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))) {
-      setError("Las contraseñas iniciales deben tener al menos 8 caracteres, máximo 72 bytes, sin espacios al inicio o al final ni caracteres de control.");
+    const policyError = provisionForm.secretarias
+      .map(({ password }) => newPasswordError(password))
+      .find((error) => error !== null);
+    if (policyError) {
+      setError(policyError);
       setProvisioning(false);
       return;
     }

@@ -9,6 +9,7 @@ export type LockedUserSecurity = {
   email: string;
   codigo: string;
   password: string;
+  passwordExact: boolean;
   deletedAt: Date | null;
   mustChangePassword: boolean;
   authVersion: number;
@@ -23,7 +24,7 @@ export async function lockUserSecurity(
 ): Promise<LockedUserSecurity[]> {
   const ordered = [...new Set(ids)].sort((a, b) => a - b);
   return tx.$queryRaw<LockedUserSecurity[]>`
-    SELECT id, "publicId", "institutionId", role, email, codigo, password,
+    SELECT id, "publicId", "institutionId", role, email, codigo, password, "passwordExact",
            "deletedAt", "mustChangePassword", "authVersion"
     FROM "User" WHERE id IN (${Prisma.join(ordered)}) ORDER BY id FOR NO KEY UPDATE`;
 }

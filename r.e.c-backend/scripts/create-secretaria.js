@@ -1,5 +1,6 @@
 const { createPrismaClient } = require('./create-prisma-client');
 const bcrypt = require('bcryptjs');
+const { assertExactPassword } = require('./password-policy');
 
 const prisma = createPrismaClient();
 
@@ -35,7 +36,7 @@ async function createSecretaria() {
       email:
         (process.env.SECRETARIA_EMAIL ||
           `secretaria.${institutionId}@colegio.local`).trim().toLowerCase(),
-      password: process.env.SECRETARIA_PASSWORD || 'Admin@2026',
+      password: process.env.SECRETARIA_PASSWORD,
       role: 'SECRETARIA',
     };
 
@@ -48,7 +49,8 @@ async function createSecretaria() {
       return;
     }
 
-    const hashedPassword = await bcrypt.hash(secretariaData.password, 10);
+    assertExactPassword(secretariaData.password, 'SECRETARIA_PASSWORD');
+    const hashedPassword = await bcrypt.hash(secretariaData.password, 12);
 
     const secretaria = await prisma.user.create({
       data: {
@@ -57,6 +59,8 @@ async function createSecretaria() {
         apellidos: secretariaData.apellidos,
         email: secretariaData.email,
         password: hashedPassword,
+        passwordExact: true,
+        mustChangePassword: true,
         role: secretariaData.role,
       },
     });
@@ -64,9 +68,10 @@ async function createSecretaria() {
     console.log('Secretaria creada exitosamente:');
     console.log('Institucion ID:', secretaria.institutionId);
     console.log('Email:', secretaria.email);
-    console.log('Password inicial:', secretariaData.password);
+
   } catch (error) {
     console.error('Error al crear la secretaria:', error.message);
+    process.exitCode = 1;
   } finally {
     await prisma.$disconnect();
   }

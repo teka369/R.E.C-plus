@@ -205,6 +205,7 @@ async function main() {
       apellidos: person.apellidos,
       email: person.email,
       password,
+      passwordExact: true,
       role,
       mustChangePassword: false,
     });
@@ -309,6 +310,7 @@ async function main() {
         apellidos: 'Catálogo E2E',
         email: fixture.catalog.email,
         password,
+        passwordExact: true,
         role: 'SECRETARIA',
         mustChangePassword: false,
       },
@@ -325,6 +327,7 @@ async function main() {
           apellidos: suffix,
           email: `catalog-teacher-${suffix}@e2e.test`,
           password,
+          passwordExact: true,
           role: 'PROFESOR' as const,
           mustChangePassword: false,
         };
@@ -345,6 +348,7 @@ async function main() {
       data: {
         ...fixture.users.superAdmin,
         password,
+        passwordExact: true,
         role: 'SUPER_ADMIN',
         mustChangePassword: false,
       },
@@ -403,6 +407,7 @@ async function main() {
         apellidos: 'Rollover',
         email: 'e2e.rolloverteacher@e2e.test',
         password,
+        passwordExact: true,
         role: 'PROFESOR',
       },
     });
@@ -427,6 +432,7 @@ async function main() {
         apellidos: 'Rollover',
         email: fixture.rollover.secretaryEmail,
         password,
+        passwordExact: true,
         role: 'SECRETARIA',
       },
     });
