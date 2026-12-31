@@ -82,15 +82,11 @@ describe('ScheduleService (unit)', () => {
   // ENTRIES
   // ===========================================
   describe('listEntries', () => {
-    it('retorna entradas para SUPER_ADMIN', async () => {
-      prisma.group.findUnique.mockResolvedValue({ id: 5 });
-      prisma.weeklyScheduleEntry.findMany.mockResolvedValue([
-        { id: 1, dayOfWeek: 1, startMinutes: 480 },
-      ]);
-
-      const result = await service.listEntries(superAdmin, 5);
-
-      expect(result).toHaveLength(1);
+    it('denies platform schedule before reading data', async () => {
+      await expect(service.listEntries(superAdmin, 5)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(prisma.weeklyScheduleEntry.findMany).not.toHaveBeenCalled();
     });
 
     it('retorna entradas para director del grupo', async () => {
@@ -136,12 +132,11 @@ describe('ScheduleService (unit)', () => {
       );
     });
 
-    it('rechaza si grupo no existe para SUPER_ADMIN', async () => {
-      prisma.group.findUnique.mockResolvedValue(null);
-
+    it('denies platform schedule regardless of group existence', async () => {
       await expect(service.listEntries(superAdmin, 999)).rejects.toThrow(
-        NotFoundException,
+        ForbiddenException,
       );
+      expect(prisma.weeklyScheduleEntry.findMany).not.toHaveBeenCalled();
     });
 
     it('rechaza si grupo fuera de institución', async () => {

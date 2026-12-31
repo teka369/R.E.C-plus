@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import InstitutionPeriodsPanel from "@/components/super-admin/InstitutionPeriodsPanel";
+import InstitutionSecretariesPanel from "@/components/super-admin/InstitutionSecretariesPanel";
 import ThemeToggle from "@/components/ui/ThemeToggle";
 import api from "@/lib/axios";
 import { getErrorMessage } from "@/lib/errors";
@@ -87,6 +88,7 @@ export default function SuperAdminDashboardPage() {
 
   const [success, setSuccess] = useState<string | null>(null);
   const [selectedPeriodInstitution, setSelectedPeriodInstitution] = useState<string | null>(null);
+  const [selectedSecretaryInstitution, setSelectedSecretaryInstitution] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Institution | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deleting, setDeleting] = useState(false);
@@ -116,9 +118,17 @@ export default function SuperAdminDashboardPage() {
     setDeleteError(null);
   };
   const periodTrigger = useRef<HTMLButtonElement | null>(null);
+  const secretaryTrigger = useRef<HTMLButtonElement | null>(null);
+  const closeSecretaries = () => { setSelectedSecretaryInstitution(null); secretaryTrigger.current?.focus(); };
+  const toggleSecretaries = (institutionId: string, trigger: HTMLButtonElement) => {
+    secretaryTrigger.current = trigger;
+    setSelectedPeriodInstitution(null);
+    setSelectedSecretaryInstitution(current => current === institutionId ? null : institutionId);
+  };
   const closePeriods = () => { setSelectedPeriodInstitution(null); periodTrigger.current?.focus(); };
   const togglePeriods = (institutionId: string, trigger: HTMLButtonElement) => {
     periodTrigger.current = trigger;
+    setSelectedSecretaryInstitution(null);
     setSelectedPeriodInstitution(current => current === institutionId ? null : institutionId);
   };
 
@@ -244,7 +254,7 @@ export default function SuperAdminDashboardPage() {
   const handleAddSecretaria = () => {
     setProvisionForm((p) => ({
       ...p,
-      secretarias: [...p.secretarias, emptySecretaria()],
+      secretarias: p.secretarias.length < 10 ? [...p.secretarias, emptySecretaria()] : p.secretarias,
     }));
   };
 
@@ -274,6 +284,12 @@ export default function SuperAdminDashboardPage() {
       return;
     }
 
+    if (provisionForm.secretarias.some(({password}) => [...password].length < 8 || new TextEncoder().encode(password).length > 72 || password !== password.trim() || [...password].some(c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127))) {
+      setError("Las contraseñas iniciales deben tener al menos 8 caracteres, máximo 72 bytes, sin espacios al inicio o al final ni caracteres de control.");
+      setProvisioning(false);
+      return;
+    }
+
     if (provisionForm.secretarias.length === 0) {
       setError("Debe agregar al menos una secretaria");
       setProvisioning(false);
@@ -294,7 +310,7 @@ export default function SuperAdminDashboardPage() {
           password: s.password,
         })),
       });
-      setSuccess("Institucion provisionada con secretarias.");
+      setSuccess("Institución provisionada. Las cuentas de Secretaría deben cambiar su contraseña al iniciar sesión.");
       setProvisionForm(emptyProvision);
       setProvisionSlugTouched(false);
       await fetchInstitutions();
@@ -541,10 +557,12 @@ export default function SuperAdminDashboardPage() {
               <button
                 type="button"
                 onClick={handleAddSecretaria}
-                className="mt-2 rounded-lg border border-rec-border-strong px-3 py-2 text-sm font-semibold text-rec-text-secondary hover:bg-rec-bg-muted"
+                disabled={provisionForm.secretarias.length >= 10}
+                className="mt-2 rounded-lg border border-rec-border-strong px-3 py-2 text-sm font-semibold text-rec-text-secondary hover:bg-rec-bg-muted disabled:opacity-50"
               >
-                + Agregar secretaria
+                + Agregar secretaria ({provisionForm.secretarias.length}/10)
               </button>
+              <p className="mt-2 text-xs text-rec-text-muted">Cada cuenta deberá cambiar su contraseña inicial al ingresar.</p>
             </div>
 
             <button
@@ -569,7 +587,7 @@ export default function SuperAdminDashboardPage() {
           <div className="mt-4 grid min-w-0 gap-3 md:grid-cols-3">
             <input
               value={searchTerm}
-              onChange={(e) => { setSearchTerm(e.target.value); setPage(1); setSelectedPeriodInstitution(null); }}
+              onChange={(e) => { setSearchTerm(e.target.value); setPage(1); setSelectedPeriodInstitution(null); setSelectedSecretaryInstitution(null); }}
               placeholder="Buscar por nombre, identificador o código"
               aria-label="Buscar colegio"
               className="min-w-0 w-full rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
@@ -577,7 +595,7 @@ export default function SuperAdminDashboardPage() {
             <select
               value={statusFilter}
               aria-label="Filtrar colegios por estado"
-              onChange={(e) => { setStatusFilter(e.target.value as "ALL" | "ACTIVE" | "INACTIVE"); setPage(1); setSelectedPeriodInstitution(null); }}
+              onChange={(e) => { setStatusFilter(e.target.value as "ALL" | "ACTIVE" | "INACTIVE"); setPage(1); setSelectedPeriodInstitution(null); setSelectedSecretaryInstitution(null); }}
               className="min-w-0 w-full rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
             >
               <option value="ALL">Todos los estados</option>
@@ -610,6 +628,7 @@ export default function SuperAdminDashboardPage() {
                   <div className="flex flex-wrap gap-3 text-sm font-semibold">
                     <button type="button" className="text-rec-primary" onClick={() => handleEditInstitution(inst)}>Editar</button>
                     <button type="button" className="text-rec-text-secondary" aria-label={`Períodos de ${inst.nombre}`} aria-expanded={selectedPeriodInstitution === inst.publicId} aria-controls={selectedPeriodInstitution === inst.publicId ? `periods-${inst.publicId}` : undefined} onClick={event => togglePeriods(inst.publicId, event.currentTarget)}>{selectedPeriodInstitution === inst.publicId ? "Ocultar períodos" : "Períodos"}</button>
+                    <button type="button" className="text-rec-text-secondary" aria-label={`Cuentas de Secretaría de ${inst.nombre}`} aria-expanded={selectedSecretaryInstitution === inst.publicId} aria-controls={selectedSecretaryInstitution === inst.publicId ? `secretaries-${inst.publicId}` : undefined} onClick={event => toggleSecretaries(inst.publicId, event.currentTarget)}>{selectedSecretaryInstitution === inst.publicId ? "Ocultar cuentas" : "Secretaría"}</button>
                     <button type="button" className="text-rec-text-secondary" aria-label={`${inst.activa ? "Suspender" : "Reactivar"} ${inst.nombre}`} onClick={() => void handleToggleActive(inst)} disabled={togglingId !== null}>{inst.activa ? "Suspender" : "Reactivar"}</button>
                     {inst.canDelete === true ? (
                       <button type="button" className="text-rec-danger-text" aria-label={`Eliminar registro vacío de ${inst.nombre}`} onClick={event => openDeleteDialog(inst, event.currentTarget)}>Eliminar registro vacío</button>
@@ -651,7 +670,7 @@ export default function SuperAdminDashboardPage() {
                         Estado{sortIndicator("activa")}
                       </button>
                     </th>
-                    <th className="py-2 pr-4 font-semibold">Periodo</th>
+                    <th className="py-2 pr-4 font-semibold">Gestión</th>
                     <th className="py-2 pr-4">Accion</th>
                   </tr>
                 </thead>
@@ -728,7 +747,7 @@ export default function SuperAdminDashboardPage() {
                         )}
                       </td>
                       <td className="py-3 pr-4" data-label="Estado">{inst.activa ? "Activa" : "Inactiva"}</td>
-                      <td className="py-3 pr-4" data-label="Periodo">
+                      <td className="py-3 pr-4 space-y-2" data-label="Gestión">
                         <button
                           onClick={event => togglePeriods(inst.publicId, event.currentTarget)}
                           aria-label={`Períodos de ${inst.nombre}`}
@@ -737,6 +756,9 @@ export default function SuperAdminDashboardPage() {
                           className="text-xs font-semibold text-rec-info-text hover:underline"
                         >
                           {selectedPeriodInstitution === inst.publicId ? "Ocultar" : "Períodos"} ▾
+                        </button>
+                        <button type="button" onClick={event => toggleSecretaries(inst.publicId, event.currentTarget)} aria-label={`Cuentas de Secretaría de ${inst.nombre}`} aria-expanded={selectedSecretaryInstitution === inst.publicId} aria-controls={selectedSecretaryInstitution === inst.publicId ? `secretaries-${inst.publicId}` : undefined} className="block text-xs font-semibold text-rec-info-text hover:underline">
+                          {selectedSecretaryInstitution === inst.publicId ? "Ocultar cuentas" : "Secretaría"} ▾
                         </button>
                       </td>
                       <td className="py-3 pr-4" data-label="Acciones">
@@ -812,6 +834,9 @@ export default function SuperAdminDashboardPage() {
 
           {!loading && !error && pagedInstitutions.filter(inst => inst.publicId === selectedPeriodInstitution).map(inst => (
             <InstitutionPeriodsPanel key={inst.publicId} institutionId={inst.publicId} institutionName={inst.nombre} onClose={closePeriods} />
+          ))}
+          {!loading && !error && pagedInstitutions.filter(inst => inst.publicId === selectedSecretaryInstitution).map(inst => (
+            <InstitutionSecretariesPanel key={inst.publicId} institutionId={inst.publicId} institutionName={inst.nombre} active={inst.activa} onClose={closeSecretaries} />
           ))}
 
           {!loading && !error && sortedInstitutions.length === 0 ? (

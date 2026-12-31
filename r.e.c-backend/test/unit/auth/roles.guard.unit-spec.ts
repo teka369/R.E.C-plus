@@ -12,13 +12,16 @@ describe('RolesGuard', () => {
     guard = new RolesGuard(reflector as unknown as Reflector);
   });
 
-  function contextWithRole(role?: UserRole): ExecutionContext {
+  function contextWithRole(
+    role?: UserRole,
+    institutionId?: number,
+  ): ExecutionContext {
     return {
       getHandler: () => ({}),
       getClass: () => ({}),
       switchToHttp: () => ({
         getRequest: () => ({
-          user: role ? { role } : undefined,
+          user: role ? { role, institutionId } : undefined,
         }),
       }),
     } as ExecutionContext;
@@ -36,9 +39,16 @@ describe('RolesGuard', () => {
     );
   });
 
-  it('permite SUPER_ADMIN siempre', () => {
+  it('requires an explicit platform role rather than treating it as a wildcard', () => {
     reflector.getAllAndOverride.mockReturnValue([UserRole.SECRETARIA]);
+    expect(() =>
+      guard.canActivate(contextWithRole(UserRole.SUPER_ADMIN)),
+    ).toThrow(ForbiddenException);
+    reflector.getAllAndOverride.mockReturnValue([UserRole.SUPER_ADMIN]);
     expect(guard.canActivate(contextWithRole(UserRole.SUPER_ADMIN))).toBe(true);
+    expect(() =>
+      guard.canActivate(contextWithRole(UserRole.SUPER_ADMIN, 7)),
+    ).toThrow(ForbiddenException);
   });
 
   it('rechaza rol fuera de la matriz', () => {

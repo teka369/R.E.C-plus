@@ -1269,7 +1269,7 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
         }),
       ).toBe(0);
     });
-    it('Super Admin sincroniza grupo, materia y docente solo con el período de su colegio', async () => {
+    it('platform configura currículo; Secretaría asigna docente dentro de su período', async () => {
       const token = await adminToken();
       await prisma.academicPeriod.update({
         where: { id: tenantB.period.id },
@@ -1279,11 +1279,21 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
       const link = await assign(tenantA.group.id, subject.id, token);
       expect(link.status).toBe(201);
       expect(link.body.academicPeriodId).toBe(tenantA.period.id);
+      expect(
+        (
+          await teacher(
+            tenantA.profesor.id,
+            tenantA.group.id,
+            subject.id,
+            token,
+          )
+        ).status,
+      ).toBe(403);
       const teaching = await teacher(
         tenantA.profesor.id,
         tenantA.group.id,
         subject.id,
-        token,
+        tenantA.secretariaToken,
       );
       expect(teaching.status).toBe(201);
       const offer = await prisma.academicOffering.findUniqueOrThrow({
@@ -1556,11 +1566,21 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
       const link = await assign(tenantA.group.id, subject.id, token);
       expect(link.status).toBe(201);
       expect(link.body.academicPeriodId).toBeNull();
+      expect(
+        (
+          await teacher(
+            tenantA.profesor.id,
+            tenantA.group.id,
+            subject.id,
+            token,
+          )
+        ).status,
+      ).toBe(403);
       const teaching = await teacher(
         tenantA.profesor.id,
         tenantA.group.id,
         subject.id,
-        token,
+        tenantA.secretariaToken,
       );
       expect(teaching.status).toBe(201);
       expect(teaching.body.academicOfferingId).toBeNull();

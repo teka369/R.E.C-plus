@@ -1419,7 +1419,7 @@ describe('Academic integration', () => {
       });
       expect((await roster()).status).toBe(200);
     });
-    it('SUPER_ADMIN asigna usando el período de la institución del estudiante', async () => {
+    it('platform no matricula; Secretaría usa solamente el período de su colegio', async () => {
       const otherPeriod = await prisma.academicPeriod.create({
         data: {
           institutionId: tenantB.institution.id,
@@ -1441,9 +1441,15 @@ describe('Academic integration', () => {
         },
       });
       const token = await loginUser(app, admin.email);
-      const res = await request(app.getHttpServer())
+      const denied = await request(app.getHttpServer())
         .put(`/academic/students/${f.student.id}/group`)
         .set('Authorization', `Bearer ${token}`)
+        .send({ groupId: f.first.id });
+      expect(denied.status).toBe(403);
+      expect(await f.current()).toHaveLength(0);
+      const res = await request(app.getHttpServer())
+        .put(`/academic/students/${f.student.id}/group`)
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
         .send({ groupId: f.first.id });
       expect(res.status).toBe(200);
       expect(res.body.academicPeriodId).toBe(f.active.id);

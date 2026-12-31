@@ -688,7 +688,7 @@ export class MaterialsService extends TenantScopedService {
         'Solo profesores pueden consultar sus publicaciones',
       );
     }
-    const school = this.scopeToInstitution(actor);
+    const school = { institutionId: this.getActorInstitutionId(actor) };
     const where: Prisma.StudyMaterialWhereInput = {
       group: school,
       subject: school,
@@ -750,22 +750,17 @@ export class MaterialsService extends TenantScopedService {
   }
 
   async getStudyMaterial(actor: Actor, id: number) {
+    const school = this.getActorInstitutionId(actor);
     const material = await this.prisma.studyMaterial.findUnique({
       where: { id },
       include: { group: true },
     });
     if (!material) throw new NotFoundException('Material no encontrado');
-    if (
-      actor.role !== UserRole.SUPER_ADMIN &&
-      material.group.institutionId !== this.getActorInstitutionId(actor)
-    ) {
+    if (material.group.institutionId !== school) {
       throw new ForbiddenException('No autorizado');
     }
 
-    if (
-      actor.role === UserRole.SECRETARIA ||
-      actor.role === UserRole.SUPER_ADMIN
-    ) {
+    if (actor.role === UserRole.SECRETARIA) {
       return material;
     }
     if (actor.role === UserRole.PROFESOR) {
@@ -1011,17 +1006,12 @@ export class MaterialsService extends TenantScopedService {
   }
 
   async listSyllabi(actor: Actor) {
+    const school = this.getActorInstitutionId(actor);
     if (actor.role === UserRole.ESTUDIANTE)
       return (await this.studentSyllabiOverview(actor)).syllabi;
-    if (
-      actor.role === UserRole.SECRETARIA ||
-      actor.role === UserRole.SUPER_ADMIN
-    ) {
+    if (actor.role === UserRole.SECRETARIA) {
       const rows = await this.prisma.syllabus.findMany({
-        where:
-          actor.role === UserRole.SUPER_ADMIN
-            ? undefined
-            : { group: this.scopeToInstitution(actor) },
+        where: { group: { institutionId: school } },
         include: syllabusPeriodInclude,
         orderBy: { id: 'desc' },
       });
@@ -1029,7 +1019,6 @@ export class MaterialsService extends TenantScopedService {
     }
     if (actor.role !== UserRole.PROFESOR)
       throw new ForbiddenException('No autorizado');
-    const school = this.getActorInstitutionId(actor);
     return this.prisma.$transaction(
       async (tx) => {
         const pairs = await this.assignedPairs(actor, tx);
@@ -1059,6 +1048,7 @@ export class MaterialsService extends TenantScopedService {
   }
 
   async getSyllabus(actor: Actor, id: number) {
+    const school = this.getActorInstitutionId(actor);
     if (actor.role === UserRole.ESTUDIANTE) {
       return this.prisma.$transaction(
         async (tx) => {
@@ -1089,16 +1079,9 @@ export class MaterialsService extends TenantScopedService {
           include: syllabusPeriodInclude,
         });
         if (!syl) throw new NotFoundException('Temario no encontrado');
-        if (
-          actor.role !== UserRole.SUPER_ADMIN &&
-          syl.group?.institutionId !== this.getActorInstitutionId(actor)
-        )
+        if (syl.group?.institutionId !== school)
           throw new ForbiddenException('No autorizado');
-        if (
-          actor.role === UserRole.SECRETARIA ||
-          actor.role === UserRole.SUPER_ADMIN
-        )
-          return syllabusView(syl, true);
+        if (actor.role === UserRole.SECRETARIA) return syllabusView(syl, true);
         if (actor.role !== UserRole.PROFESOR)
           throw new ForbiddenException('No autorizado');
         await this.ensureTeacherAssignment(
@@ -1122,7 +1105,7 @@ export class MaterialsService extends TenantScopedService {
   // Group Info (Leagues)
   async getGroupInfo(actor: Actor, groupId: number) {
     const group = await this.prisma.group.findFirst({
-      where: { id: groupId, ...this.scopeToInstitution(actor) },
+      where: { id: groupId, institutionId: this.getActorInstitutionId(actor) },
       select: { id: true },
     });
     if (!group) throw new NotFoundException('Grupo no encontrado');
@@ -1155,7 +1138,7 @@ export class MaterialsService extends TenantScopedService {
     dto: UpdateGroupInfoDto,
   ) {
     const group = await this.prisma.group.findFirst({
-      where: { id: groupId, ...this.scopeToInstitution(actor) },
+      where: { id: groupId, institutionId: this.getActorInstitutionId(actor) },
     });
     if (!group) throw new NotFoundException('Grupo no encontrado');
     if (actor.role !== UserRole.PROFESOR || group.directorId !== actor.userId) {
@@ -1218,7 +1201,7 @@ export class MaterialsService extends TenantScopedService {
     const groups = await this.prisma.group.findMany({
       where: {
         gradeId,
-        ...this.scopeToInstitution(actor),
+        institutionId: this.getActorInstitutionId(actor),
       },
       include: {
         info: {

@@ -39,10 +39,11 @@ type AuthenticatedRequest = {
 };
 
 @Controller('materials')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.SECRETARIA, UserRole.PROFESOR, UserRole.ESTUDIANTE)
 export class MaterialsController {
   constructor(private readonly materials: MaterialsService) {}
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR, UserRole.ESTUDIANTE)
   @Get('dashboard-summary')
   dashboardSummary(@Req() req: AuthenticatedRequest) {
@@ -50,7 +51,6 @@ export class MaterialsController {
   }
 
   // Study Materials
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Post('study')
   createStudy(
@@ -60,7 +60,6 @@ export class MaterialsController {
     return this.materials.createStudyMaterial(req.user, dto);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Post('study/upload')
   @ApiConsumes('multipart/form-data')
@@ -77,7 +76,6 @@ export class MaterialsController {
     return this.materials.uploadStudyFile(req.user, groupId, subjectId, file);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get('study')
   listStudy(
     @Query() query: ListStudyMaterialsDto,
@@ -86,7 +84,6 @@ export class MaterialsController {
     return this.materials.listStudyMaterials(req.user, query);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get('study/:id')
   getStudy(
     @Param('id', ParseIntPipe) id: number,
@@ -95,7 +92,6 @@ export class MaterialsController {
     return this.materials.getStudyMaterial(req.user, id);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get('study/:id/file')
   async getStudyFile(
     @Param('id', ParseIntPipe) id: number,
@@ -112,7 +108,6 @@ export class MaterialsController {
     return new StreamableFile(file.fileContent);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Post('study/:id/view')
   incrementStudyViews(
     @Param('id', ParseIntPipe) id: number,
@@ -121,7 +116,6 @@ export class MaterialsController {
     return this.materials.incrementStudyViews(req.user, id);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Post('study/:id/download')
   incrementStudyDownloads(
     @Param('id', ParseIntPipe) id: number,
@@ -130,7 +124,6 @@ export class MaterialsController {
     return this.materials.incrementStudyDownloads(req.user, id);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Put('study/:id')
   updateStudy(
@@ -141,7 +134,6 @@ export class MaterialsController {
     return this.materials.updateStudyMaterial(req.user, id, dto);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Delete('study/:id')
   deleteStudy(
@@ -152,7 +144,6 @@ export class MaterialsController {
   }
 
   // Syllabi
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Post('syllabi')
   createSyllabus(
@@ -162,20 +153,17 @@ export class MaterialsController {
     return this.materials.createSyllabus(req.user, dto);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get('syllabi')
   listSyllabi(@Req() req: AuthenticatedRequest) {
     return this.materials.listSyllabi(req.user);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ESTUDIANTE)
   @Get('syllabi/student-overview')
   studentSyllabiOverview(@Req() req: AuthenticatedRequest) {
     return this.materials.studentSyllabiOverview(req.user);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get('syllabi/:id')
   getSyllabus(
     @Param('id', ParseIntPipe) id: number,
@@ -184,7 +172,6 @@ export class MaterialsController {
     return this.materials.getSyllabus(req.user, id);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Put('syllabi/:id')
   updateSyllabus(
@@ -195,7 +182,6 @@ export class MaterialsController {
     return this.materials.updateSyllabus(req.user, id, dto);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Delete('syllabi/:id')
   deleteSyllabus(
@@ -206,7 +192,6 @@ export class MaterialsController {
   }
 
   // Group Info (Leagues)
-  @UseGuards(JwtAuthGuard)
   @Get('groups/:groupId/info')
   getGroupInfo(
     @Param('groupId', ParseIntPipe) groupId: number,
@@ -215,7 +200,6 @@ export class MaterialsController {
     return this.materials.getGroupInfo(req.user, groupId);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Put('groups/:groupId/info')
   updateGroupInfo(
@@ -226,7 +210,6 @@ export class MaterialsController {
     return this.materials.updateGroupInfo(req.user, groupId, dto);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get('grades/:gradeId/leagues')
   listLeagues(
     @Param('gradeId', ParseIntPipe) gradeId: number,

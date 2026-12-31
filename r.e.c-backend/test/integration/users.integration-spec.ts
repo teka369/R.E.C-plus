@@ -189,28 +189,35 @@ describe('Users integration', () => {
       ).toBe(201);
     });
 
-    it('P0 cambio de rol y colegio invalida refresh anterior y no resucita al revertir', async () => {
+    it('P0 cambio de rol institucional invalida refresh y ningún administrador traslada estudiantes', async () => {
       const pair = await loginPair(tenantA.estudiante.email);
-      const patch = (body: object) =>
+      const patch = (body: object, auth = tenantA.secretariaToken) =>
         request(app!.getHttpServer())
           .patch(`/users/${tenantA.estudiante.publicId}`)
-          .set('Authorization', bearer(superAdminToken))
+          .set('Authorization', bearer(auth))
           .send(body);
       expect((await patch({ role: 'PROFESOR' })).status).toBe(200);
       expect((await refresh(pair.refresh_token)).status).toBe(401);
       expect(
         (
-          await patch({
-            role: 'ESTUDIANTE',
-            institutionId: tenantB.institution.id,
-          })
+          await patch(
+            { institutionId: tenantB.institution.id },
+            superAdminToken,
+          )
         ).status,
-      ).toBe(200);
+      ).toBe(403);
       expect(
-        (await patch({ institutionId: tenantA.institution.id })).status,
-      ).toBe(200);
+        (await patch({ institutionId: tenantB.institution.id })).status,
+      ).toBe(403);
+      expect((await patch({ role: 'ESTUDIANTE' })).status).toBe(200);
       expect((await me(pair.access_token)).status).toBe(401);
       expect((await me(tenantB.estudianteToken)).status).toBe(200);
+      expect(
+        await prisma.user.findUnique({ where: { id: tenantA.estudiante.id } }),
+      ).toMatchObject({
+        institutionId: tenantA.institution.id,
+        role: 'ESTUDIANTE',
+      });
     });
 
     it('P0 epoch de usuario revoca JWT legacy e invalida enlaces de recuperación al cambiar email', async () => {
@@ -248,7 +255,7 @@ describe('Users integration', () => {
       const patch = (body: object) =>
         request(app!.getHttpServer())
           .patch(`/users/${user.publicId}`)
-          .set('Authorization', bearer(superAdminToken))
+          .set('Authorization', bearer(tenantA.secretariaToken))
           .send(body);
       expect((await patch({ email: 'updated-identity@test.edu' })).status).toBe(
         200,
@@ -450,14 +457,14 @@ describe('Users integration', () => {
       });
       const roleChange = await request(app.getHttpServer())
         .patch(`/users/${secretary.publicId}`)
-        .set('Authorization', `Bearer ${superAdminToken}`)
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
         .send({ role: 'PROFESOR' });
       expect(roleChange.status).toBe(400);
       const transfer = await request(app.getHttpServer())
         .patch(`/users/${tenantB.profesor.publicId}`)
         .set('Authorization', `Bearer ${superAdminToken}`)
         .send({ institutionId: tenantA.institution.id });
-      expect(transfer.status).toBe(400);
+      expect(transfer.status).toBe(403);
       expect(await count(tenantA.institution.id)).toBe(2);
       expect(await count(tenantB.institution.id)).toBe(2);
       expect(
@@ -471,26 +478,34 @@ describe('Users integration', () => {
       expect(edit.status).toBe(200);
     });
 
-    it('P0 cuota: cambio de rol y traslado simultáneos comparten un cupo', async () => {
+    it('P0 cuota: cambio de rol y alta simultáneos comparten un cupo', async () => {
       await setLimit(3);
-      const secretary = await prisma.user.findUniqueOrThrow({
-        where: { id: tenantA.secretaria.id },
+      const secretary = await prisma.user.create({
+        data: {
+          institutionId: tenantA.institution.id,
+          nombres: 'Otra',
+          apellidos: 'Secretaria',
+          email: 'another-secretary@test.edu',
+          password: HASHED_PASSWORD,
+          role: 'SECRETARIA',
+        },
       });
       const results = await Promise.all([
         request(app.getHttpServer())
           .patch(`/users/${secretary.publicId}`)
-          .set('Authorization', `Bearer ${superAdminToken}`)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
           .send({ role: 'PROFESOR' }),
         request(app.getHttpServer())
-          .patch(`/users/${tenantB.profesor.publicId}`)
-          .set('Authorization', `Bearer ${superAdminToken}`)
-          .send({ institutionId: tenantA.institution.id }),
+          .post('/users')
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+          .send(payload(22)),
       ]);
-      expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+      expect(
+        results.filter((r) => r.status === 200 || r.status === 201),
+      ).toHaveLength(1);
+      expect(results.filter((r) => r.status === 400)).toHaveLength(1);
       expect(await count(tenantA.institution.id)).toBe(3);
-      expect(await count(tenantB.institution.id)).toBe(
-        results[1].status === 200 ? 1 : 2,
-      );
+      expect(await count(tenantB.institution.id)).toBe(2);
     });
 
     it('P0 cuota: un alta fallida no consume cupo y liberar un cupo permite otro registro', async () => {
@@ -508,7 +523,7 @@ describe('Users integration', () => {
       expect(created.status).toBe(201);
       const freed = await request(app.getHttpServer())
         .patch(`/users/${created.body.publicId}`)
-        .set('Authorization', `Bearer ${superAdminToken}`)
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
         .send({ role: 'SECRETARIA' });
       expect(freed.status).toBe(200);
       const next = await request(app.getHttpServer())
@@ -660,7 +675,7 @@ describe('Users integration', () => {
               .set('Authorization', auth)
               .send(payload)
           ).status,
-        ).toBe(400);
+        ).toBe(403);
       }
       expect(
         (
@@ -668,6 +683,14 @@ describe('Users integration', () => {
             .patch('/users/' + tenantA.estudiante.publicId)
             .set('Authorization', auth)
             .send({ role: 'SUPER_ADMIN' })
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await request(app!.getHttpServer())
+            .post('/users')
+            .set('Authorization', auth)
+            .send({ ...user, role: 'SECRETARIA' })
         ).status,
       ).toBe(400);
     });
@@ -774,18 +797,26 @@ describe('Users integration', () => {
 
     it('P0 school transfer with linked history and role change with active assignment are rejected without losing records', async () => {
       const f = await academicFixture();
-      const patch = (id: string, body: object) =>
+      const patch = (
+        id: string,
+        body: object,
+        token = tenantA.secretariaToken,
+      ) =>
         request(app!.getHttpServer())
           .patch('/users/' + id)
-          .set('Authorization', 'Bearer ' + superAdminToken)
+          .set('Authorization', 'Bearer ' + token)
           .send(body);
       expect(
         (
-          await patch(tenantA.estudiante.publicId, {
-            institutionId: tenantB.institution.id,
-          })
+          await patch(
+            tenantA.estudiante.publicId,
+            {
+              institutionId: tenantB.institution.id,
+            },
+            superAdminToken,
+          )
         ).status,
-      ).toBe(409);
+      ).toBe(403);
       expect(
         (await patch(tenantA.profesor.publicId, { role: 'ESTUDIANTE' })).status,
       ).toBe(409);
@@ -1097,29 +1128,32 @@ describe('Users integration', () => {
   // ─── Roles y permisos ───────────────────────────────────────────────────
 
   describe('Roles y permisos', () => {
-    it('SUPER_ADMIN puede ver usuarios de cualquier institución → 200', async () => {
-      // Listar usuarios de institución A
-      const resA = await request(app.getHttpServer())
-        .get('/users')
-        .query({ institutionId: tenantA.institution.id })
-        .set('Authorization', `Bearer ${superAdminToken}`);
-
-      expect(resA.status).toBe(200);
-      expect(resA.body.data.length).toBeGreaterThanOrEqual(3);
-      for (const user of resA.body.data) {
-        expect(user.institutionId).toBe(tenantA.institution.id);
-      }
-
-      // Listar usuarios de institución B
-      const resB = await request(app.getHttpServer())
-        .get('/users')
-        .query({ institutionId: tenantB.institution.id })
-        .set('Authorization', `Bearer ${superAdminToken}`);
-
-      expect(resB.status).toBe(200);
-      expect(resB.body.data.length).toBeGreaterThanOrEqual(3);
-      for (const user of resB.body.data) {
-        expect(user.institutionId).toBe(tenantB.institution.id);
+    it('SUPER_ADMIN solo lista Secretaría de un colegio explícito, sin códigos ni contraseñas', async () => {
+      const list = (query: object) =>
+        request(app.getHttpServer())
+          .get('/users')
+          .query(query)
+          .set('Authorization', `Bearer ${superAdminToken}`);
+      expect((await list({})).status).toBe(403);
+      for (const tenant of [tenantA, tenantB]) {
+        const res = await list({ institutionId: tenant.institution.id });
+        expect(res.status).toBe(200);
+        expect(res.body.data).toHaveLength(1);
+        expect(res.body.data[0]).toMatchObject({
+          id: tenant.secretaria.id,
+          role: 'SECRETARIA',
+          institutionId: tenant.institution.id,
+        });
+        expect(res.body.data[0]).not.toHaveProperty('codigo');
+        expect(res.body.data[0]).not.toHaveProperty('password');
+        expect(
+          (
+            await list({
+              institutionId: tenant.institution.id,
+              role: 'ESTUDIANTE',
+            })
+          ).status,
+        ).toBe(403);
       }
     });
 
@@ -1140,14 +1174,35 @@ describe('Users integration', () => {
       expect(res.status).toBe(403);
     });
 
-    it('SUPER_ADMIN puede actualizar usuario de cualquier institución → 200', async () => {
-      const res = await request(app.getHttpServer())
-        .patch(`/users/${tenantB.profesor.publicId}`)
-        .set('Authorization', `Bearer ${superAdminToken}`)
-        .send({ nombres: 'EditadoPorAdmin' });
-
+    it('SUPER_ADMIN edita únicamente Secretaría sin cambiar colegio ni rol', async () => {
+      const patch = (id: string, data: object) =>
+        request(app.getHttpServer())
+          .patch('/users/' + id)
+          .set('Authorization', `Bearer ${superAdminToken}`)
+          .send(data);
+      expect(
+        (await patch(tenantB.profesor.publicId, { nombres: 'No permitido' }))
+          .status,
+      ).toBe(403);
+      const secretary = await prisma.user.findUniqueOrThrow({
+        where: { id: tenantB.secretaria.id },
+      });
+      expect(
+        (
+          await patch(secretary.publicId, {
+            institutionId: tenantA.institution.id,
+          })
+        ).status,
+      ).toBe(403);
+      expect(
+        (await patch(secretary.publicId, { role: 'PROFESOR' })).status,
+      ).toBe(403);
+      const res = await patch(secretary.publicId, {
+        nombres: 'EditadoPorAdmin',
+      });
       expect(res.status).toBe(200);
       expect(res.body.nombres).toBe('EditadoPorAdmin');
+      expect(res.body).not.toHaveProperty('codigo');
     });
   });
 });

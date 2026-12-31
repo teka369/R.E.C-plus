@@ -155,7 +155,7 @@ describe('UsersController', () => {
       );
     });
 
-    it('allows SUPER_ADMIN to view any user by publicId', async () => {
+    it('delegates platform profile lookup to scoped service', async () => {
       service.findOneByPublicId.mockResolvedValue({ publicId: 'uuid-5' });
       await controller.findOne('uuid-5', superReq);
       expect(service.findOneByPublicId).toHaveBeenCalledWith(

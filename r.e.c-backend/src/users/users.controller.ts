@@ -56,7 +56,7 @@ export class UsersController {
 
   // Registro masivo de usuarios (SECRETARIA) — máximo 200 por request
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SECRETARIA)
   @Post('bulk')
   bulkCreate(@Body() dtos: unknown[], @Req() req: AuthenticatedRequest) {
     if (!Array.isArray(dtos) || dtos.length === 0) {

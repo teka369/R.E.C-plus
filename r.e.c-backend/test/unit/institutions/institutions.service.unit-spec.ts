@@ -21,6 +21,7 @@ describe('InstitutionsService (unit)', () => {
       count: jest.fn(),
       groupBy: jest.fn(),
       create: jest.fn(),
+      createManyAndReturn: jest.fn(),
       findMany: jest.fn(),
       deleteMany: jest.fn(),
     },
@@ -86,6 +87,7 @@ describe('InstitutionsService (unit)', () => {
 
   describe('create', () => {
     it('crea una institución con datos correctos', async () => {
+      mockPlatformTransaction();
       prisma.institution.create.mockResolvedValue({
         id: 1,
         nombre: 'Colegio Test',
@@ -93,7 +95,7 @@ describe('InstitutionsService (unit)', () => {
         activa: true,
       });
 
-      const result = await service.create({
+      const result = await service.create(platformActor, {
         nombre: 'Colegio Test',
         slug: 'colegio-test',
         codigo: 'CT',
@@ -173,34 +175,29 @@ describe('InstitutionsService (unit)', () => {
 
   describe('provision', () => {
     it('crea institución con secretaria', async () => {
-      prisma.$transaction.mockImplementation(
-        // eslint-disable-next-line @typescript-eslint/require-await
-        async (fn: (tx: any) => any) =>
-          fn({
-            institution: {
-              create: jest.fn().mockResolvedValue({
-                id: 1,
-                nombre: 'Nuevo Colegio',
-                slug: 'nuevo',
-                maxUsers: 500,
-                activa: true,
-              }),
-            },
-            user: {
-              create: jest.fn().mockResolvedValue({
-                id: 100,
-                nombres: 'Maria',
-                apellidos: 'Sec',
-                email: 'sec@new.co',
-                codigo: 'CODE1',
-                role: 'SECRETARIA',
-                institutionId: 1,
-              }),
-            },
-          }),
-      );
-
-      const result = await service.provision({
+      mockPlatformTransaction();
+      prisma.institution.create.mockResolvedValue({
+        id: 1,
+        publicId: 'school',
+        nombre: 'Nuevo Colegio',
+        slug: 'nuevo',
+        maxUsers: 500,
+        activa: true,
+      });
+      prisma.user.createManyAndReturn.mockResolvedValue([
+        {
+          publicId: 'sec',
+          nombres: 'Maria',
+          apellidos: 'Sec',
+          email: 'sec@new.co',
+          codigo: 'CODE1',
+          role: 'SECRETARIA',
+          institutionId: 1,
+          mustChangePassword: true,
+        },
+      ]);
+      prisma.auditLog.createMany.mockResolvedValue({ count: 1 });
+      const result = await service.provision(platformActor, {
         institution: {
           nombre: 'Nuevo Colegio',
           slug: 'nuevo',
@@ -223,7 +220,7 @@ describe('InstitutionsService (unit)', () => {
 
     it('rechaza si no se proporcionan secretarias', async () => {
       await expect(
-        service.provision({
+        service.provision(platformActor, {
           institution: {
             nombre: 'X',
             slug: 'x',

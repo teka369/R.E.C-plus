@@ -505,16 +505,14 @@ export class CommunicationService extends TenantScopedService {
 
   // Mensajes
   async sendMessage(dto: SendMessageDto, actor: Actor) {
+    const school = this.getActorInstitutionId(actor);
     const recipient = await this.prisma.user.findUnique({
       where: { id: dto.recipientId },
       select: { id: true, institutionId: true },
     });
     if (!recipient) throw new NotFoundException('Destinatario no encontrado');
 
-    if (
-      actor.role !== UserRole.SUPER_ADMIN &&
-      recipient.institutionId !== this.getActorInstitutionId(actor)
-    ) {
+    if (recipient.institutionId !== school) {
       throw new ForbiddenException(
         'No autorizado para mensajeria entre instituciones',
       );
@@ -543,11 +541,7 @@ export class CommunicationService extends TenantScopedService {
   ): Promise<PaginatedResult<object>> {
     const where = {
       recipientId: actor.userId,
-      ...(actor.role === UserRole.SUPER_ADMIN
-        ? {}
-        : {
-            recipient: { institutionId: this.getActorInstitutionId(actor) },
-          }),
+      recipient: { institutionId: this.getActorInstitutionId(actor) },
     };
     const { skip, take, page, limit } = paginateParams(pagination ?? {});
     const [data, total] = await Promise.all([
@@ -568,9 +562,7 @@ export class CommunicationService extends TenantScopedService {
   ): Promise<PaginatedResult<object>> {
     const where = {
       senderId: actor.userId,
-      ...(actor.role === UserRole.SUPER_ADMIN
-        ? {}
-        : { sender: { institutionId: this.getActorInstitutionId(actor) } }),
+      sender: { institutionId: this.getActorInstitutionId(actor) },
     };
     const { skip, take, page, limit } = paginateParams(pagination ?? {});
     const [data, total] = await Promise.all([
@@ -586,6 +578,7 @@ export class CommunicationService extends TenantScopedService {
   }
 
   async markMessageRead(messageId: number, actor: Actor) {
+    this.getActorInstitutionId(actor);
     const msg = await this.prisma.message.findUnique({
       where: { id: messageId },
     });
@@ -728,10 +721,7 @@ export class CommunicationService extends TenantScopedService {
   }
 
   async createNotification(dto: CreateNotificationDto, actor: Actor) {
-    if (
-      actor.role !== UserRole.SECRETARIA &&
-      actor.role !== UserRole.SUPER_ADMIN
-    ) {
+    if (actor.role !== UserRole.SECRETARIA) {
       throw new ForbiddenException(
         'Solo SECRETARIA puede crear notificaciones',
       );
@@ -743,10 +733,7 @@ export class CommunicationService extends TenantScopedService {
     });
     if (!target) throw new NotFoundException('Usuario destino no encontrado');
 
-    if (
-      actor.role !== UserRole.SUPER_ADMIN &&
-      target.institutionId !== this.getActorInstitutionId(actor)
-    ) {
+    if (target.institutionId !== this.getActorInstitutionId(actor)) {
       throw new ForbiddenException(
         'No autorizado para crear notificaciones cruzadas',
       );

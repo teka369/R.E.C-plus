@@ -438,7 +438,7 @@ describe('CommunicationService (unit)', () => {
       expect(result.title).toBe('Aviso');
     });
 
-    it('rechaza si el actor no es SECRETARIA ni SUPER_ADMIN', async () => {
+    it('rechaza si el actor no es SECRETARIA', async () => {
       await expect(
         service.createNotification(
           { userId: 20, title: 'X', body: 'Y' },

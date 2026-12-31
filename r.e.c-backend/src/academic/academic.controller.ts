@@ -151,7 +151,7 @@ export class AcademicController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SECRETARIA)
   @Put('groups/:groupId/director')
   assignGroupDirector(
     @Param('groupId', ParseIntPipe) groupId: number,
@@ -230,7 +230,7 @@ export class AcademicController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SECRETARIA, UserRole.PROFESOR, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SECRETARIA, UserRole.PROFESOR)
   @Get('groups/:groupId/students')
   listGroupStudents(
     @Param('groupId', ParseIntPipe) groupId: number,
@@ -250,7 +250,7 @@ export class AcademicController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SECRETARIA)
   @Header('Deprecation', 'true')
   @Header('Sunset', '2026-01-31T00:00:00Z')
   @Header(
@@ -266,7 +266,7 @@ export class AcademicController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SECRETARIA)
   @Put('students/:studentId/group')
   updateStudentGroup(
     @Param('studentId', ParseIntPipe) studentId: number,
@@ -298,9 +298,8 @@ export class AcademicController {
   ) {
     const actor = req.user;
     if (
-      actor.role !== UserRole.SECRETARIA &&
-      actor.role !== UserRole.SUPER_ADMIN &&
-      actor.userId !== studentId
+      actor.role === UserRole.SUPER_ADMIN ||
+      (actor.role !== UserRole.SECRETARIA && actor.userId !== studentId)
     ) {
       throw new ForbiddenException('No autorizado');
     }
@@ -308,7 +307,7 @@ export class AcademicController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SECRETARIA)
   @Delete('students/:studentId/group')
   deleteStudentGroup(
     @Param('studentId', ParseIntPipe) studentId: number,
@@ -326,9 +325,8 @@ export class AcademicController {
   ) {
     const actor = req.user;
     if (
-      actor.role !== UserRole.SECRETARIA &&
-      actor.role !== UserRole.SUPER_ADMIN &&
-      actor.userId !== studentId
+      actor.role === UserRole.SUPER_ADMIN ||
+      (actor.role !== UserRole.SECRETARIA && actor.userId !== studentId)
     ) {
       throw new ForbiddenException('No autorizado');
     }
@@ -336,14 +334,14 @@ export class AcademicController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SECRETARIA)
   @Post('promotions/grade')
   promoteGrade(@Body() dto: PromoteGradeDto, @Req() req: AuthenticatedRequest) {
     return this.academic.promoteGrade(req.user, dto);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SECRETARIA)
   @Post('promotions/grade/preview')
   previewPromoteGrade(
     @Body() dto: PromoteGradeDto,
@@ -353,7 +351,7 @@ export class AcademicController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SECRETARIA)
   @Post('teachers/assign')
   assignTeacher(
     @Body() dto: AssignTeacherDto,
@@ -374,7 +372,7 @@ export class AcademicController {
   @Get('teachers/load-summary')
   @HttpCode(200)
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SECRETARIA)
   async getTeacherLoadSummary(
     @Req() req: AuthenticatedRequest,
     @Query() query: TeacherLoadSummaryQuery,
@@ -383,7 +381,7 @@ export class AcademicController {
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.SECRETARIA, UserRole.SUPER_ADMIN)
+  @Roles(UserRole.SECRETARIA)
   @Delete('teachers/assignments/:id')
   deleteTeacherAssignment(
     @Param('id', ParseIntPipe) id: number,

@@ -34,14 +34,14 @@ describe('InstitutionsController', () => {
 
   it('create delegates', () => {
     const dto = { nombre: 'Inst' } as any;
-    controller.create(dto);
-    expect(service.create).toHaveBeenCalledWith(dto);
+    controller.create(req, dto);
+    expect(service.create).toHaveBeenCalledWith(req.user, dto);
   });
 
   it('provision delegates', () => {
     const dto = { nombre: 'Inst', adminEmail: 'a@b.co' } as any;
-    controller.provision(dto);
-    expect(service.provision).toHaveBeenCalledWith(dto);
+    controller.provision(req, dto);
+    expect(service.provision).toHaveBeenCalledWith(req.user, dto);
   });
 
   it('findAll delegates', () => {

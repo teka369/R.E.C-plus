@@ -7,6 +7,7 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -20,6 +21,7 @@ import { CreateInstitutionDto } from './dto/create-institution.dto';
 import { UpdateInstitutionDto } from './dto/update-institution.dto';
 import { ProvisionInstitutionDto } from './dto/provision-institution.dto';
 import { DeleteInstitutionDto } from './dto/delete-institution.dto';
+import { PaginationQuery } from '../common/dto/pagination.dto';
 
 @Controller('institutions')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -28,13 +30,13 @@ export class InstitutionsController {
   constructor(private readonly institutions: InstitutionsService) {}
 
   @Post()
-  create(@Body() dto: CreateInstitutionDto) {
-    return this.institutions.create(dto);
+  create(@Req() req: { user: Actor }, @Body() dto: CreateInstitutionDto) {
+    return this.institutions.create(req.user, dto);
   }
 
   @Post('provision')
-  provision(@Body() dto: ProvisionInstitutionDto) {
-    return this.institutions.provision(dto);
+  provision(@Req() req: { user: Actor }, @Body() dto: ProvisionInstitutionDto) {
+    return this.institutions.provision(req.user, dto);
   }
 
   @Get()
@@ -63,6 +65,11 @@ export class InstitutionsController {
     @Body() dto: DeleteInstitutionDto,
   ) {
     return this.institutions.deleteByPublicId(req.user, id, dto);
+  }
+
+  @Get(':id/secretarias')
+  listSecretaries(@Param('id') id: string, @Query() query: PaginationQuery) {
+    return this.institutions.listSecretariesByPublicId(id, query);
   }
 
   @Get(':id/periods')

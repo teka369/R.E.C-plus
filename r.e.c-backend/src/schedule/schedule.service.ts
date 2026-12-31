@@ -106,15 +106,6 @@ export class ScheduleService extends TenantScopedService {
     groupId: number,
     db: Prisma.TransactionClient = this.prisma,
   ) {
-    if (actor.role === UserRole.SUPER_ADMIN) {
-      const group = await db.group.findUnique({
-        where: { id: groupId },
-        select: { id: true },
-      });
-      if (!group) throw new NotFoundException('Grupo no encontrado');
-      return;
-    }
-
     const group = await db.group.findFirst({
       where: {
         id: groupId,
@@ -133,11 +124,7 @@ export class ScheduleService extends TenantScopedService {
   ) {
     await this.ensureGroupInScope(actor, groupId, db);
 
-    if (
-      actor.role === UserRole.SECRETARIA ||
-      actor.role === UserRole.SUPER_ADMIN
-    )
-      return;
+    if (actor.role === UserRole.SECRETARIA) return;
     if (actor.role === UserRole.PROFESOR) {
       const isDirector = await db.group.findFirst({
         where: {

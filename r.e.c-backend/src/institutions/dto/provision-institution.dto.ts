@@ -1,4 +1,7 @@
 import {
+  ArrayMinSize,
+  ArrayMaxSize,
+  IsDefined,
   IsArray,
   IsEmail,
   IsString,
@@ -26,11 +29,14 @@ export class ProvisionSecretaryDto {
 }
 
 export class ProvisionInstitutionDto {
+  @IsDefined()
   @ValidateNested()
   @Type(() => CreateInstitutionDto)
   institution: CreateInstitutionDto;
 
   @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(10)
   @ValidateNested({ each: true })
   @Type(() => ProvisionSecretaryDto)
   secretarias: ProvisionSecretaryDto[];

@@ -865,8 +865,8 @@ export class AcademicService extends TenantScopedService {
     );
   }
 
-  /** Enrollment writes serialize with account changes and period activation.
-   * The actual student school is authoritative, including for SUPER_ADMIN. */
+  /** Enrollment writes are institutional operations. The actual student
+   * school is authoritative and credentials/periods are rechecked under lock. */
   private async withEnrollmentWrite<T>(
     actor: Actor,
     studentId: number,
@@ -876,7 +876,7 @@ export class AcademicService extends TenantScopedService {
       periodId: number,
     ) => Promise<T>,
   ) {
-    if (!this.isAdminActor(actor))
+    if (actor.role !== UserRole.SECRETARIA)
       throw new ForbiddenException('No autorizado');
     const student = await this.prisma.user.findUnique({
       where: { id: studentId },
@@ -890,10 +890,7 @@ export class AcademicService extends TenantScopedService {
     )
       throw new BadRequestException('Estudiante no encontrado');
     const school = student.institutionId;
-    if (
-      actor.role !== UserRole.SUPER_ADMIN &&
-      school !== this.getActorInstitutionId(actor)
-    )
+    if (school !== this.getActorInstitutionId(actor))
       throw new ForbiddenException(
         'Estudiante fuera del alcance de su institución',
       );
@@ -925,11 +922,10 @@ export class AcademicService extends TenantScopedService {
         const institution = await lockInstitution(tx, school, 'shared');
         if (
           !institution.activa ||
-          (actor.role !== UserRole.SUPER_ADMIN &&
-            !matchesAuthVersion(
-              institution.authVersion,
-              actor.institutionAuthVersion,
-            ))
+          !matchesAuthVersion(
+            institution.authVersion,
+            actor.institutionAuthVersion,
+          )
         )
           throw new UnauthorizedException(
             'La institución cambió; vuelve a iniciar sesión',
@@ -1134,16 +1130,17 @@ export class AcademicService extends TenantScopedService {
   }
 
   async getStudentGroup(actor: Actor, studentId: number) {
-    if (!this.isAdminActor(actor) && actor.userId !== studentId)
+    if (
+      actor.role === UserRole.SUPER_ADMIN ||
+      (actor.role !== UserRole.SECRETARIA && actor.userId !== studentId)
+    )
       throw new ForbiddenException('No autorizado');
     const student = await this.prisma.user.findFirst({
       where: {
         id: studentId,
         role: UserRole.ESTUDIANTE,
         deletedAt: null,
-        ...(actor.role === UserRole.SUPER_ADMIN
-          ? {}
-          : currentSchoolUserScope(actor)),
+        ...currentSchoolUserScope(actor),
       },
       select: { institutionId: true },
     });
@@ -1160,9 +1157,7 @@ export class AcademicService extends TenantScopedService {
           institutionId: school,
           role: UserRole.ESTUDIANTE,
           deletedAt: null,
-          ...(actor.role === UserRole.SUPER_ADMIN
-            ? {}
-            : currentSchoolUserScope(actor)),
+          ...currentSchoolUserScope(actor),
         },
       },
       include: { group: { include: { grade: true } } },
@@ -1343,6 +1338,8 @@ export class AcademicService extends TenantScopedService {
   }
 
   async assignTeacher(actor: Actor, dto: AssignTeacherDto) {
+    if (actor.role !== UserRole.SECRETARIA)
+      throw new ForbiddenException('Operación reservada a Secretaría');
     return this.withAcademicAssignment(
       actor,
       dto.groupId,
@@ -1396,7 +1393,6 @@ export class AcademicService extends TenantScopedService {
   ) {
     if (
       actor.role !== UserRole.SECRETARIA &&
-      actor.role !== UserRole.SUPER_ADMIN &&
       !(actor.role === UserRole.PROFESOR && actor.userId === teacherId)
     )
       throw new ForbiddenException(
@@ -1459,17 +1455,11 @@ export class AcademicService extends TenantScopedService {
     actor: Actor,
     limit?: number,
   ): Promise<TeacherLoadSummaryDto[]> {
-    if (
-      actor.role !== UserRole.SECRETARIA &&
-      actor.role !== UserRole.SUPER_ADMIN
-    )
+    if (actor.role !== UserRole.SECRETARIA)
       throw new ForbiddenException(
         'No autorizado para consultar la carga docente',
       );
-    const school =
-      actor.role === UserRole.SUPER_ADMIN
-        ? undefined
-        : this.getActorInstitutionId(actor);
+    const school = this.getActorInstitutionId(actor);
     if (
       limit !== undefined &&
       (!Number.isInteger(limit) || limit < 1 || limit > 100)
@@ -1489,6 +1479,8 @@ export class AcademicService extends TenantScopedService {
   }
 
   async deleteTeacherAssignment(actor: Actor, id: number) {
+    if (actor.role !== UserRole.SECRETARIA)
+      throw new ForbiddenException('Operación reservada a Secretaría');
     const initial = await this.prisma.teacherAssignment.findFirst({
       where: { id, group: this.scopeToInstitution(actor) },
       select: { groupId: true, subjectId: true, teacherId: true },
@@ -1530,6 +1522,8 @@ export class AcademicService extends TenantScopedService {
 
   // Asignar director de grupo
   async assignGroupDirector(actor: Actor, groupId: number, directorId: number) {
+    if (actor.role !== UserRole.SECRETARIA)
+      throw new ForbiddenException('Operación reservada a Secretaría');
     const group = await this.prisma.group.findFirst({
       where: { id: groupId, ...this.scopeToInstitution(actor) },
     });
@@ -1537,12 +1531,11 @@ export class AcademicService extends TenantScopedService {
 
     const user = await this.prisma.user.findUnique({
       where: { id: directorId },
+      select: { id: true, institutionId: true, role: true, deletedAt: true },
     });
-    if (!user) throw new BadRequestException('Usuario no encontrado');
-    if (
-      actor.role !== UserRole.SUPER_ADMIN &&
-      user.institutionId !== this.getActorInstitutionId(actor)
-    ) {
+    if (!user || user.deletedAt)
+      throw new BadRequestException('Usuario no encontrado');
+    if (user.institutionId !== this.getActorInstitutionId(actor)) {
       throw new ForbiddenException(
         'Usuario fuera del alcance de su institucion',
       );
@@ -1551,7 +1544,6 @@ export class AcademicService extends TenantScopedService {
       throw new BadRequestException('El usuario no es PROFESOR');
 
     // Defensa en profundidad: verificar consistencia tenant director-grupo
-    // Crítico incluso para SUPER_ADMIN: no debe crear relaciones cross-tenant inválidas
     if (user.institutionId !== group.institutionId) {
       throw new ForbiddenException(
         'Inconsistencia detectada: director y grupo deben pertenecer a la misma institución',
@@ -1567,6 +1559,10 @@ export class AcademicService extends TenantScopedService {
 
   // Listar estudiantes de un grupo
   async listGroupStudents(actor: Actor, groupId: number) {
+    if (actor.role !== UserRole.SECRETARIA && actor.role !== UserRole.PROFESOR)
+      throw new ForbiddenException(
+        'No autorizado para consultar estudiantes del grupo',
+      );
     const group = await this.prisma.group.findFirst({
       where: {
         id: groupId,
@@ -1611,7 +1607,7 @@ export class AcademicService extends TenantScopedService {
   // Promotion keeps the existing institutional decision (selected
   // repeaters), but only operates on current enrollment and never changes old periods.
   private async promotionSchool(actor: Actor, dto: PromoteGradeDto) {
-    if (!this.isAdminActor(actor))
+    if (actor.role !== UserRole.SECRETARIA)
       throw new ForbiddenException('No autorizado');
     if (dto.sourceGradeId === dto.targetGradeId)
       throw new BadRequestException(
@@ -2370,7 +2366,7 @@ export class AcademicService extends TenantScopedService {
   // ─── Listado de ofertas de un profesor ─────────────────────────────────────
   //
   // Casos de prueba esperados:
-  // - SUPER_ADMIN consulta docente de su institución → debe pasar
+  // - SUPER_ADMIN no consulta asignaciones individuales del docente
   // - SECRETARIA consulta docente de su institución → debe pasar
   // - PROFESOR consulta sus propias ofertas → debe pasar
   // - ESTUDIANTE intenta consultar cualquier docente → debe lanzar ForbiddenException

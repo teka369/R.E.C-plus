@@ -22,9 +22,18 @@ import { randomBytes } from 'crypto';
 import { AcademicPeriodStatus, Prisma } from '@prisma/client';
 import { lockInstitution } from '../common/institution-lock';
 import { Actor } from '../common/tenant';
-import { lockPlatformAdministrator } from '../auth/platform-admin-lock';
+import {
+  assertGlobalPlatformIdentity,
+  lockPlatformAdministrator,
+} from '../auth/platform-admin-lock';
+import { assertNewPassword } from '../auth/password-policy.util';
 import { DeleteInstitutionDto } from './dto/delete-institution.dto';
 import { provisionPeriodCurriculum } from '../common/academic-period-curriculum';
+import {
+  PaginationQuery,
+  paginateParams,
+  buildPaginatedResult,
+} from '../common/dto/pagination.dto';
 
 // All direct tenant dependents, including archived accounts and configuration.
 const unusedInstitution = {
@@ -59,17 +68,50 @@ export class InstitutionsService {
     updatedAt: true,
   } as const;
 
-  async create(dto: CreateInstitutionDto) {
-    return this.prisma.institution.create({
+  private async createInstitutionRecord(
+    tx: Prisma.TransactionClient,
+    actor: Actor,
+    dto: CreateInstitutionDto,
+  ) {
+    const institution = await tx.institution.create({
       data: {
         nombre: dto.nombre,
         slug: dto.slug,
         codigo: dto.codigo,
         dominio: dto.dominio,
-
         maxUsers: dto.maxUsers ?? 500,
       },
-      select: this.institutionSelect,
+      select: { ...this.institutionSelect, id: true },
+    });
+    await tx.auditLog.create({
+      data: {
+        userId: actor.userId,
+        institutionId: institution.id,
+        action: 'CREATE',
+        tableName: 'Institution',
+        recordId: institution.publicId,
+        newValues: {
+          nombre: institution.nombre,
+          slug: institution.slug,
+          activa: institution.activa,
+          maxUsers: institution.maxUsers,
+        },
+      },
+    });
+    return institution;
+  }
+
+  async create(actor: Actor, dto: CreateInstitutionDto) {
+    return this.prisma.$transaction(async (tx) => {
+      await lockPlatformAdministrator(tx, actor);
+      // Expose only public institution attributes.
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { id: _id, ...institution } = await this.createInstitutionRecord(
+        tx,
+        actor,
+        dto,
+      );
+      return institution;
     });
   }
 
@@ -243,58 +285,71 @@ export class InstitutionsService {
     );
   }
 
-  async provision(dto: ProvisionInstitutionDto) {
-    if (!dto.secretarias || dto.secretarias.length === 0) {
+  async provision(actor: Actor, dto: ProvisionInstitutionDto) {
+    assertGlobalPlatformIdentity(actor);
+    if (
+      !dto.institution ||
+      !Array.isArray(dto.secretarias) ||
+      dto.secretarias.length < 1 ||
+      dto.secretarias.length > 10
+    )
       throw new BadRequestException(
-        'Se requiere al menos una secretaria para provisionar la institución',
+        'Se requieren los datos del colegio y entre 1 y 10 cuentas iniciales de Secretaría',
       );
+    const emails = dto.secretarias.map((sec) => sec.email.trim().toLowerCase());
+    if (new Set(emails).size !== emails.length)
+      throw new BadRequestException(
+        'No repitas el correo de una cuenta de Secretaría',
+      );
+    // Validate and hash outside the database transaction. Bound work per
+    // request and revalidate the platform actor before creating anything.
+    const prepared: Omit<Prisma.UserCreateManyInput, 'institutionId'>[] = [];
+    for (const [i, sec] of dto.secretarias.entries()) {
+      const codigo = createId();
+      assertNewPassword(sec.password, codigo);
+      prepared.push({
+        nombres: sec.nombres,
+        apellidos: sec.apellidos,
+        email: emails[i],
+        codigo,
+        password: await bcrypt.hash(sec.password, 12),
+        role: UserRole.SECRETARIA,
+        mustChangePassword: true,
+      });
     }
 
     return this.prisma.$transaction(async (tx) => {
-      const institution = await tx.institution.create({
-        data: {
-          nombre: dto.institution.nombre,
-          slug: dto.institution.slug,
-          codigo: dto.institution.codigo,
-          dominio: dto.institution.dominio,
-          maxUsers: dto.institution.maxUsers ?? 500,
+      await lockPlatformAdministrator(tx, actor);
+      const institution = await this.createInstitutionRecord(
+        tx,
+        actor,
+        dto.institution,
+      );
+      const secretarias = await tx.user.createManyAndReturn({
+        data: prepared.map((sec) => ({
+          ...sec,
+          institutionId: institution.id,
+        })),
+        select: {
+          publicId: true,
+          nombres: true,
+          apellidos: true,
+          email: true,
+          role: true,
+          institutionId: true,
+          mustChangePassword: true,
         },
       });
-
-      const secretarias = await Promise.all(
-        dto.secretarias.map(async (sec) => {
-          if (!sec.password || sec.password.length < 8) {
-            throw new BadRequestException(
-              'Cada secretaria debe tener una contraseña de al menos 8 caracteres',
-            );
-          }
-
-          const codigo = createId();
-          const hashedPassword = await bcrypt.hash(sec.password, 12);
-
-          return tx.user.create({
-            data: {
-              institutionId: institution.id,
-              nombres: sec.nombres,
-              apellidos: sec.apellidos,
-              email: sec.email.trim().toLowerCase(),
-              password: hashedPassword,
-              codigo,
-              role: UserRole.SECRETARIA,
-            },
-            select: {
-              publicId: true,
-              nombres: true,
-              apellidos: true,
-              email: true,
-              codigo: true,
-              role: true,
-              institutionId: true,
-            },
-          });
-        }),
-      );
-
+      await tx.auditLog.createMany({
+        data: secretarias.map((sec) => ({
+          userId: actor.userId,
+          institutionId: institution.id,
+          action: 'CREATE',
+          tableName: 'User',
+          recordId: sec.publicId,
+          newValues: { role: sec.role, mustChangePassword: true },
+        })),
+      });
       return {
         institution: {
           publicId: institution.publicId,
@@ -306,6 +361,36 @@ export class InstitutionsService {
         secretarias,
       };
     });
+  }
+
+  /** Only the administrative accounts needed to run this school.
+   * Include archived Secretaries explicitly to make secure recovery usable. */
+  async listSecretariesByPublicId(publicId: string, query: PaginationQuery) {
+    const institutionId = await this.resolveInternalId(publicId);
+    const { skip, take, page, limit } = paginateParams(query);
+    const where: Prisma.UserWhereInput = {
+      institutionId,
+      role: UserRole.SECRETARIA,
+      OR: [{ deletedAt: null }, { deletedAt: { not: null } }],
+    };
+    const [data, total] = await Promise.all([
+      this.prisma.user.findMany({
+        where,
+        skip,
+        take,
+        orderBy: { id: 'asc' },
+        select: {
+          publicId: true,
+          nombres: true,
+          apellidos: true,
+          email: true,
+          deletedAt: true,
+          mustChangePassword: true,
+        },
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+    return buildPaginatedResult(data, total, page, limit);
   }
 
   async listPeriodsByPublicId(publicId: string) {

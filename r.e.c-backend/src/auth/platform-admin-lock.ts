@@ -7,13 +7,19 @@ import { matchesAuthVersion } from './institution-auth-version';
 
 /** Only the unscoped platform identity may alter school lifecycle. Recheck
  * under the same user lock used by credential mutation, before the school lock. */
+export function assertGlobalPlatformIdentity(actor: Actor) {
+  if (actor.role !== UserRole.SUPER_ADMIN || actor.institutionId != null)
+    throw new ForbiddenException('Se requiere un administrador de plataforma');
+}
+
 export async function lockPlatformAdministrator(
   tx: Prisma.TransactionClient,
   actor: Actor,
+  relatedUserIds: number[] = [],
 ) {
-  if (actor.role !== UserRole.SUPER_ADMIN || actor.institutionId != null)
-    throw new ForbiddenException('Se requiere un administrador de plataforma');
-  const [user] = await lockUserSecurity(tx, [actor.userId]);
+  assertGlobalPlatformIdentity(actor);
+  const users = await lockUserSecurity(tx, [actor.userId, ...relatedUserIds]);
+  const user = users.find((row) => row.id === actor.userId);
   if (
     !user ||
     user.deletedAt ||
@@ -35,4 +41,5 @@ export async function lockPlatformAdministrator(
     throw new UnauthorizedException(
       'La cuenta o sesión cambió; vuelve a iniciar sesión',
     );
+  return users;
 }
