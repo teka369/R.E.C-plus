@@ -279,9 +279,9 @@ export const performanceApi = {
     return res.data;
   },
 
-  async getStudentAcademic(studentId: number): Promise<StudentAcademicResponse> {
+  async getStudentAcademic(studentId: number, signal?: AbortSignal): Promise<StudentAcademicResponse> {
     const res = await api.get<StudentAcademicResponse>(
-      `/performance/students/${studentId}/academic?v=2`,
+      `/performance/students/${studentId}/academic?v=2`, {signal},
     );
     return res.data;
   },

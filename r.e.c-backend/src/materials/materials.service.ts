@@ -141,12 +141,18 @@ export class MaterialsService extends TenantScopedService {
     return assign;
   }
 
-  private async getActorContext(actor: Actor) {
+  private async getActorContext(
+    actor: Actor,
+    db: Prisma.TransactionClient = this.prisma,
+    allowMissing = false,
+  ) {
     if (actor.role !== UserRole.ESTUDIANTE) return null;
-    const sg = await this.prisma.studentGroup.findFirst({
+    const school = this.getActorInstitutionId(actor);
+    const sg = await db.studentGroup.findFirst({
       where: {
         studentId: actor.userId,
-        ...currentEnrollment(this.getActorInstitutionId(actor)),
+        ...currentEnrollment(school),
+        group: { institutionId: school, grade: { institutionId: school } },
       },
       orderBy: { id: 'desc' },
       select: {
@@ -159,7 +165,7 @@ export class MaterialsService extends TenantScopedService {
             subjects: {
               where: {
                 isActive: true,
-                subject: this.scopeToInstitution(actor),
+                subject: { institutionId: school, deletedAt: null },
               },
               select: { subject: { select: { id: true, nombre: true } } },
             },
@@ -167,11 +173,16 @@ export class MaterialsService extends TenantScopedService {
         },
       },
     });
-    if (!sg) throw new ForbiddenException('Estudiante sin grupo asignado');
+    if (!sg) {
+      if (allowMissing) return null;
+      throw new ForbiddenException('Estudiante sin grupo asignado');
+    }
     const group = sg.group;
     return {
       groupId: group.id,
       gradeId: group.gradeId,
+      groupName: group.nombre,
+      gradeName: group.grade.nombre,
       label: `${group.grade.nombre}-${group.nombre}`,
       subjects: group.subjects.map(({ subject }) => subject),
     };
@@ -179,9 +190,12 @@ export class MaterialsService extends TenantScopedService {
 
   // Maintain exact assignment pairs; independent IN lists form a Cartesian
   // product and expose materials from unassigned combinations of classes.
-  private async assignedPairs(actor: Actor) {
+  private async assignedPairs(
+    actor: Actor,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
     const assignments = await readTeacherCurriculum(
-      this.prisma,
+      db,
       this.getActorInstitutionId(actor),
       actor.userId,
     );
@@ -195,6 +209,109 @@ export class MaterialsService extends TenantScopedService {
       groupId,
       subjectId: { in: subjectIds },
     }));
+  }
+
+  private studentStudyVisibility(
+    ctx: NonNullable<Awaited<ReturnType<MaterialsService['getActorContext']>>>,
+  ): Prisma.StudyMaterialWhereInput {
+    return {
+      OR: [
+        { groupId: ctx.groupId },
+        { visibility: Visibility.GRADE, group: { gradeId: ctx.gradeId } },
+      ],
+    };
+  }
+
+  /** Dashboard uses scoped DB aggregates instead of downloading material
+   * and syllabus content. Student counts match current subjects and the
+   * actual grade-visible material list; temarios are of their own group. */
+  async dashboardSummary(actor: Actor) {
+    if (actor.role !== UserRole.PROFESOR && actor.role !== UserRole.ESTUDIANTE)
+      throw new ForbiddenException('Solo docentes y estudiantes');
+    const school = this.getActorInstitutionId(actor);
+    const empty = {
+      materialsTotal: 0,
+      syllabiTotal: 0,
+      bySubject: [],
+      studentGroup: null,
+    };
+    return this.prisma.$transaction(
+      async (tx) => {
+        const coherent = {
+          group: { institutionId: school, grade: { institutionId: school } },
+          subject: { institutionId: school, deletedAt: null },
+          teacher: { institutionId: school },
+        };
+        let study: Prisma.StudyMaterialWhereInput;
+        let syllabus: Prisma.SyllabusWhereInput;
+        let studentGroup: Awaited<
+          ReturnType<MaterialsService['getActorContext']>
+        > = null;
+        if (actor.role === UserRole.PROFESOR) {
+          const pairs = await this.assignedPairs(actor, tx);
+          if (!pairs.length) return empty;
+          const own = { ...coherent, teacherId: actor.userId, OR: pairs };
+          study = { ...own, deletedAt: null };
+          syllabus = own;
+        } else {
+          const ctx = await this.getActorContext(actor, tx, true);
+          studentGroup = ctx;
+          if (!ctx || !ctx.subjects.length) return { ...empty, studentGroup };
+          const subjectId = { in: ctx.subjects.map((subject) => subject.id) };
+          study = {
+            ...coherent,
+            subjectId,
+            deletedAt: null,
+            AND: [this.studentStudyVisibility(ctx)],
+          };
+          syllabus = { ...coherent, subjectId, groupId: ctx.groupId };
+        }
+        const materials = await tx.studyMaterial.groupBy({
+          by: ['subjectId'],
+          where: study,
+          _count: { _all: true },
+        });
+        const syllabi = await tx.syllabus.groupBy({
+          by: ['subjectId'],
+          where: syllabus,
+          _count: { _all: true },
+        });
+        const counts = new Map<
+          number,
+          { subjectId: number; materials: number; syllabi: number }
+        >();
+        for (const row of materials)
+          counts.set(row.subjectId, {
+            subjectId: row.subjectId,
+            materials: row._count._all,
+            syllabi: 0,
+          });
+        for (const row of syllabi) {
+          const count = counts.get(row.subjectId) ?? {
+            subjectId: row.subjectId,
+            materials: 0,
+            syllabi: 0,
+          };
+          count.syllabi = row._count._all;
+          counts.set(row.subjectId, count);
+        }
+        return {
+          materialsTotal: materials.reduce(
+            (total, row) => total + row._count._all,
+            0,
+          ),
+          syllabiTotal: syllabi.reduce(
+            (total, row) => total + row._count._all,
+            0,
+          ),
+          bySubject: [...counts.values()].sort(
+            (a, b) => a.subjectId - b.subjectId,
+          ),
+          studentGroup,
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   }
 
   // Study Materials
@@ -508,15 +625,7 @@ export class MaterialsService extends TenantScopedService {
       conditions.push({ OR: pairs });
     } else if (actor.role === UserRole.ESTUDIANTE) {
       studentGroup = await this.getActorContext(actor);
-      conditions.push({
-        OR: [
-          { groupId: studentGroup!.groupId },
-          {
-            visibility: Visibility.GRADE,
-            group: { gradeId: studentGroup!.gradeId },
-          },
-        ],
-      });
+      conditions.push(this.studentStudyVisibility(studentGroup!));
     } else if (!this.isAdminActor(actor)) {
       throw new ForbiddenException('No autorizado');
     }

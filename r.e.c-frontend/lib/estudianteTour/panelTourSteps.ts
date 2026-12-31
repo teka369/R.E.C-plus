@@ -39,57 +39,57 @@ export const PANEL_TOUR_STEPS: TourStepDef[] = [
   {
     selector: "#tour-est-metricas",
     popover: {
-      title: "Cuatro indicadores rápidos",
+      title: "Tu resumen académico",
       description:
-        "Materias asignadas y temarios activos, eventos próximos y bloques de horario semanal, solicitudes de recuperación (total y pendientes) y cobertura de plan (materiales o temarios disponibles por materia).",
+        "Ves el promedio y las inasistencias cuando hay registro, materias actuales y recuperaciones pendientes vigentes. Si una consulta falla, no se muestra como cero.",
       side: "bottom",
       align: "center",
     },
     voice:
-      "Estas tarjetas resumen materias y temarios activos, tu agenda y horario, recuperaciones y qué tan cubierto tienes el plan con recursos o temarios.",
+      "Este resumen muestra tu promedio, materias, recuperaciones pendientes vigentes e inasistencias. Si algo no carga, puedes reintentar.",
   },
   {
     selector: "#tour-est-actividad-semanal",
     popover: {
-      title: "Actividad en las últimas semanas",
+      title: "Hoy en el horario",
       description:
-        "Compara semana a semana actualizaciones en tu expediente académico, movimientos en recuperaciones y eventos del grupo. Puedes plegar el bloque tocando la cabecera.",
+        "Muestra hasta cuatro bloques de clase de hoy, en hora de Colombia. Abre Ver horario para consultar toda la semana.",
       side: "top",
       align: "start",
     },
     voice:
-      "Aquí ves las últimas seis semanas: cambios académicos, recuperaciones y eventos. Puedes minimizar el bloque con el título.",
+      "Aquí ves los primeros bloques de clase de hoy. Ver horario abre toda la semana.",
   },
   {
     selector: "#tour-est-progreso-materias",
     popover: {
-      title: "Progreso por materia",
+      title: "Materiales y temarios por materia",
       description:
-        "Cada materia muestra recursos y temarios disponibles, promedio si aplica, barra de progreso según gestión académica y enlaces directos a materiales y temarios filtrados por esa materia.",
+        "En cada materia ves materiales disponibles de grupo o grado, temarios de tu grupo y promedio si existe. Los enlaces abren los listados filtrados por esa materia.",
       side: "top",
       align: "start",
     },
     voice:
-      "Por cada materia ves recursos, temarios, nota o riesgo, barra de progreso y enlaces para abrir materiales o temarios de esa materia.",
+      "Aquí consultas recursos, temarios de tu grupo, nota si existe y enlaces por materia.",
   },
   {
     selector: "#tour-est-radar",
     popover: {
-      title: "Radar académico",
+      title: "Recuperaciones e historial",
       description:
-        "Indicadores visuales: avance medio, cobertura del plan, pendientes en recuperaciones y materias con registro académico. Abajo tienes promedio, materias en riesgo, inasistencias y recuperaciones aprobadas o completadas.",
+        "Consulta tus pendientes vigentes y el historial completo de pendientes, aprobadas, completadas o rechazadas. Si una matrícula o asignación cambió, el caso anterior sigue disponible en el historial.",
       side: "left",
       align: "start",
     },
     voice:
-      "El radar condensa avance, plan, pendientes y registro por materias, más un resumen de promedio, riesgo, inasistencias y recuperaciones logradas.",
+      "Aquí ves tus recuperaciones vigentes y tu historial personal, incluso si la ventana formal cerró. Usa Ver seguimiento para abrirlas.",
   },
   {
     selector: "#tour-est-agenda",
     popover: {
       title: "Próximos eventos",
       description:
-        "Lista los eventos más cercanos de tu grupo. «Ver horario» abre la vista completa con grilla, lista, notas y eventos.",
+        "Consulta hasta cinco eventos próximos de tu grupo en los siguientes 30 días. El horario completo está en el menú lateral.",
       side: "top",
       align: "start",
     },
@@ -101,12 +101,12 @@ export const PANEL_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Acciones recomendadas",
       description:
-        "Atajos a materiales, temarios, gestión académica y recuperaciones: los mismos destinos que en el menú, más a mano desde el panel.",
+        "Abre tus notas o todos los materiales desde estos dos atajos. Los enlaces de cada materia y de recuperaciones están en sus propios bloques.",
       side: "left",
       align: "start",
     },
     voice:
-      "Las acciones recomendadas son atajos al estudio y al seguimiento: materiales, temarios, notas y recuperaciones.",
+      "Desde estos accesos puedes consultar tus notas y todos los materiales.",
   },
   {
     selector: "#nav-estudiante-panel",

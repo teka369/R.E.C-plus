@@ -42,6 +42,13 @@ type AuthenticatedRequest = {
 export class MaterialsController {
   constructor(private readonly materials: MaterialsService) {}
 
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.PROFESOR, UserRole.ESTUDIANTE)
+  @Get('dashboard-summary')
+  dashboardSummary(@Req() req: AuthenticatedRequest) {
+    return this.materials.dashboardSummary(req.user);
+  }
+
   // Study Materials
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)

@@ -816,6 +816,167 @@ describe('Recovery workflow and academic scope', () => {
     ).toBe(404);
   });
 
+  it('P0 dashboard counts exact history and operational queue with bounded preview across grades, retirement and tenants', async () => {
+    const f = await fixture(),
+      foreign = await fixture();
+    const [teacher, student, secretary] = await Promise.all([
+      f.token(f.teacher.email),
+      f.token(f.student.email),
+      f.token(f.secretary.email),
+    ]);
+    const pending = await prisma.recoveryRequest.createManyAndReturn({
+      data: Array.from({ length: 23 }, (_, i) => ({
+        studentId: f.student.id,
+        teacherId: f.teacher.id,
+        groupId: f.group.id,
+        subjectId: f.subject.id,
+        reason: 'Historial sintético',
+        requestedAt: new Date(Date.now() - 1000 * (23 - i)),
+      })),
+      select: { id: true, requestedAt: true },
+    });
+    const second = await prisma.group.create({
+      data: {
+        institutionId: f.institutionId,
+        gradeId: f.group.gradeId,
+        nombre: '10C',
+      },
+    });
+    const secondStudent = await prisma.user.create({
+      data: {
+        institutionId: f.institutionId,
+        nombres: 'Segundo',
+        apellidos: 'Alumno',
+        email: `second.${randomUUID()}@test.edu`,
+        role: 'ESTUDIANTE',
+        password: hash,
+      },
+    });
+    await prisma.groupSubject.create({
+      data: {
+        groupId: second.id,
+        subjectId: f.subject.id,
+        academicPeriodId: f.period.id,
+      },
+    });
+    await prisma.teacherAssignment.create({
+      data: {
+        groupId: second.id,
+        teacherId: f.teacher.id,
+        subjectId: f.subject.id,
+      },
+    });
+    await prisma.studentGroup.create({
+      data: {
+        studentId: secondStudent.id,
+        groupId: second.id,
+        academicPeriodId: f.period.id,
+      },
+    });
+    await prisma.recoveryRequest.createMany({
+      data: Array.from({ length: 4 }, () => ({
+        studentId: secondStudent.id,
+        teacherId: f.teacher.id,
+        groupId: second.id,
+        subjectId: f.subject.id,
+        reason: 'Otro grupo',
+      })),
+    });
+    await f.create(f.teacher.id, f.subject.id, 'COMPLETED');
+    await prisma.recoveryRequest.create({
+      data: {
+        studentId: f.student.id,
+        teacherId: f.teacher.id,
+        groupId: f.group.id,
+        subjectId: f.subject.id,
+        reason: 'Rechazada',
+        status: 'REJECTED',
+      },
+    });
+    await prisma.recoveryRequest.createMany({
+      data: Array.from({ length: 3 }, () => ({
+        studentId: f.student.id,
+        teacherId: f.teacher.id,
+        groupId: f.oldGroup.id,
+        subjectId: f.subject.id,
+        reason: 'Historial no operativo',
+      })),
+    });
+    await f.create(f.otherTeacher.id, f.otherSubject.id);
+    await f.create(f.teacher.id, f.subject.id, 'PENDING', date(0));
+    await f.create(f.teacher.id, foreign.subject.id);
+    await foreign.create();
+    const get = (auth: string) =>
+      request(app.getHttpServer())
+        .get('/recovery/dashboard-summary')
+        .set('Authorization', auth);
+    const t = await get(teacher),
+      s = await get(student);
+    expect([t.status, s.status, (await get(secretary)).status]).toEqual([
+      200, 200, 403,
+    ]);
+    expect(t.body).toMatchObject({
+      history: {
+        total: 32,
+        statusBreakdown: { PENDING: 30, COMPLETED: 1, REJECTED: 1 },
+      },
+      currentPending: 27,
+      historicalPending: 3,
+      window: { academicPeriodId: f.period.id, active: true },
+    });
+    expect(s.body).toMatchObject({
+      history: {
+        total: 29,
+        statusBreakdown: { PENDING: 27, COMPLETED: 1, REJECTED: 1 },
+      },
+      currentPending: 23,
+      historicalPending: 4,
+    });
+    const oldest = pending
+      .sort(
+        (a, b) =>
+          a.requestedAt.getTime() - b.requestedAt.getTime() || a.id - b.id,
+      )
+      .slice(0, 4)
+      .map((r) => r.id);
+    expect(t.body.pendingPreview.map((row: { id: number }) => row.id)).toEqual(
+      oldest,
+    );
+    expect(s.body.pendingPreview).toEqual(
+      t.body.pendingPreview.map((row: { studentName: string | null }) => ({
+        ...row,
+        studentName: null,
+      })),
+    );
+    expect(t.body.pendingPreview[0].studentName).toBe('Estudiante Prueba');
+    expect(s.body.pendingPreview[0].studentName).toBeNull();
+    expect(t.body.pendingPreview[0]).not.toHaveProperty('reason');
+    expect(t.body.pendingPreview[0]).not.toHaveProperty('student');
+    await prisma.recoveryConfig.update({
+      where: { academicPeriodId: f.period.id },
+      data: { startAt: date(-2), endAt: date(-1) },
+    });
+    expect((await get(teacher)).body).toMatchObject({
+      currentPending: 27,
+      window: { active: false },
+    });
+    await prisma.groupSubject.updateMany({
+      where: { groupId: f.group.id, subjectId: f.subject.id },
+      data: { isActive: false },
+    });
+    expect((await get(teacher)).body).toMatchObject({
+      history: { total: 32 },
+      currentPending: 4,
+      historicalPending: 26,
+    });
+    expect((await get(student)).body).toMatchObject({
+      history: { total: 29 },
+      currentPending: 0,
+      historicalPending: 27,
+      pendingPreview: [],
+    });
+  });
+
   it('P0 creates formal requests only from active current enrollment; rejects withdrawn and ended enrollments', async () => {
     const f = await fixture();
     const auth = await f.token(f.student.email);

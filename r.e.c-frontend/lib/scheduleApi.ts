@@ -60,8 +60,8 @@ export type CreateNoteInput = { groupId: number; content: string };
 export type UpdateNoteInput = { content?: string };
 
 export const scheduleApi = {
-  async listEntries(groupId: number): Promise<ScheduleEntry[]> {
-    const res = await api.get<ScheduleEntry[]>(`/schedule/groups/${groupId}/entries`);
+  async listEntries(groupId: number, signal?: AbortSignal): Promise<ScheduleEntry[]> {
+    const res = await api.get<ScheduleEntry[]>(`/schedule/groups/${groupId}/entries`,{signal});
     return res.data;
   },
   async createEntry(payload: CreateEntryInput): Promise<ScheduleEntry> {
@@ -78,8 +78,8 @@ export const scheduleApi = {
     return res.data;
   },
 
-  async listEvents(groupId: number, params?: { startAt?: string; endAt?: string }): Promise<ScheduleEvent[]> {
-    const res = await api.get<ScheduleEvent[]>(`/schedule/groups/${groupId}/events`, { params });
+  async listEvents(groupId: number, params?: { startAt?: string; endAt?: string }, signal?: AbortSignal): Promise<ScheduleEvent[]> {
+    const res = await api.get<ScheduleEvent[]>(`/schedule/groups/${groupId}/events`, { params, signal });
     return res.data;
   },
   async createEvent(payload: CreateEventInput): Promise<ScheduleEvent> {

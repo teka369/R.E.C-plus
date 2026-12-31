@@ -34,31 +34,31 @@ export const PANEL_TOUR_STEPS: TourStepDef[] = [
       align: "start",
     },
     voice:
-      "En la cabecera aparece tu nombre y un resumen de lo que puedes vigilar aquí: cobertura académica, recuperaciones y ritmo de trabajo.",
+      "En la cabecera aparece tu nombre y los totales de asignaciones, publicaciones, horario y recuperaciones vigentes.",
   },
   {
     selector: "#resumen-periodo",
     popover: {
-      title: "Cuatro indicadores clave",
+      title: "Resumen de tus asignaciones y recursos",
       description:
-        "Asignaciones: cuántas materias y grupos tienes. Materiales y temarios: lo que ya publicaste. Recuperaciones: solicitudes de tus estudiantes. Bloques semanales: carga en el horario respecto a eventos próximos.",
+        "Consulta tus asignaciones, el total de materiales y temarios en ellas y los bloques de horario. Si una consulta falla, te lo indicamos para que reintentes.",
       side: "bottom",
       align: "center",
     },
     voice:
-      "Estas cuatro tarjetas resumen tu actividad: cuántas asignaciones tienes, cuántos materiales y temarios has creado, cuántas recuperaciones hay en juego, y cómo se ve tu carga semanal en el horario.",
+      "Aquí están tus asignaciones, publicaciones y bloques de horario. Si no se pueden consultar, usa Reintentar.",
   },
   {
     selector: "#tour-docente-pulso",
     popover: {
       title: "Pulso de hoy",
       description:
-        "Número de solicitudes de recuperación pendientes de respuesta. Es una señal rápida de qué requiere tu atención hoy.",
+        "Solicitudes pendientes que conservan matrícula y asignación vigentes. Los casos anteriores permanecen en el historial; solo puedes operar cuando la ventana formal está abierta.",
       side: "left",
       align: "start",
     },
     voice:
-      "El pulso de hoy te dice cuántas solicitudes de recuperación siguen pendientes de tu respuesta, para que priorices lo urgente.",
+      "Este número cuenta solicitudes pendientes vigentes, no las antiguas sin asignación. Revisa la ventana de recuperación antes de responder.",
   },
   {
     selector: "#btn-nueva-nota",
@@ -75,45 +75,45 @@ export const PANEL_TOUR_STEPS: TourStepDef[] = [
   {
     selector: "#tour-actividad-semanal",
     popover: {
-      title: "Ritmo en las últimas semanas",
+      title: "Hoy en mis materias",
       description:
-        "Compara semana a semana cuánto publicaste (materiales o temarios) y cuánta actividad hubo en recuperaciones. Puedes plegar o desplegar el bloque con la cabecera.",
+        "Revisa hasta cuatro bloques de hoy de tus materias asignadas y los bloques generales de tus grupos, en hora de Colombia. Abre Ver horario para el calendario completo.",
       side: "top",
       align: "start",
     },
     voice:
-      "Este bloque muestra las últimas seis semanas: publicaciones frente a gestión de recuperaciones. Así ves si mantienes ritmo. Puedes minimizarlo tocando el título.",
+      "Aquí están los primeros bloques de hoy en tus materias y los generales de tus grupos. Ver horario abre el calendario completo.",
   },
   {
     selector: "#tabla-grupos",
     popover: {
-      title: "Cobertura por asignación",
+      title: "Asignaciones por grupo y materia",
       description:
-        "Cada fila es una materia en un grupo concreto. Ves cuántos materiales subiste, cuántos temarios hay y si hay un temario activo. La barra resume la cobertura sugerida para esa asignación.",
+        "Cada fila corresponde a una materia y un grupo vigente. Usa Notas o Materiales para ir al módulo correspondiente.",
       side: "top",
       align: "start",
     },
     voice:
-      "Aquí ves cada asignación: grupo, materia, cantidad de materiales y temarios, y si el temario está activo. La barra indica qué tan completa está la preparación de esa asignación.",
+      "En cada asignación ves materia, grado y grupo. Los enlaces te llevan a Notas o Materiales.",
   },
   {
     selector: "#tour-docente-indicadores",
     popover: {
-      title: "Indicadores globales",
+      title: "Recuperaciones: pendientes e historial",
       description:
-        "Cobertura promedio entre asignaciones, tasa de respuesta en recuperaciones, proporción pendiente y una lectura rápida de tu agenda respecto a los bloques programados.",
+        "El historial completo distingue pendientes, aprobadas, completadas y rechazadas. Consulta las cuatro solicitudes vigentes que llevan más tiempo esperando y los casos anteriores que necesitan Secretaría.",
       side: "left",
       align: "start",
     },
     voice:
-      "Los indicadores condensan el panorama: cobertura media, cómo respondes a recuperaciones, pendientes y una lectura rápida de tu agenda.",
+      "Aquí ves el historial completo y las solicitudes vigentes más antiguas. Si cerró la ventana, el historial permanece disponible.",
   },
   {
     selector: "#tour-docente-agenda",
     popover: {
       title: "Próximos eventos",
       description:
-        "Lista los eventos más cercanos de tus grupos. Desde «Ver horarios» abres el calendario completo para crear o revisar sesiones.",
+        "Consulta hasta cinco próximos eventos de los siguientes 30 días de tus grupos. El horario completo está en el menú lateral.",
       side: "top",
       align: "start",
     },
@@ -125,12 +125,12 @@ export const PANEL_TOUR_STEPS: TourStepDef[] = [
     popover: {
       title: "Atajos del día a día",
       description:
-        "Crear material, ir a temarios, gestionar recuperaciones o abrir gestión académica en un solo toque. Son los mismos destinos que tienes en el menú, pero más a mano.",
+        "Crea un material o consulta tus temarios desde estos dos atajos. Para notas usa Registrar notas; para recuperaciones usa Gestionar en su sección.",
       side: "left",
       align: "start",
     },
     voice:
-      "Las acciones rápidas son atajos: crear material, ajustar temarios, recuperaciones o gestión académica, sin buscar en el menú.",
+      "Los dos atajos de aquí son crear material y abrir temarios. Registras notas desde la cabecera y recuperaciones desde su sección.",
   },
   {
     selector: "#nav-docente-panel",

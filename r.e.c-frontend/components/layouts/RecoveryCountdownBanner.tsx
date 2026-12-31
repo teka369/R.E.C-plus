@@ -68,6 +68,18 @@ function clampPos(
   };
 }
 
+/** The guide dock is sticky and owns its measured scroll space. Keep the
+ * floating countdown outside that occupied area in both compact/expanded
+ * modes, including persisted drag positions and viewport changes. */
+function guideSpace():number {
+  if(typeof window==="undefined")return 0;
+  const n=Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--rec-guide-scroll-space"));
+  return Number.isFinite(n)?Math.max(0,n):0;
+}
+function availableHeight():number {
+  return Math.max(0,window.innerHeight-guideSpace());
+}
+
 function defaultBottomRight(w: number, h: number, vw: number, vh: number): BannerPos {
   return clampPos(vw - w - EDGE_PAD, vh - h - EDGE_PAD, w, h, vw, vh);
 }
@@ -185,7 +197,7 @@ export default function RecoveryCountdownBanner() {
     const w = rect.width;
     const h = rect.height;
     const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vh = availableHeight();
     const stored = readStoredPos();
     if (stored) {
       setPosition(clampPos(stored.x, stored.y, w, h, vw, vh));
@@ -207,12 +219,61 @@ export default function RecoveryCountdownBanner() {
       const rect = el.getBoundingClientRect();
       setPosition((prev) => {
         if (!prev) return prev;
-        return clampPos(prev.x, prev.y, rect.width, rect.height, window.innerWidth, window.innerHeight);
+        const next=clampPos(prev.x, prev.y, rect.width, rect.height, window.innerWidth, availableHeight());
+        return next.x===prev.x&&next.y===prev.y?prev:next;
       });
     }
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    // GuideToolbar sets this CSS variable from its ResizeObserver when the
+    // disclosure changes height. A mere window resize won't catch that.
+    let reserved=guideSpace();
+    const observer=new MutationObserver(()=>{
+      const next=guideSpace();
+      if(next!==reserved){reserved=next;onResize();}
+    });
+    observer.observe(document.documentElement,{attributes:true,attributeFilter:["style"]});
+    return () => {window.removeEventListener("resize", onResize);observer.disconnect();};
   }, [visible]);
+
+  // Keyboard focus may be revealed just above the sticky guide. Move
+  // the countdown out of that target's way as well, rather than exchanging
+  // one covering overlay for another. Never move it while operating its
+  // own controls or dragging.
+  useEffect(()=>{
+    if(!visible)return;
+    let frame=0;
+    const reveal=()=>{
+      cancelAnimationFrame(frame);
+      frame=requestAnimationFrame(()=>{
+        const root=rootRef.current;
+        const focused=document.activeElement;
+        if(!root||!(focused instanceof HTMLElement)||root.contains(focused)||dragSessionRef.current)return;
+        const target=focused.getBoundingClientRect();
+        if(target.width===0||target.height===0||target.bottom<=0||target.top>=window.innerHeight)return;
+        const rect=root.getBoundingClientRect();
+        const overlaps=(x:number,y:number)=>x<target.right&&x+rect.width>target.left&&y<target.bottom&&y+rect.height>target.top;
+        if(!overlaps(rect.left,rect.top))return;
+        const options=[
+          {x:rect.left,y:target.top-rect.height-EDGE_PAD},
+          {x:rect.left,y:target.bottom+EDGE_PAD},
+          {x:target.left-rect.width-EDGE_PAD,y:rect.top},
+          {x:target.right+EDGE_PAD,y:rect.top},
+          {x:EDGE_PAD,y:EDGE_PAD},
+        ].map(p=>clampPos(p.x,p.y,rect.width,rect.height,window.innerWidth,availableHeight()));
+        const next=options.find(p=>!overlaps(p.x,p.y));
+        if(next)setPosition(next);
+      });
+    };
+    document.addEventListener("focusin",reveal);
+    window.addEventListener("scroll",reveal,{passive:true});
+    window.addEventListener("resize",reveal);
+    return ()=>{
+      cancelAnimationFrame(frame);
+      document.removeEventListener("focusin",reveal);
+      window.removeEventListener("scroll",reveal);
+      window.removeEventListener("resize",reveal);
+    };
+  },[visible]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -284,7 +345,7 @@ export default function RecoveryCountdownBanner() {
       const nx = session.originX + dx;
       const ny = session.originY + dy;
       setPosition(
-        clampPos(nx, ny, rect.width, rect.height, window.innerWidth, window.innerHeight),
+        clampPos(nx, ny, rect.width, rect.height, window.innerWidth, availableHeight()),
       );
     };
 
@@ -326,7 +387,7 @@ export default function RecoveryCountdownBanner() {
         const nx = session.originX + dx;
         const ny = session.originY + dy;
         setPosition(
-          clampPos(nx, ny, rect.width, rect.height, window.innerWidth, window.innerHeight),
+          clampPos(nx, ny, rect.width, rect.height, window.innerWidth, availableHeight()),
         );
       };
 
@@ -380,8 +441,9 @@ export default function RecoveryCountdownBanner() {
   return (
     <div
       ref={rootRef}
+      data-recovery-countdown
       style={stylePos}
-      className={`select-none shadow-xl shadow-rec-primary/25 transition-all duration-300 ease-out ${cursorClass} ${
+      className={`select-none shadow-xl shadow-rec-primary/25 motion-safe:transition-all motion-safe:duration-300 motion-safe:ease-out ${cursorClass} ${
         expanded ? "w-[280px] rounded-2xl bg-rec-primary-strong text-rec-text-on-media" : "rounded-full bg-rec-primary-strong text-rec-text-on-media hover:bg-rec-primary-strong"
       }`}
       onMouseDown={startDragMouse}
@@ -391,7 +453,7 @@ export default function RecoveryCountdownBanner() {
       {!expanded ? (
         <div className="flex max-w-[min(100vw-2rem,22rem)] items-center gap-2 px-4 py-2.5 text-xs font-medium">
           <span
-            className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-rec-primary"
+            className="h-2 w-2 shrink-0 motion-safe:animate-pulse rounded-full bg-rec-primary"
             aria-hidden
           />
           <span className="min-w-0 leading-snug">

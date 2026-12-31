@@ -169,6 +169,137 @@ describe('Materials integration', () => {
     await app?.close();
   });
 
+  it('P0 dashboard counts all scoped materials and temarios, grade visibility and no enrollment without sending content', async () => {
+    const a = tenantA,
+      b = tenantB;
+    const second = await prisma.group.create({
+      data: {
+        institutionId: a.institution.id,
+        gradeId: a.grade.id,
+        nombre: 'Otro grupo',
+      },
+    });
+    await prisma.groupSubject.create({
+      data: {
+        groupId: second.id,
+        subjectId: a.subject.id,
+        academicPeriodId: a.period.id,
+      },
+    });
+    await prisma.teacherAssignment.create({
+      data: {
+        teacherId: a.profesor.id,
+        groupId: second.id,
+        subjectId: a.subject.id,
+      },
+    });
+    const other = await prisma.user.create({
+      data: {
+        institutionId: a.institution.id,
+        nombres: 'Otro',
+        apellidos: 'Docente',
+        email: `dashboard.other.${Date.now()}@test.edu`,
+        password: HASHED_PASSWORD,
+        role: 'PROFESOR',
+      },
+    });
+    const own = {
+      groupId: a.group.id,
+      subjectId: a.subject.id,
+      teacherId: a.profesor.id,
+      type: 'LINK' as const,
+      title: 'Material sintético',
+      resourceUrl: 'https://example.com/test',
+    };
+    await prisma.studyMaterial.createMany({
+      data: Array.from({ length: 25 }, () => ({ ...own, visibility: 'GROUP' })),
+    });
+    await prisma.studyMaterial.createMany({
+      data: [
+        { ...own, groupId: second.id, visibility: 'GRADE' },
+        { ...own, groupId: second.id, visibility: 'GROUP' },
+        { ...own, teacherId: other.id, visibility: 'GROUP' },
+        { ...own, visibility: 'GROUP', deletedAt: new Date() },
+        {
+          groupId: b.group.id,
+          subjectId: b.subject.id,
+          teacherId: b.profesor.id,
+          title: 'Material ajeno',
+          type: 'LINK',
+          visibility: 'GRADE',
+        },
+      ],
+    });
+    const syllabus = {
+      groupId: a.group.id,
+      subjectId: a.subject.id,
+      teacherId: a.profesor.id,
+      title: 'Temario sintético',
+      content: 'Contenido que no se descarga',
+    };
+    await prisma.syllabus.createMany({
+      data: [
+        ...Array.from({ length: 5 }, () => syllabus),
+        { ...syllabus, groupId: second.id },
+        { ...syllabus, teacherId: other.id },
+        {
+          groupId: b.group.id,
+          subjectId: b.subject.id,
+          teacherId: b.profesor.id,
+          title: 'Ajeno',
+        },
+      ],
+    });
+    const get = (token: string) =>
+      request(app!.getHttpServer())
+        .get('/materials/dashboard-summary')
+        .set('Authorization', 'Bearer ' + token);
+    const teacher = await get(a.profesorToken),
+      student = await get(a.estudianteToken),
+      foreign = await get(b.estudianteToken);
+    expect([teacher.status, student.status, foreign.status]).toEqual([
+      200, 200, 200,
+    ]);
+    expect(teacher.body).toMatchObject({
+      materialsTotal: 27,
+      syllabiTotal: 6,
+      bySubject: [{ subjectId: a.subject.id, materials: 27, syllabi: 6 }],
+      studentGroup: null,
+    });
+    expect(student.body).toMatchObject({
+      materialsTotal: 27,
+      syllabiTotal: 6,
+      bySubject: [{ subjectId: a.subject.id, materials: 27, syllabi: 6 }],
+      studentGroup: { groupId: a.group.id, subjects: [{ id: a.subject.id }] },
+    });
+    expect(foreign.body).toMatchObject({
+      materialsTotal: 1,
+      syllabiTotal: 1,
+      bySubject: [{ subjectId: b.subject.id, materials: 1, syllabi: 1 }],
+    });
+    expect(JSON.stringify(student.body)).not.toContain(
+      'Contenido que no se descarga',
+    );
+    await prisma.groupSubject.updateMany({
+      where: { groupId: second.id, subjectId: a.subject.id },
+      data: { isActive: false },
+    });
+    expect((await get(a.profesorToken)).body).toMatchObject({
+      materialsTotal: 25,
+      syllabiTotal: 5,
+    });
+    await prisma.studentGroup.updateMany({
+      where: { studentId: a.estudiante.id },
+      data: { status: 'WITHDRAWN', endedAt: new Date() },
+    });
+    expect((await get(a.estudianteToken)).body).toEqual({
+      materialsTotal: 0,
+      syllabiTotal: 0,
+      bySubject: [],
+      studentGroup: null,
+    });
+  });
+
   // ─── Syllabus ────────────────────────────────────────────────────────────
 
   describe('Syllabus', () => {

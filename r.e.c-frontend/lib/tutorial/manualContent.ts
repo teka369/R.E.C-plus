@@ -14,9 +14,10 @@ export const DOCENTE_MANUAL: ManualChapter[] = [
       {
         type: "list",
         items: [
-          "Usa **Panel** en el menú para volver siempre al tablero principal.",
+          "Usa **Panel** en el menú para volver siempre al tablero principal. El resumen cuenta tus publicaciones en asignaciones vigentes, sin limitarse a una página.",
+          "El conteo de pendientes vigentes de Recuperaciones no borra el historial de casos anteriores. Si la ventana está cerrada, todavía puedes consultarlo. Un aviso de carga fallida permite reintentar.",
           "La barra **Guía docente** (si la activaste en el panel) muestra el progreso. Pulsa **Repetir** para recorrer la pantalla actual y abre el desplegable para ver las secciones y ajustar la voz.",
-          "Desde el pie del panel tienes atajos a materiales, temarios, gestión académica y recuperaciones.",
+          "Desde el pie del panel tienes atajos a Crear material y Temarios. Usa Registrar notas en la cabecera y Gestionar en Recuperaciones.",
         ],
       },
       {
@@ -392,12 +393,13 @@ export const ESTUDIANTE_MANUAL: ManualChapter[] = [
     blocks: [
       {
         type: "p",
-        text: "Al iniciar sesión llegas al **panel estudiante**: saludo, promedio cuando hay datos, métricas de materias y recuperaciones, actividad reciente, progreso por materia, radar académico, agenda y accesos rápidos.",
+        text: "Al iniciar sesión llegas al **panel estudiante**: saludo, promedio e inasistencias si hay datos, materias actuales, tareas de hoy, materiales y temarios por materia, recuperaciones e historial, agenda próxima y accesos rápidos.",
       },
       {
         type: "list",
         items: [
-          "**Panel** en el menú lateral te devuelve siempre al resumen.",
+          "**Panel** en el menú lateral te devuelve siempre al resumen. Los recursos incluyen materiales visibles de tu grupo o grado y temarios de tu grupo; usa los enlaces por materia.",
+          "En Recuperaciones distingue pendientes vigentes de casos anteriores y consulta el historial completo. Si falla una consulta, usa Reintentar; un dato no disponible no significa cero.",
           "La barra **Guía estudiante** (activable al final del panel) muestra el progreso por sección. Pulsa **Repetir** para explorar la pantalla actual; abre el desplegable para ver las demás guías y ajustar la voz.",
           "Si prefieres más espacio, oculta la barra desde la tarjeta de preferencias al final del panel.",
         ],

@@ -112,7 +112,17 @@ export type UpdateGroupInfoInput = Partial<Omit<GroupInfo, "groupId">>;
 
 export type LeagueGroup = { groupId: number; nombre: string; info: GroupInfo };
 
+export type MaterialsDashboardSummary = {
+  materialsTotal: number;
+  syllabiTotal: number;
+  bySubject: { subjectId: number; materials: number; syllabi: number }[];
+  studentGroup: { groupId: number; gradeId: number; groupName: string; gradeName: string; label: string; subjects: { id: number; nombre: string }[] } | null;
+};
+
 export const materialsApi = {
+  async dashboardSummary(signal?: AbortSignal): Promise<MaterialsDashboardSummary> {
+    return (await api.get<MaterialsDashboardSummary>("/materials/dashboard-summary", {signal})).data;
+  },
   getStudyFileUrl(id: number): string {
     return `${API_BASE_URL}/materials/study/${id}/file`;
   },

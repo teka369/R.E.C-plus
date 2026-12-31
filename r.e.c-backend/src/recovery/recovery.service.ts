@@ -50,6 +50,7 @@ import { hasTeacherCurriculum } from '../common/teacher-curriculum';
 import {
   canReadRecoveryRequest,
   currentRecoveryRequestIds,
+  currentRecoveryPendingPreview,
   recoveryAccessSelect,
   recoveryRequestTenantWhere,
 } from '../common/recovery-request-scope';
@@ -1212,6 +1213,46 @@ export class RecoveryService extends TenantScopedService {
     return { groupId, ...(await this.summarizeRequests(where)) };
   }
 
+  async dashboardSummary(actor: Actor) {
+    if (actor.role !== UserRole.PROFESOR && actor.role !== UserRole.ESTUDIANTE)
+      throw new ForbiddenException('Solo docentes y estudiantes');
+    const school = this.getActorInstitutionId(actor);
+    const own =
+      actor.role === UserRole.PROFESOR
+        ? { teacherId: actor.userId }
+        : { studentId: actor.userId };
+    // Consistent snapshot across historical totals, window and current queue.
+    return this.prisma.$transaction(
+      async (tx) => {
+        const history = await this.summarizeRequests(
+          { ...recoveryRequestTenantWhere(school), ...own },
+          tx,
+        );
+        const window = await activeRecoveryWindow(tx, school);
+        const current = window
+          ? await currentRecoveryPendingPreview(tx, school, actor, window.id)
+          : { currentPending: 0, pendingPreview: [] };
+        return {
+          history,
+          ...current,
+          historicalPending:
+            (history.statusBreakdown.PENDING ?? 0) - current.currentPending,
+          window: {
+            academicPeriodId: window?.id ?? null,
+            active: !!(
+              window?.startAt &&
+              window.endAt &&
+              isRecoveryWindowActive(window.startAt, window.endAt)
+            ),
+            startAt: window?.startAt ?? null,
+            endAt: window?.endAt ?? null,
+          },
+        };
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+
   async statsAssigned(actor: Actor) {
     if (actor.role !== UserRole.PROFESOR)
       throw new ForbiddenException('Solo docentes');
@@ -1221,8 +1262,11 @@ export class RecoveryService extends TenantScopedService {
     });
   }
 
-  private async summarizeRequests(where: Prisma.RecoveryRequestWhereInput) {
-    const byStatus = await this.prisma.recoveryRequest.groupBy({
+  private async summarizeRequests(
+    where: Prisma.RecoveryRequestWhereInput,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
+    const byStatus = await db.recoveryRequest.groupBy({
       by: ['status'],
       where,
       _count: { _all: true },
