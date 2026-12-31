@@ -12,13 +12,13 @@ import { PrismaService } from '../prisma/prisma.service';
 import { UserRole } from '../users/dto/user-role.enum';
 import {
   Prisma,
+  RecoveryActivity,
   RecoveryActivityStatus,
+  RecoveryActivityAttachment,
   RecoveryRequest,
   RecoveryRequestStatus,
 } from '@prisma/client';
-import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import {
   CreateRecoveryActivityDto,
   CreateRecoveryMessageDto,
@@ -37,6 +37,13 @@ import { Actor } from '../common/tenant';
 import { lockAcademicRecoveryActor } from '../common/academic-offering-write';
 import { AuditContextService } from '../common/audit-context.service';
 import { activeRecoveryWindow } from '../common/recovery-window';
+import {
+  discardUnpublishedRecoveryFile,
+  readRecoveryFile,
+  recoveryAttachmentDirectory,
+  stageRecoveryFile,
+  validateRecoveryUpload,
+} from '../common/utils/recovery-files';
 import { RECOVERY_ATTACHMENT_MIME_TYPES } from '../common/utils/recovery-download';
 import { currentEnrollment } from '../common/current-enrollment';
 import { hasTeacherCurriculum } from '../common/teacher-curriculum';
@@ -369,20 +376,98 @@ export class RecoveryService extends TenantScopedService {
       hasTeacherComment: Boolean(r.teacherComment),
       deletedAt: r.deletedAt?.toISOString() ?? null,
     });
+    await this.auditRecoveryRecord(
+      tx,
+      actor,
+      'RecoveryRequest',
+      after.id,
+      action,
+      before ? snapshot(before) : null,
+      snapshot(after),
+    );
+  }
+
+  private async auditRecoveryRecord(
+    tx: Prisma.TransactionClient,
+    actor: Actor,
+    tableName:
+      'RecoveryRequest' | 'RecoveryActivity' | 'RecoveryActivityAttachment',
+    id: number,
+    action: 'CREATE' | 'UPDATE' | 'DELETE',
+    before: Prisma.InputJsonObject | null,
+    after: Prisma.InputJsonObject | null,
+  ) {
     const metadata = this.auditContext.get();
     await tx.auditLog.create({
       data: {
         userId: actor.userId,
         institutionId: this.getActorInstitutionId(actor),
-        tableName: 'RecoveryRequest',
-        recordId: String(after.id),
+        tableName,
+        recordId: String(id),
         action,
-        oldValues: before ? snapshot(before) : Prisma.DbNull,
-        newValues: snapshot(after),
+        oldValues: before ?? Prisma.DbNull,
+        newValues: after ?? Prisma.DbNull,
         ipAddress: metadata?.ipAddress ?? null,
         userAgent: metadata?.userAgent ?? null,
       },
     });
+  }
+
+  private async auditActivity(
+    tx: Prisma.TransactionClient,
+    actor: Actor,
+    before: RecoveryActivity | null,
+    after: RecoveryActivity | null,
+    action: 'CREATE' | 'UPDATE' | 'DELETE',
+  ) {
+    const snapshot = (a: RecoveryActivity): Prisma.InputJsonObject => ({
+      requestId: a.requestId,
+      teacherId: a.teacherId,
+      activityType: a.activityType,
+      status: a.status,
+      score: a.score,
+      startAt: a.startAt?.toISOString() ?? null,
+      dueAt: a.dueAt.toISOString(),
+      hasAttachmentUrl: Boolean(a.attachmentUrl),
+    });
+    const id = after?.id ?? before?.id;
+    if (id === undefined)
+      throw new Error('Missing recovery activity audit identity');
+    await this.auditRecoveryRecord(
+      tx,
+      actor,
+      'RecoveryActivity',
+      id,
+      action,
+      before ? snapshot(before) : null,
+      after ? snapshot(after) : null,
+    );
+  }
+
+  private async auditAttachment(
+    tx: Prisma.TransactionClient,
+    actor: Actor,
+    before: RecoveryActivityAttachment | null,
+    after: RecoveryActivityAttachment,
+  ) {
+    // Do not duplicate user-provided names, content, or server paths in audit.
+    const snapshot = (
+      a: RecoveryActivityAttachment,
+    ): Prisma.InputJsonObject => ({
+      activityId: a.activityId,
+      mimeType: a.mimeType,
+      uploadedById: a.uploadedById,
+      uploadedAt: a.uploadedAt.toISOString(),
+    });
+    await this.auditRecoveryRecord(
+      tx,
+      actor,
+      'RecoveryActivityAttachment',
+      after.id,
+      before ? 'UPDATE' : 'CREATE',
+      before ? snapshot(before) : null,
+      snapshot(after),
+    );
   }
 
   async assertRequestAccess(actor: Actor, requestId: number) {
@@ -393,10 +478,13 @@ export class RecoveryService extends TenantScopedService {
     return `recovery-${tenantId ?? 'global'}-${requestId}`;
   }
 
-  private async getActivityOrThrow(id: number) {
-    const activity = await this.prisma.recoveryActivity.findUnique({
+  private async getActivityOrThrow(
+    id: number,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
+    const activity = await db.recoveryActivity.findUnique({
       where: { id },
-      include: { request: true, teacher: { select: { institutionId: true } } },
+      include: { teacher: { select: { institutionId: true } } },
     });
 
     if (!activity) throw new NotFoundException('Actividad no encontrada');
@@ -416,6 +504,55 @@ export class RecoveryService extends TenantScopedService {
     if (activity.teacher.institutionId !== this.getActorInstitutionId(actor))
       throw new ForbiddenException('Actividad fuera de su institución');
     return request;
+  }
+
+  private assertActivityWriteRole(
+    actor: Actor,
+    teacherId: number,
+    allowSecretary: boolean,
+  ) {
+    if (allowSecretary && actor.role === UserRole.SECRETARIA) return;
+    if (actor.role !== UserRole.PROFESOR || actor.userId !== teacherId)
+      throw new ForbiddenException(
+        'Solo el profesor creador puede modificar la actividad',
+      );
+  }
+
+  private async withActivityWrite<T>(
+    actor: Actor,
+    id: number,
+    allowSecretary: boolean,
+    operation: (
+      tx: Prisma.TransactionClient,
+      activity: Awaited<ReturnType<RecoveryService['getActivityOrThrow']>>,
+      request: Awaited<ReturnType<RecoveryService['getRequestOrThrow']>>,
+    ) => Promise<T>,
+  ) {
+    const candidate = await this.getActivityOrThrow(id);
+    this.assertActivityWriteRole(actor, candidate.teacherId, allowSecretary);
+    await this.ensureActivityAccess(actor, candidate);
+    return this.withRequestWrite(
+      actor,
+      candidate.requestId,
+      async (tx, request) => {
+        const locked = await tx.$queryRaw<{ id: number }[]>`
+        SELECT id FROM "RecoveryActivity" WHERE id=${id} AND "requestId"=${request.id}
+          AND "teacherId"=${candidate.teacherId} FOR NO KEY UPDATE`;
+        if (!locked.length) {
+          await this.getActivityOrThrow(id, tx);
+          throw new ConflictException(
+            'La actividad cambió; actualiza y vuelve a intentar',
+          );
+        }
+        const activity = await this.getActivityOrThrow(id, tx);
+        this.assertActivityWriteRole(actor, activity.teacherId, allowSecretary);
+        if (
+          activity.teacher.institutionId !== this.getActorInstitutionId(actor)
+        )
+          throw new ForbiddenException('Actividad fuera de su institución');
+        return operation(tx, activity, request);
+      },
+    );
   }
 
   async createRequest(actor: Actor, dto: CreateRecoveryRequestDto) {
@@ -740,59 +877,48 @@ export class RecoveryService extends TenantScopedService {
     requestId: number,
     dto: CreateRecoveryActivityDto,
   ) {
-    const activePeriodId = await this.ensureRecoveryPeriodActive(actor);
-
-    const request = await this.ensureRequestAccess(
-      actor,
-      requestId,
-      activePeriodId,
-    );
-
-    if (
-      actor.role !== UserRole.PROFESOR ||
-      request.teacherId !== actor.userId
-    ) {
+    if (actor.role !== UserRole.PROFESOR)
       throw new ForbiddenException(
         'Solo el profesor asignado puede crear actividades',
       );
-    }
-
-    if (request.status === RecoveryRequestStatus.REJECTED) {
-      throw new BadRequestException(
-        'No se pueden agregar actividades a una solicitud rechazada',
-      );
-    }
-
     if (
       dto.startAt &&
       new Date(dto.startAt).getTime() >= new Date(dto.dueAt).getTime()
-    ) {
+    )
       throw new BadRequestException(
         'La fecha de inicio debe ser anterior a la fecha límite',
       );
-    }
-
-    const created = await this.prisma.recoveryActivity.create({
-      data: {
-        requestId,
-        teacherId: actor.userId,
-        title: dto.title,
-        description: dto.description,
-        activityType: dto.activityType,
-        startAt: dto.startAt ? new Date(dto.startAt) : null,
-        dueAt: new Date(dto.dueAt),
-        attachmentUrl: dto.attachmentUrl ?? null,
+    const { created, studentId } = await this.withRequestWrite(
+      actor,
+      requestId,
+      async (tx, request) => {
+        if (request.status === RecoveryRequestStatus.REJECTED)
+          throw new BadRequestException(
+            'No se pueden agregar actividades a una solicitud rechazada',
+          );
+        const created = await tx.recoveryActivity.create({
+          data: {
+            requestId,
+            teacherId: actor.userId,
+            title: dto.title,
+            description: dto.description,
+            activityType: dto.activityType,
+            startAt: dto.startAt ? new Date(dto.startAt) : null,
+            dueAt: new Date(dto.dueAt),
+            attachmentUrl: dto.attachmentUrl ?? null,
+          },
+        });
+        await this.auditActivity(tx, actor, null, created, 'CREATE');
+        return { created, studentId: request.studentId };
       },
-    });
-
+    );
     await this.notify(
-      request.studentId,
+      studentId,
       this.getActorInstitutionId(actor),
       '📝 Nueva actividad de recuperación',
-      `Tu profesor asignó una nueva actividad: "${dto.title ?? 'Actividad'}" para tu recuperación.`,
+      'Tu profesor asignó una nueva actividad. Abre REC para consultarla.',
       'GENERAL',
     );
-
     return created;
   }
 
@@ -801,53 +927,43 @@ export class RecoveryService extends TenantScopedService {
     id: number,
     dto: UpdateRecoveryActivityDto,
   ) {
-    const activePeriodId = await this.ensureRecoveryPeriodActive(actor);
-
-    const activity = await this.getActivityOrThrow(id);
-    if (
-      actor.role !== UserRole.PROFESOR ||
-      activity.teacherId !== actor.userId
-    ) {
-      throw new ForbiddenException(
-        'Solo el profesor creador puede editar la actividad',
-      );
-    }
-
-    await this.ensureActivityAccess(actor, activity, activePeriodId);
-    if (
-      dto.dueAt &&
-      activity.startAt &&
-      new Date(dto.dueAt).getTime() <= activity.startAt.getTime()
-    ) {
-      throw new BadRequestException(
-        'La fecha límite debe ser posterior a la fecha de inicio',
-      );
-    }
-
-    if (dto.status === RecoveryActivityStatus.EVALUATED && dto.score == null) {
+    if (dto.status === RecoveryActivityStatus.EVALUATED && dto.score == null)
       throw new BadRequestException(
         'Para evaluar la actividad debes enviar score',
       );
-    }
-
-    const updated = await this.prisma.recoveryActivity.update({
-      where: { id },
-      data: {
-        status: dto.status,
-        score: dto.score,
-        dueAt: dto.dueAt ? new Date(dto.dueAt) : undefined,
-        attachmentUrl: dto.attachmentUrl,
+    const { updated, studentId } = await this.withActivityWrite(
+      actor,
+      id,
+      false,
+      async (tx, activity, request) => {
+        if (
+          dto.dueAt &&
+          activity.startAt &&
+          new Date(dto.dueAt).getTime() <= activity.startAt.getTime()
+        )
+          throw new BadRequestException(
+            'La fecha límite debe ser posterior a la fecha de inicio',
+          );
+        const updated = await tx.recoveryActivity.update({
+          where: { id },
+          data: {
+            status: dto.status,
+            score: dto.score,
+            dueAt: dto.dueAt ? new Date(dto.dueAt) : undefined,
+            attachmentUrl: dto.attachmentUrl,
+          },
+        });
+        await this.auditActivity(tx, actor, activity, updated, 'UPDATE');
+        return { updated, studentId: request.studentId };
       },
-    });
-
+    );
     await this.notify(
-      activity.request.studentId,
+      studentId,
       this.getActorInstitutionId(actor),
       '📝 Actividad actualizada',
-      `La actividad de tu recuperación fue actualizada por tu profesor.`,
+      'La actividad de tu recuperación fue actualizada por tu profesor.',
       'GENERAL',
     );
-
     return updated;
   }
 
@@ -887,37 +1003,23 @@ export class RecoveryService extends TenantScopedService {
   }
 
   async deleteActivity(actor: Actor, id: number) {
-    const activePeriodId = await this.ensureRecoveryPeriodActive(actor);
-
-    const activity = await this.getActivityOrThrow(id);
-    const request = await this.ensureActivityAccess(
+    const studentId = await this.withActivityWrite(
       actor,
-      activity,
-      activePeriodId,
+      id,
+      true,
+      async (tx, activity, request) => {
+        await tx.recoveryActivity.delete({ where: { id } });
+        await this.auditActivity(tx, actor, activity, null, 'DELETE');
+        return request.studentId;
+      },
     );
-
-    if (
-      actor.role !== UserRole.SECRETARIA &&
-      !(
-        actor.role === UserRole.PROFESOR &&
-        activity.teacherId === actor.userId &&
-        request.teacherId === actor.userId
-      )
-    ) {
-      throw new ForbiddenException(
-        'No autorizado para eliminar esta actividad',
-      );
-    }
-
     await this.notify(
-      request.studentId,
+      studentId,
       this.getActorInstitutionId(actor),
       '🗑️ Actividad eliminada',
-      `Una actividad de tu recuperación fue eliminada por tu profesor.`,
+      'Una actividad de tu recuperación fue eliminada.',
       'GENERAL',
     );
-
-    await this.prisma.recoveryActivity.delete({ where: { id } });
     return { id, deleted: true };
   }
 
@@ -931,60 +1033,57 @@ export class RecoveryService extends TenantScopedService {
     mimeType: string;
     uploadedAt: string;
   }> {
+    const input = validateRecoveryUpload(file, (mime) =>
+      RECOVERY_ATTACHMENT_MIME_TYPES.has(mime),
+    );
+    // Preflight avoids staging files for obviously unauthorized requests.
+    const candidate = await this.getActivityOrThrow(activityId);
+    this.assertActivityWriteRole(actor, candidate.teacherId, false);
     const activePeriodId = await this.ensureRecoveryPeriodActive(actor);
-
-    if (!file?.buffer || !file.originalname || !file.mimetype) {
-      throw new BadRequestException('Archivo inválido');
-    }
-
-    if (!RECOVERY_ATTACHMENT_MIME_TYPES.has(file.mimetype)) {
-      throw new BadRequestException('Tipo de archivo no permitido');
-    }
-
-    if (file.buffer.length > 10 * 1024 * 1024) {
-      throw new BadRequestException('El archivo supera el límite de 10MB');
-    }
-
-    const activity = await this.getActivityOrThrow(activityId);
-    if (
-      actor.role !== UserRole.PROFESOR ||
-      activity.teacherId !== actor.userId
-    ) {
-      throw new ForbiddenException(
-        'Solo el profesor creador puede adjuntar archivos',
+    await this.ensureActivityAccess(actor, candidate, activePeriodId);
+    const staged = await stageRecoveryFile(
+      this.uploadsRoot,
+      recoveryAttachmentDirectory(activityId),
+      input,
+    );
+    const saved = await this.withActivityWrite(
+      actor,
+      activityId,
+      false,
+      async (tx, activity, request) => {
+        if (
+          activity.requestId !== candidate.requestId ||
+          request.id !== candidate.requestId
+        )
+          throw new ConflictException('La actividad cambió durante la subida');
+        const previous = await tx.recoveryActivityAttachment.findUnique({
+          where: { activityId },
+        });
+        const data = {
+          originalName: input.originalName,
+          mimeType: input.mimeType,
+          filePath: staged.filePath,
+          uploadedById: actor.userId,
+        };
+        const result = await tx.recoveryActivityAttachment.upsert({
+          where: { activityId },
+          create: { activityId, ...data },
+          update: { ...data, uploadedAt: new Date() },
+        });
+        await this.auditAttachment(tx, actor, previous, result);
+        return result;
+      },
+    ).catch(async (error) => {
+      await discardUnpublishedRecoveryFile(staged, async (filePath) =>
+        Boolean(
+          await this.prisma.recoveryActivityAttachment.findFirst({
+            where: { filePath },
+            select: { id: true },
+          }),
+        ),
       );
-    }
-
-    await this.ensureActivityAccess(actor, activity, activePeriodId);
-
-    const ext = path.extname(file.originalname) || '';
-    const safeName = `${randomUUID()}${ext}`;
-    const relDir = `attachments/activity-${activityId}`;
-    const absDir = path.join(this.uploadsRoot, relDir);
-    await fs.mkdir(absDir, { recursive: true });
-
-    const filePath = path.join(absDir, safeName);
-    await fs.writeFile(filePath, file.buffer);
-    const dbPath = path.join(relDir, safeName);
-
-    const saved = await this.prisma.recoveryActivityAttachment.upsert({
-      where: { activityId },
-      create: {
-        activityId,
-        originalName: file.originalname,
-        mimeType: file.mimetype,
-        filePath: dbPath,
-        uploadedById: actor.userId,
-      },
-      update: {
-        originalName: file.originalname,
-        mimeType: file.mimetype,
-        filePath: dbPath,
-        uploadedById: actor.userId,
-        uploadedAt: new Date(),
-      },
+      throw error;
     });
-
     return {
       activityId: saved.activityId,
       originalName: saved.originalName,
@@ -1015,9 +1114,12 @@ export class RecoveryService extends TenantScopedService {
       throw new NotFoundException('La actividad no tiene archivo adjunto');
     }
 
-    const absPath = path.join(this.uploadsRoot, attachment.filePath);
     try {
-      const fileContent = await fs.readFile(absPath);
+      const fileContent = await readRecoveryFile(
+        this.uploadsRoot,
+        attachment.filePath,
+        [recoveryAttachmentDirectory(activityId)],
+      );
       return {
         activityId: attachment.activityId,
         originalName: attachment.originalName,
@@ -1026,7 +1128,9 @@ export class RecoveryService extends TenantScopedService {
         uploadedAt: attachment.uploadedAt,
       };
     } catch {
-      this.logger.error(`Archivo adjunto no encontrado en disco: ${absPath}`);
+      this.logger.warn(
+        `Archivo adjunto no accesible para actividad ${activityId}`,
+      );
       throw new NotFoundException(
         'El archivo adjunto no se encuentra en el servidor',
       );

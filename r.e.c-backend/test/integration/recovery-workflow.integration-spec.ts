@@ -4,6 +4,8 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import * as bcrypt from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import * as path from 'node:path';
 import { Prisma } from '@prisma/client';
 import { lockInstitution } from '../../src/common/institution-lock';
 import { lockUserSecurity } from '../../src/auth/user-security-lock';
@@ -349,6 +351,393 @@ describe('Recovery workflow and academic scope', () => {
         where: { studentId: f.student.id },
       }),
     ).toBe(0);
+  });
+
+  async function activityFor(
+    f: Awaited<ReturnType<typeof fixture>>,
+    requestId: number,
+  ) {
+    return prisma.recoveryActivity.create({
+      data: {
+        requestId,
+        teacherId: f.teacher.id,
+        title: 'Taller de prueba',
+        description: 'Actividad sintética',
+        dueAt: date(2),
+      },
+    });
+  }
+
+  it('P0 child race create waits for request rejection, leaving no child or notification', async () => {
+    const f = await fixture();
+    const parent = await f.create();
+    const auth = await f.token(f.teacher.email);
+    const response = await race(
+      async (tx) => {
+        await tx.recoveryRequest.update({
+          where: { id: parent.id },
+          data: { status: 'REJECTED' },
+        });
+      },
+      () =>
+        request(app.getHttpServer())
+          .post(`/recovery/requests/${parent.id}/activities`)
+          .set('Authorization', auth)
+          .send({
+            title: 'Taller de refuerzo',
+            description: 'Actividad sintética',
+            activityType: 'HOMEWORK',
+            dueAt: date(2).toISOString(),
+          }),
+    );
+    expect(response.status).toBe(400);
+    expect(
+      await prisma.recoveryActivity.count({ where: { requestId: parent.id } }),
+    ).toBe(0);
+    expect(
+      await prisma.notification.count({ where: { userId: f.student.id } }),
+    ).toBe(0);
+  });
+
+  it('P0 child race edit waits for concurrent parent cancellation', async () => {
+    const f = await fixture();
+    const parent = await f.create();
+    const a = await activityFor(f, parent.id);
+    const auth = await f.token(f.teacher.email);
+    const response = await race(
+      async (tx) => {
+        await tx.recoveryRequest.update({
+          where: { id: parent.id },
+          data: { deletedAt: date(0) },
+        });
+      },
+      () =>
+        request(app.getHttpServer())
+          .patch(`/recovery/activities/${a.id}`)
+          .set('Authorization', auth)
+          .send({ status: 'EVALUATED', score: 4.5 }),
+    );
+    expect(response.status).toBe(404);
+    expect(
+      await prisma.recoveryActivity.findUnique({ where: { id: a.id } }),
+    ).toMatchObject({ status: 'PENDING', score: null });
+    expect(
+      await prisma.notification.count({ where: { userId: f.student.id } }),
+    ).toBe(0);
+  });
+
+  it('P0 child race deletion waits for curriculum withdrawal, preserving activity', async () => {
+    const f = await fixture();
+    const parent = await f.create();
+    const a = await activityFor(f, parent.id);
+    const auth = await f.token(f.teacher.email);
+    const response = await race(
+      async (tx) => {
+        await lockInstitution(tx, f.institutionId);
+        await tx.groupSubject.updateMany({
+          where: { groupId: f.group.id, subjectId: f.subject.id },
+          data: { isActive: false },
+        });
+      },
+      () =>
+        request(app.getHttpServer())
+          .delete(`/recovery/activities/${a.id}`)
+          .set('Authorization', auth),
+    );
+    expect(response.status).toBe(403);
+    expect(
+      await prisma.recoveryActivity.findUnique({ where: { id: a.id } }),
+    ).not.toBeNull();
+    expect(
+      await prisma.notification.count({ where: { userId: f.student.id } }),
+    ).toBe(0);
+  });
+
+  it('P0 child race replacement after window closure preserves previous file and removes unpublished candidate', async () => {
+    const f = await fixture();
+    const parent = await f.create();
+    const a = await activityFor(f, parent.id);
+    const [auth, student] = await Promise.all([
+      f.token(f.teacher.email),
+      f.token(f.student.email),
+    ]);
+    const upload = (content: string) =>
+      request(app.getHttpServer())
+        .post(`/recovery/activities/${a.id}/attachment`)
+        .set('Authorization', auth)
+        .attach('archivo', Buffer.from(content), {
+          filename: 'taller.txt',
+          contentType: 'text/plain',
+        });
+    expect((await upload('Versión vigente')).status).toBe(201);
+    const saved = await prisma.recoveryActivityAttachment.findUniqueOrThrow({
+      where: { activityId: a.id },
+    });
+    const dir = path.join(
+      process.cwd(),
+      'uploads',
+      'recovery',
+      'attachments',
+      `activity-${a.id}`,
+    );
+    const before = (await fs.readdir(dir)).sort();
+    const response = await race(
+      async (tx) => {
+        await lockInstitution(tx, f.institutionId);
+        await tx.recoveryConfig.update({
+          where: { academicPeriodId: f.period.id },
+          data: { startAt: date(-2), endAt: date(-1) },
+        });
+      },
+      () => upload('Versión no autorizada'),
+    );
+    expect(response.status).toBe(400);
+    expect(
+      await prisma.recoveryActivityAttachment.findUnique({
+        where: { activityId: a.id },
+      }),
+    ).toEqual(saved);
+    expect((await fs.readdir(dir)).sort()).toEqual(before);
+    const download = await request(app.getHttpServer())
+      .get(`/recovery/activities/${a.id}/attachment`)
+      .set('Authorization', student);
+    expect(download.status).toBe(200);
+    expect(download.text).toBe('Versión vigente');
+  });
+
+  it('P0 child files reject spoofed format without publishing a reference', async () => {
+    const f = await fixture();
+    const a = await activityFor(f, (await f.create()).id);
+    const auth = await f.token(f.teacher.email);
+    const fake = await request(app.getHttpServer())
+      .post(`/recovery/activities/${a.id}/attachment`)
+      .set('Authorization', auth)
+      .attach('archivo', Buffer.from('<html>no es PDF</html>'), {
+        filename: 'fake.pdf',
+        contentType: 'application/pdf',
+      });
+    expect(fake.status).toBe(400);
+    expect(
+      await prisma.recoveryActivityAttachment.count({
+        where: { activityId: a.id },
+      }),
+    ).toBe(0);
+  });
+
+  it('P0 child files reject corrupt file pointers without leaking another activity', async () => {
+    const f = await fixture(),
+      other = await fixture();
+    const a = await activityFor(f, (await f.create()).id);
+    const b = await activityFor(other, (await other.create()).id);
+    const [auth, student, otherAuth] = await Promise.all([
+      f.token(f.teacher.email),
+      f.token(f.student.email),
+      other.token(other.teacher.email),
+    ]);
+    const upload = (
+      id: number,
+      token: string,
+      file: Buffer,
+      mimeType: string,
+      name: string,
+    ) =>
+      request(app.getHttpServer())
+        .post(`/recovery/activities/${id}/attachment`)
+        .set('Authorization', token)
+        .attach('archivo', file, { filename: name, contentType: mimeType });
+    expect(
+      (
+        await upload(
+          a.id,
+          auth,
+          Buffer.from('Archivo propio'),
+          'text/plain',
+          'propio.txt',
+        )
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await upload(
+          b.id,
+          otherAuth,
+          Buffer.from('Archivo de otro colegio'),
+          'text/plain',
+          'ajeno.txt',
+        )
+      ).status,
+    ).toBe(201);
+    const own = await prisma.recoveryActivityAttachment.findUniqueOrThrow({
+      where: { activityId: a.id },
+    });
+    const foreign = await prisma.recoveryActivityAttachment.findUniqueOrThrow({
+      where: { activityId: b.id },
+    });
+    const download = () =>
+      request(app.getHttpServer())
+        .get(`/recovery/activities/${a.id}/attachment`)
+        .set('Authorization', student);
+    await prisma.recoveryActivityAttachment.update({
+      where: { id: own.id },
+      data: { filePath: foreign.filePath },
+    });
+    expect((await download()).status).toBe(404);
+    await prisma.recoveryActivityAttachment.update({
+      where: { id: own.id },
+      data: {
+        filePath: 'attachments/activity-' + a.id + '/../../' + foreign.filePath,
+      },
+    });
+    expect((await download()).status).toBe(404);
+    const root = path.join(process.cwd(), 'uploads', 'recovery');
+    const alias = path.join(
+      'attachments',
+      `activity-${a.id}`,
+      `link-${randomUUID()}.txt`,
+    );
+    await fs.symlink(path.join(root, foreign.filePath), path.join(root, alias));
+    try {
+      await prisma.recoveryActivityAttachment.update({
+        where: { id: own.id },
+        data: { filePath: alias },
+      });
+      expect((await download()).status).toBe(404);
+    } finally {
+      await fs.unlink(path.join(root, alias));
+      await prisma.recoveryActivityAttachment.update({
+        where: { id: own.id },
+        data: { filePath: own.filePath },
+      });
+    }
+    expect((await download()).text).toBe('Archivo propio');
+  });
+
+  it('P0 child failed publication audit rolls back DB reference and cleans only candidate bytes', async () => {
+    const f = await fixture();
+    const parent = await f.create();
+    const a = await activityFor(f, parent.id);
+    const auth = await f.token(f.teacher.email);
+    const upload = (content: string) =>
+      request(app.getHttpServer())
+        .post(`/recovery/activities/${a.id}/attachment`)
+        .set('Authorization', auth)
+        .attach('archivo', Buffer.from(content), {
+          filename: 'taller.txt',
+          contentType: 'text/plain',
+        });
+    expect((await upload('Vigente')).status).toBe(201);
+    const old = await prisma.recoveryActivityAttachment.findUniqueOrThrow({
+      where: { activityId: a.id },
+    });
+    const dir = path.join(
+      process.cwd(),
+      'uploads',
+      'recovery',
+      'attachments',
+      `activity-${a.id}`,
+    );
+    const before = (await fs.readdir(dir)).sort();
+    await prisma.$executeRaw`CREATE FUNCTION rec34_fail_attachment_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW."tableName"='RecoveryActivityAttachment' THEN RAISE EXCEPTION 'synthetic attachment audit failure'; END IF; RETURN NEW; END $$`;
+    await prisma.$executeRaw`CREATE TRIGGER rec34_fail_attachment_audit BEFORE INSERT ON "AuditLog" FOR EACH ROW EXECUTE FUNCTION rec34_fail_attachment_audit()`;
+    try {
+      expect((await upload('No publicado')).status).toBe(500);
+      expect(
+        await prisma.recoveryActivityAttachment.findUnique({
+          where: { activityId: a.id },
+        }),
+      ).toEqual(old);
+      expect((await fs.readdir(dir)).sort()).toEqual(before);
+    } finally {
+      await prisma.$executeRaw`DROP TRIGGER rec34_fail_attachment_audit ON "AuditLog"`;
+      await prisma.$executeRaw`DROP FUNCTION rec34_fail_attachment_audit()`;
+    }
+    expect((await upload('Nueva versión')).status).toBe(201);
+    const current = await prisma.recoveryActivityAttachment.findUniqueOrThrow({
+      where: { activityId: a.id },
+    });
+    expect(current.filePath).not.toBe(old.filePath);
+    expect(
+      await fs.readFile(
+        path.join(process.cwd(), 'uploads', 'recovery', old.filePath),
+        'utf8',
+      ),
+    ).toBe('Vigente');
+    const logs = await prisma.auditLog.findMany({
+      where: {
+        tableName: 'RecoveryActivityAttachment',
+        recordId: String(current.id),
+      },
+      orderBy: { id: 'asc' },
+    });
+    expect(logs.map((log) => log.action)).toEqual(['CREATE', 'UPDATE']);
+    expect(JSON.stringify(logs)).not.toContain('taller.txt');
+  });
+
+  it('P0 child schedule files scope new uploads to period and preserve unambiguous legacy download', async () => {
+    const a = await fixture(),
+      b = await fixture();
+    const [authA, authB] = await Promise.all([
+      a.token(a.secretary.email),
+      b.token(b.secretary.email),
+    ]);
+    const upload = (auth: string, body: Buffer) =>
+      request(app.getHttpServer())
+        .post('/recovery/schedule')
+        .set('Authorization', auth)
+        .attach('horario', body, {
+          filename: 'horario.pdf',
+          contentType: 'application/pdf',
+        });
+    const get = (auth: string) =>
+      request(app.getHttpServer())
+        .get('/recovery/schedule')
+        .set('Authorization', auth);
+    expect((await upload(authA, Buffer.from('<html>fake</html>'))).status).toBe(
+      400,
+    );
+    expect((await upload(authA, Buffer.from('%PDF-1.7 A'))).status).toBe(201);
+    expect((await upload(authB, Buffer.from('%PDF-1.7 B'))).status).toBe(201);
+    const own = await prisma.recoverySchedule.findUniqueOrThrow({
+      where: { academicPeriodId: a.period.id },
+    });
+    const foreign = await prisma.recoverySchedule.findUniqueOrThrow({
+      where: { academicPeriodId: b.period.id },
+    });
+    expect(own.filePath).toContain(`schedules/period-${a.period.id}/`);
+    expect(foreign.filePath).toContain(`schedules/period-${b.period.id}/`);
+    await prisma.recoverySchedule.update({
+      where: { id: own.id },
+      data: { filePath: foreign.filePath },
+    });
+    expect((await get(authA)).status).toBe(404);
+    const legacy = 'schedules/' + randomUUID() + '.pdf';
+    const root = path.join(process.cwd(), 'uploads', 'recovery');
+    const bytes = Buffer.from('%PDF-1.7 legado');
+    await fs.writeFile(path.join(root, legacy), bytes);
+    try {
+      await prisma.recoverySchedule.update({
+        where: { id: own.id },
+        data: { filePath: legacy },
+      });
+      expect((await get(authA)).body).toEqual(bytes);
+      await prisma.recoverySchedule.update({
+        where: { id: foreign.id },
+        data: { filePath: legacy },
+      });
+      expect((await get(authA)).status).toBe(404);
+      expect((await get(authB)).status).toBe(404);
+    } finally {
+      await prisma.recoverySchedule.update({
+        where: { id: own.id },
+        data: { filePath: own.filePath },
+      });
+      await prisma.recoverySchedule.update({
+        where: { id: foreign.id },
+        data: { filePath: foreign.filePath },
+      });
+      await fs.unlink(path.join(root, legacy));
+    }
   });
 
   it('P0 lifecycle writes commit one audit per mutation and preserve child history on soft deletion', async () => {

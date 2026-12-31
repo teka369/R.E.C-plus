@@ -1,24 +1,26 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { RecoverySettingsService } from '../../../src/recovery-settings/recovery-settings.service';
 import { UserRole } from '../../../src/users/dto/user-role.enum';
+import {
+  stageRecoveryFile,
+  readRecoveryFile,
+  discardUnpublishedRecoveryFile,
+} from '../../../src/common/utils/recovery-files';
 import { Actor } from '../../../src/common/tenant';
 
-jest.mock('node:fs', () => {
-  const actual = jest.requireActual('node:fs');
+jest.mock('../../../src/common/utils/recovery-files', () => {
+  const actual = jest.requireActual<
+    typeof import('../../../src/common/utils/recovery-files')
+  >('../../../src/common/utils/recovery-files');
   return {
     ...actual,
-    promises: {
-      mkdir: jest.fn().mockResolvedValue(undefined),
-      writeFile: jest.fn().mockResolvedValue(undefined),
-      readFile: jest.fn().mockResolvedValue(Buffer.from('schedule-data')),
-      unlink: jest.fn().mockResolvedValue(undefined),
-    },
+    stageRecoveryFile: jest.fn().mockResolvedValue({
+      filePath: 'schedules/period-1/test.pdf',
+      diskPath: '/local/test.pdf',
+    }),
+    readRecoveryFile: jest.fn().mockResolvedValue(Buffer.from('schedule-data')),
+    discardUnpublishedRecoveryFile: jest.fn().mockResolvedValue(undefined),
   };
-});
-
-jest.mock('node:crypto', () => {
-  const actual = jest.requireActual('node:crypto');
-  return { ...actual, randomUUID: () => 'test-uuid' };
 });
 
 describe('RecoverySettingsService (unit)', () => {
@@ -52,6 +54,14 @@ describe('RecoverySettingsService (unit)', () => {
 
   beforeEach(() => {
     jest.resetAllMocks();
+    jest.mocked(stageRecoveryFile).mockResolvedValue({
+      filePath: 'schedules/period-1/test.pdf',
+      diskPath: '/local/test.pdf',
+    });
+    jest
+      .mocked(readRecoveryFile)
+      .mockResolvedValue(Buffer.from('schedule-data'));
+    jest.mocked(discardUnpublishedRecoveryFile).mockResolvedValue(undefined);
     prisma.$transaction.mockImplementation(
       async (work: (tx: typeof prisma) => Promise<unknown>) => {
         prisma.$queryRaw
@@ -226,7 +236,7 @@ describe('RecoverySettingsService (unit)', () => {
       const result = await service.uploadSchedule(secretaria, {
         originalname: 'horario.pdf',
         mimetype: 'application/pdf',
-        buffer: Buffer.alloc(1024),
+        buffer: Buffer.from('%PDF-1.7 horario'),
       });
 
       expect(result.originalName).toBe('horario.pdf');
@@ -245,7 +255,7 @@ describe('RecoverySettingsService (unit)', () => {
       const result = await service.uploadSchedule(secretaria, {
         originalname: 'nuevo.pdf',
         mimetype: 'application/pdf',
-        buffer: Buffer.alloc(500),
+        buffer: Buffer.from('%PDF-1.7 nuevo'),
       });
 
       expect(result.originalName).toBe('nuevo.pdf');
