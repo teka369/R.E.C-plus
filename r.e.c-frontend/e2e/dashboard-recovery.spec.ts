@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext } from '@playwright/test';
 import { loadE2eFixture } from './fixtures/load-fixture';
+import { disposeUsedAcademicGroup } from './fixtures/dispose-academic-group';
 import { dismissWelcomeIfPresent } from './fixtures/dismiss-welcome';
 
 async function login(
@@ -304,7 +305,7 @@ test('P0 dashboard counts full recovery and material history without downloading
         `/api/rec/academic/group-subjects/${secondCurriculum}`,
       );
     if (secondGroup)
-      await staff.request.delete(`/api/rec/academic/groups/${secondGroup}`);
+      await disposeUsedAcademicGroup(staff.request, secondGroup, 'Grupo panel ciclo 35');
     await staff.request.post('/api/rec/recovery/config', {
       data: {
         startAt:

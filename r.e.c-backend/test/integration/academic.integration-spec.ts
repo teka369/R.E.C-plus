@@ -5,6 +5,7 @@ import { App } from 'supertest/types';
 import { AppModule } from '../../src/app.module';
 import { prismaTestClient as prisma } from '../helpers/prisma-test-client';
 import * as bcrypt from 'bcryptjs';
+import { seedCatalogDependencies } from '../helpers/academic-catalog-fixture';
 
 const TEST_PASSWORD = 'Test1234!';
 const HASHED_PASSWORD = bcrypt.hashSync(TEST_PASSWORD, 10);
@@ -103,6 +104,548 @@ describe('Academic integration', () => {
 
   afterAll(async () => {
     await app?.close();
+  });
+
+  describe('P0 academic catalog deletion preserves history', () => {
+    it('preserves enrollment, notes and archived content on DELETE; only unused configuration is disposable', async () => {
+      const school = tenantA.institution.id;
+      const grade = await prisma.grade.create({
+        data: { institutionId: school, nombre: 'Décimo historial' },
+      });
+      const group = await prisma.group.create({
+        data: { institutionId: school, gradeId: grade.id, nombre: 'Histórico' },
+      });
+      const unused = await prisma.group.create({
+        data: { institutionId: school, gradeId: grade.id, nombre: 'Sin uso' },
+      });
+      const subject = await prisma.subject.create({
+        data: { institutionId: school, nombre: 'Materia histórica' },
+      });
+      const period = await prisma.academicPeriod.create({
+        data: {
+          institutionId: school,
+          nombre: 'P1',
+          codigo: 'P1',
+          estado: 'ACTIVE',
+          fechaInicio: new Date('2026-01-01'),
+          fechaFin: new Date('2026-12-31'),
+        },
+      });
+      const student = await prisma.user.create({
+        data: {
+          institutionId: school,
+          nombres: 'Estudiante',
+          apellidos: 'Historial',
+          email: 'historial@test.edu',
+          password: HASHED_PASSWORD,
+          role: 'ESTUDIANTE',
+        },
+      });
+      const studentGroup = await prisma.studentGroup.create({
+        data: {
+          studentId: student.id,
+          groupId: group.id,
+          academicPeriodId: period.id,
+        },
+      });
+      const record = await prisma.studentAcademicRecord.create({
+        data: {
+          studentId: student.id,
+          groupId: group.id,
+          subjectId: subject.id,
+          notaFinal: 4.7,
+        },
+      });
+      const syllabus = await prisma.syllabus.create({
+        data: {
+          groupId: group.id,
+          teacherId: tenantA.profesor.id,
+          subjectId: subject.id,
+          title: 'Temario archivado',
+          status: 'ARCHIVADO',
+        },
+      });
+      const material = await prisma.studyMaterial.create({
+        data: {
+          groupId: group.id,
+          teacherId: tenantA.profesor.id,
+          subjectId: subject.id,
+          title: 'Material retirado',
+          deletedAt: new Date(),
+        },
+      });
+      const recovery = await prisma.recoveryRequest.create({
+        data: {
+          studentId: student.id,
+          teacherId: tenantA.profesor.id,
+          groupId: group.id,
+          subjectId: subject.id,
+          reason: 'Historial de recuperación',
+          deletedAt: new Date(),
+        },
+      });
+      const deleteAs = (path: string, token = tenantA.secretariaToken) =>
+        request(app.getHttpServer())
+          .delete('/academic/' + path)
+          .set('Authorization', 'Bearer ' + token);
+
+      const denied = await deleteAs(
+        'groups/' + group.id,
+        tenantB.secretariaToken,
+      );
+      const teacherDenied = await deleteAs(
+        'groups/' + group.id,
+        tenantA.profesorToken,
+      );
+      const noticesBefore = await prisma.notification.count({
+        where: { userId: student.id },
+      });
+      const groupResult = await deleteAs('groups/' + group.id);
+      const gradeResult = await deleteAs('grades/' + grade.id);
+      const noticesAfter = await prisma.notification.count({
+        where: { userId: student.id },
+      });
+
+      // Record all outcomes so the same assertion exposes the actual baseline loss.
+      expect({
+        otherSchool: denied.status,
+        teacher: teacherDenied.status,
+        group: groupResult.status,
+        grade: gradeResult.status,
+        gradeRetained: Boolean(
+          await prisma.grade.findUnique({ where: { id: grade.id } }),
+        ),
+        groupRetained: Boolean(
+          await prisma.group.findUnique({ where: { id: group.id } }),
+        ),
+        enrollmentRetained: Boolean(
+          await prisma.studentGroup.findUnique({
+            where: { id: studentGroup.id },
+          }),
+        ),
+        notesRetained: (
+          await prisma.studentAcademicRecord.findUnique({
+            where: { id: record.id },
+          })
+        )?.notaFinal,
+        syllabusRetained: (
+          await prisma.syllabus.findUnique({ where: { id: syllabus.id } })
+        )?.status,
+        archivedMaterialRetained: Boolean(
+          await prisma.studyMaterial.findUnique({ where: { id: material.id } }),
+        ),
+        archivedRecoveryRetained: Boolean(
+          await prisma.recoveryRequest.findUnique({
+            where: { id: recovery.id },
+          }),
+        ),
+        notices: noticesAfter - noticesBefore,
+      }).toEqual({
+        otherSchool: 404,
+        teacher: 403,
+        group: 409,
+        grade: 409,
+        gradeRetained: true,
+        groupRetained: true,
+        enrollmentRetained: true,
+        notesRetained: 4.7,
+        syllabusRetained: 'ARCHIVADO',
+        archivedMaterialRetained: true,
+        archivedRecoveryRetained: true,
+        notices: 0,
+      });
+      expect(groupResult.body.message).toContain('historial');
+      expect(gradeResult.body.message).toContain('grupos');
+      // Even obsolete/deleted enrollment remains an academic record.
+      await prisma.studentGroup.update({
+        where: { id: studentGroup.id },
+        data: {
+          deletedAt: new Date(),
+          status: 'WITHDRAWN',
+          endedAt: new Date(),
+        },
+      });
+      expect((await deleteAs('groups/' + group.id)).status).toBe(409);
+      expect((await deleteAs('groups/' + unused.id)).status).toBe(200);
+      expect((await deleteAs('groups/' + unused.id)).status).toBe(404);
+      const emptyGrade = await prisma.grade.create({
+        data: { institutionId: school, nombre: 'Grado sin uso' },
+      });
+      expect((await deleteAs('grades/' + emptyGrade.id)).status).toBe(200);
+      expect(
+        await prisma.grade.findUnique({ where: { id: emptyGrade.id } }),
+      ).toBeNull();
+      const audits = await prisma.auditLog.findMany({
+        where: {
+          institutionId: school,
+          action: 'DELETE',
+          tableName: { in: ['Grade', 'Group'] },
+        },
+      });
+      expect(
+        audits.map((row) => [row.tableName, row.recordId, row.userId]).sort(),
+      ).toEqual([
+        ['Grade', String(emptyGrade.id), tenantA.secretaria.id],
+        ['Group', String(unused.id), tenantA.secretaria.id],
+      ]);
+    });
+    it('blocks each foreign key independently, including inactive content and direct database deletes', async () => {
+      const institutionId = tenantA.institution.id;
+      const grade = await prisma.grade.create({
+        data: { institutionId, nombre: 'Grado de prueba' },
+      });
+      const period = await prisma.academicPeriod.create({
+        data: {
+          institutionId,
+          nombre: 'P1 histórico',
+          codigo: 'P1',
+          estado: 'CLOSED',
+          fechaInicio: new Date('2026-01-01'),
+          fechaFin: new Date('2026-03-31'),
+        },
+      });
+      const subject = await prisma.subject.create({
+        data: { institutionId, nombre: 'Ciencias' },
+      });
+      const student = await prisma.user.create({
+        data: {
+          institutionId,
+          nombres: 'Alumno',
+          apellidos: 'Sintético',
+          email: 'catalog-test@test.edu',
+          password: HASHED_PASSWORD,
+          role: 'ESTUDIANTE',
+        },
+      });
+      const groups = await seedCatalogDependencies(prisma, {
+        institutionId,
+        gradeId: grade.id,
+        periodId: period.id,
+        subjectId: subject.id,
+        studentId: student.id,
+        teacherId: tenantA.profesor.id,
+      });
+      expect(groups).toHaveLength(14);
+      for (const { groupId, table } of groups) {
+        const response = await request(app.getHttpServer())
+          .delete('/academic/groups/' + groupId)
+          .set('Authorization', 'Bearer ' + tenantA.secretariaToken);
+        expect({ table, status: response.status }).toEqual({
+          table,
+          status: 409,
+        });
+        await expect(
+          prisma.group.delete({ where: { id: groupId } }),
+        ).rejects.toHaveProperty('code', 'P2003');
+        expect(
+          await prisma.group.findUnique({ where: { id: groupId } }),
+        ).not.toBeNull();
+      }
+      await expect(
+        prisma.grade.delete({ where: { id: grade.id } }),
+      ).rejects.toHaveProperty('code', 'P2003');
+      expect(await prisma.group.count({ where: { gradeId: grade.id } })).toBe(
+        14,
+      );
+      expect(
+        await prisma.auditLog.count({
+          where: {
+            institutionId,
+            action: 'DELETE',
+            tableName: { in: ['Group', 'Grade'] },
+          },
+        }),
+      ).toBe(0);
+    });
+
+    it('uses the target institution for platform catalog operations; eliminate unused structure explicitly before deleting an empty school', async () => {
+      const school = await prisma.institution.create({
+        data: {
+          nombre: 'Colegio vacío sintético',
+          slug: 'empty-school-catalog',
+        },
+      });
+      const grade = await prisma.grade.create({
+        data: { institutionId: school.id, nombre: 'Grado vacío' },
+      });
+      const first = await prisma.group.create({
+        data: {
+          institutionId: school.id,
+          gradeId: grade.id,
+          nombre: 'Grupo vacío',
+        },
+      });
+      const second = await prisma.group.create({
+        data: {
+          institutionId: school.id,
+          gradeId: grade.id,
+          nombre: 'Otro vacío',
+        },
+      });
+      const platform = await prisma.user.create({
+        data: {
+          nombres: 'Admin',
+          apellidos: 'Sintético',
+          email: 'platform-catalog@test.edu',
+          password: HASHED_PASSWORD,
+          role: 'SUPER_ADMIN',
+        },
+      });
+      const token = await loginUser(app, platform.email);
+      const deleteAs = (path: string, auth = token) =>
+        request(app.getHttpServer())
+          .delete(path)
+          .set('Authorization', 'Bearer ' + auth);
+      expect(
+        (
+          await deleteAs(
+            '/academic/groups/' + first.id,
+            tenantA.secretariaToken,
+          )
+        ).status,
+      ).toBe(404);
+      expect((await deleteAs('/academic/grades/' + grade.id)).status).toBe(409);
+      expect((await deleteAs('/academic/groups/' + first.id)).status).toBe(200);
+      expect(
+        await prisma.auditLog.findFirst({
+          where: {
+            tableName: 'Group',
+            recordId: String(first.id),
+            institutionId: school.id,
+            userId: platform.id,
+            action: 'DELETE',
+          },
+        }),
+      ).not.toBeNull();
+      expect(
+        await prisma.group.findUnique({ where: { id: second.id } }),
+      ).not.toBeNull();
+      expect(
+        (
+          await deleteAs(
+            '/institutions/' + school.publicId,
+            tenantA.secretariaToken,
+          )
+        ).status,
+      ).toBe(403);
+      // Empty configuration is not an implicit cascade. Explicitly remove
+      // the remaining unused group and grade before the school itself.
+      const removeSchool = () =>
+        deleteAs('/institutions/' + school.publicId).send({
+          confirmationName: school.nombre,
+        });
+      expect((await removeSchool()).status).toBe(409);
+      expect(
+        await prisma.grade.findUnique({ where: { id: grade.id } }),
+      ).not.toBeNull();
+      expect(
+        await prisma.group.findUnique({ where: { id: second.id } }),
+      ).not.toBeNull();
+      expect((await deleteAs('/academic/groups/' + second.id)).status).toBe(
+        200,
+      );
+      expect((await deleteAs('/academic/grades/' + grade.id)).status).toBe(200);
+      expect((await removeSchool()).status).toBe(200);
+      expect(
+        await prisma.institution.findUnique({ where: { id: school.id } }),
+      ).toBeNull();
+      expect(
+        await prisma.institution.findUnique({
+          where: { id: tenantA.institution.id },
+        }),
+      ).not.toBeNull();
+      expect(
+        await prisma.institution.findUnique({
+          where: { id: tenantB.institution.id },
+        }),
+      ).not.toBeNull();
+    });
+
+    it('rolls back an otherwise valid group deletion if the audit write fails', async () => {
+      const institutionId = tenantA.institution.id;
+      const grade = await prisma.grade.create({
+        data: { institutionId, nombre: 'Grado auditoría' },
+      });
+      const group = await prisma.group.create({
+        data: { institutionId, gradeId: grade.id, nombre: 'Grupo auditoría' },
+      });
+      const remove = () =>
+        request(app.getHttpServer())
+          .delete('/academic/groups/' + group.id)
+          .set('Authorization', 'Bearer ' + tenantA.secretariaToken);
+      await prisma.$executeRaw`CREATE FUNCTION rec38_fail_catalog_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."tableName"='Group' AND NEW.action='DELETE' THEN RAISE EXCEPTION 'synthetic catalog audit failure'; END IF; RETURN NEW; END $$`;
+      try {
+        await prisma.$executeRaw`CREATE TRIGGER rec38_fail_catalog_audit BEFORE INSERT ON "AuditLog" FOR EACH ROW EXECUTE FUNCTION rec38_fail_catalog_audit()`;
+        expect((await remove()).status).toBe(500);
+        expect(
+          await prisma.group.findUnique({ where: { id: group.id } }),
+        ).not.toBeNull();
+        expect(
+          await prisma.auditLog.count({
+            where: {
+              tableName: 'Group',
+              recordId: String(group.id),
+              action: 'DELETE',
+            },
+          }),
+        ).toBe(0);
+      } finally {
+        await prisma.$executeRaw`DROP TRIGGER IF EXISTS rec38_fail_catalog_audit ON "AuditLog"`;
+        await prisma.$executeRaw`DROP FUNCTION rec38_fail_catalog_audit()`;
+      }
+      expect((await remove()).status).toBe(200);
+      expect(
+        await prisma.group.findUnique({ where: { id: group.id } }),
+      ).toBeNull();
+      expect(
+        await prisma.auditLog.count({
+          where: {
+            tableName: 'Group',
+            recordId: String(group.id),
+            action: 'DELETE',
+          },
+        }),
+      ).toBe(1);
+    });
+
+    it('serializes racing new group dependencies and grade membership without losing data', async () => {
+      const institutionId = tenantA.institution.id;
+      const grade = await prisma.grade.create({
+        data: { institutionId, nombre: 'Carrera' },
+      });
+      const group = await prisma.group.create({
+        data: { institutionId, gradeId: grade.id, nombre: 'Carrera grupo' },
+      });
+      const subject = await prisma.subject.create({
+        data: { institutionId, nombre: 'Materia carrera' },
+      });
+      const grade2 = await prisma.grade.create({
+        data: { institutionId, nombre: 'Carrera grado' },
+      });
+      const deleteAs = (path: string) =>
+        request(app.getHttpServer())
+          .delete('/academic/' + path)
+          .set('Authorization', 'Bearer ' + tenantA.secretariaToken)
+          .then((r) => r);
+      const waitForRowLock = async (table: string) => {
+        for (let i = 0; i < 100; i++) {
+          const [state] = await prisma.$queryRaw<{ waiting: boolean }[]>`
+            SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+              WHERE datname=current_database() AND wait_event_type='Lock'
+                AND query LIKE ${'%SELECT id FROM "' + table + '"%FOR UPDATE%'}) AS waiting`;
+          if (state.waiting) return;
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        throw new Error('No se observó el bloqueo de la fila ' + table);
+      };
+      // A writer already holding an FK key-share lock must commit first.
+      // The API's next statement then sees the newly committed child.
+      for (const kind of ['Group', 'Grade'] as const) {
+        let release!: () => void;
+        let acquired!: () => void;
+        const held = new Promise<void>((resolve) => {
+          acquired = resolve;
+        });
+        const allowCommit = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        const writer = prisma.$transaction(
+          async (tx) => {
+            if (kind === 'Group') {
+              await tx.groupSubject.create({
+                data: { groupId: group.id, subjectId: subject.id },
+              });
+            } else {
+              await tx.group.create({
+                data: {
+                  institutionId,
+                  gradeId: grade2.id,
+                  nombre: 'Nuevo grupo concurrente',
+                },
+              });
+            }
+            acquired();
+            await allowCommit;
+          },
+          { timeout: 15000 },
+        );
+        await held;
+        const deleting = deleteAs(
+          kind === 'Group' ? 'groups/' + group.id : 'grades/' + grade2.id,
+        );
+        try {
+          await waitForRowLock(kind);
+        } finally {
+          release();
+          await writer;
+        }
+        expect((await deleting).status).toBe(409);
+      }
+      expect(
+        await prisma.groupSubject.findFirst({
+          where: { groupId: group.id, subjectId: subject.id },
+        }),
+      ).not.toBeNull();
+      expect(await prisma.group.count({ where: { gradeId: grade2.id } })).toBe(
+        1,
+      );
+
+      // Opposite ordering: once the unused group is deleted, a racing SQL
+      // writer cannot create an orphan (FK rejects after delete commits).
+      const empty = await prisma.group.create({
+        data: { institutionId, gradeId: grade.id, nombre: 'Vacío concurrente' },
+      });
+      let release!: () => void;
+      let acquired!: () => void;
+      const held = new Promise<void>((resolve) => {
+        acquired = resolve;
+      });
+      const commit = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const deleter = prisma.$transaction(
+        async (tx) => {
+          await tx.group.delete({ where: { id: empty.id } });
+          acquired();
+          await commit;
+        },
+        { timeout: 15000 },
+      );
+      await held;
+      // Register rejection handler before allowing commit.
+      const insertion = prisma.groupSubject.create({
+        data: { groupId: empty.id, subjectId: subject.id },
+      });
+      const rejected = expect(insertion).rejects.toHaveProperty(
+        'code',
+        'P2003',
+      );
+      try {
+        // PostgreSQL's FK check waits for the deleting transaction.
+        let waiting = false;
+        for (let i = 0; i < 100; i++) {
+          const [state] = await prisma.$queryRaw<
+            { waiting: boolean }[]
+          >`SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%INSERT%GroupSubject%') AS waiting`;
+          if (state.waiting) {
+            waiting = true;
+            break;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        expect(waiting).toBe(true);
+      } finally {
+        release();
+        await deleter;
+        await rejected;
+      }
+      expect(
+        await prisma.group.findUnique({ where: { id: empty.id } }),
+      ).toBeNull();
+      expect(
+        await prisma.groupSubject.count({ where: { groupId: empty.id } }),
+      ).toBe(0);
+    });
   });
 
   describe('P0 teacher directory and operational permissions', () => {
@@ -876,7 +1419,7 @@ describe('Academic integration', () => {
       });
       expect((await roster()).status).toBe(200);
     });
-    it('SUPER_ADMIN asigna usando el período de la institución del estudiante', async () => {
+    it('platform no matricula; Secretaría usa solamente el período de su colegio', async () => {
       const otherPeriod = await prisma.academicPeriod.create({
         data: {
           institutionId: tenantB.institution.id,
@@ -898,9 +1441,15 @@ describe('Academic integration', () => {
         },
       });
       const token = await loginUser(app, admin.email);
-      const res = await request(app.getHttpServer())
+      const denied = await request(app.getHttpServer())
         .put(`/academic/students/${f.student.id}/group`)
         .set('Authorization', `Bearer ${token}`)
+        .send({ groupId: f.first.id });
+      expect(denied.status).toBe(403);
+      expect(await f.current()).toHaveLength(0);
+      const res = await request(app.getHttpServer())
+        .put(`/academic/students/${f.student.id}/group`)
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
         .send({ groupId: f.first.id });
       expect(res.status).toBe(200);
       expect(res.body.academicPeriodId).toBe(f.active.id);
@@ -2017,6 +2566,12 @@ describe('Academic integration', () => {
       'P0 rollover: configura por lote %i grupos sin período activo previo',
       async (groupsCount) => {
         const school = tenantA.institution.id;
+        if (groupsCount === 100) {
+          // Common fresh-cohort case: planner stats still describe tiny
+          // catalog tables just before the large batch is imported.
+          // The rollover must finish without a timeout or manual ANALYZE.
+          await prisma.$executeRaw`ANALYZE "Group", "GroupSubject", "Grade", "Subject", "AcademicOffering", "TeacherAssignment", "TeacherOfferingAssignment", "User"`;
+        }
         const grade = await prisma.grade.create({
           data: { institutionId: school, nombre: 'Escala sintética' },
         });

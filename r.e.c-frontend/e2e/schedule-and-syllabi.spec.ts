@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext } from '@playwright/test';
 import { loadE2eFixture } from './fixtures/load-fixture';
+import { disposeUsedAcademicGroup } from './fixtures/dispose-academic-group';
 import { dismissWelcomeIfPresent } from './fixtures/dismiss-welcome';
 
 test.use({ timezoneId: 'Asia/Tokyo' });
@@ -109,7 +110,7 @@ test('P0 teacher schedule supports director-only groups, stale requests, retries
     held.release?.();
     await context.request.delete(`/api/rec/schedule/entries/${entryId}`);
     if (eventId) await context.request.delete(`/api/rec/schedule/events/${eventId}`);
-    await staff.request.delete(`/api/rec/academic/groups/${secondId}`);
+    await disposeUsedAcademicGroup(staff.request, secondId, 'C36 Director sin clase');
     await staff.close();
   }
 });
@@ -196,7 +197,7 @@ test('P1 syllabus group selection preserves only valid pairs and student subject
     if (syllabusId) await context.request.delete(`/api/rec/materials/syllabi/${syllabusId}`);
     await staff.request.delete(`/api/rec/academic/teachers/assignments/${assignment}`);
     await staff.request.delete(`/api/rec/academic/group-subjects/${link}`);
-    await staff.request.delete(`/api/rec/academic/groups/${group}`);
+    await disposeUsedAcademicGroup(staff.request, group, 'C36 Segundo temario');
     await staff.close(); await student.close();
   }
 });

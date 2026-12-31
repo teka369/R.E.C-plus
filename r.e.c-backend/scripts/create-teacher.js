@@ -1,5 +1,6 @@
 const { createPrismaClient } = require('./create-prisma-client');
 const bcrypt = require('bcryptjs');
+const { assertExactPassword } = require('./password-policy');
 
 const prisma = createPrismaClient();
 
@@ -31,7 +32,7 @@ async function createTeacher() {
     const email =
       (process.env.TEACHER_EMAIL ||
         `profesor.${institutionId}.${Date.now()}@colegio.local`).trim().toLowerCase();
-    const password = process.env.TEACHER_PASSWORD || 'ProfesorTest@2026';
+    const password = process.env.TEACHER_PASSWORD;
 
     const exists = await prisma.user.findUnique({ where: { email } });
     if (exists) {
@@ -39,7 +40,8 @@ async function createTeacher() {
       return;
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
+    assertExactPassword(password, 'TEACHER_PASSWORD');
+    const hashedPassword = await bcrypt.hash(password, 12);
 
     const teacher = await prisma.user.create({
       data: {
@@ -48,6 +50,8 @@ async function createTeacher() {
         apellidos: process.env.TEACHER_APELLIDOS || 'Acosta Velez',
         email,
         password: hashedPassword,
+        passwordExact: true,
+        mustChangePassword: true,
         role: 'PROFESOR',
       },
     });
@@ -55,10 +59,11 @@ async function createTeacher() {
     console.log('Profesor creado exitosamente');
     console.log(`Institucion ID: ${teacher.institutionId}`);
     console.log(`Email: ${teacher.email}`);
-    console.log(`Password inicial: ${password}`);
+
     console.log(`ID: ${teacher.id}`);
   } catch (error) {
     console.error('Error:', error.message);
+    process.exitCode = 1;
   } finally {
     await prisma.$disconnect();
   }

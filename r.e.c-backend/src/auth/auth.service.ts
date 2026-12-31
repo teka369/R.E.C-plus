@@ -25,7 +25,7 @@ import {
 } from './refresh-token-hash.util';
 import { isSessionFamilyId, sameSessionFamily } from './session-family.util';
 import { lockUserSecurity, revokeUserCredentials } from './user-security-lock';
-import { assertNewPassword } from './password-policy.util';
+import { assertNewPassword, verifyPassword } from './password-policy.util';
 
 type AuthInstitution = {
   id: number;
@@ -45,6 +45,7 @@ type AuthUser = {
   institutionId: number | null;
   institution: AuthInstitution | null;
   password?: string;
+  passwordExact?: boolean;
   deletedAt?: Date | null;
   mustChangePassword?: boolean;
   authVersion: number;
@@ -228,6 +229,7 @@ export class AuthService {
           String(current.role) !== String(user.role) ||
           current.email !== user.email ||
           current.password !== user.password ||
+          (current.passwordExact === true) !== (user.passwordExact === true) ||
           current.authVersion !== user.authVersion ||
           (current.mustChangePassword === true) !==
             (user.mustChangePassword === true)
@@ -313,7 +315,11 @@ export class AuthService {
     if (!user || user.deletedAt)
       throw new UnauthorizedException('Credenciales inválidas');
     // Comparación estricta con hashing (sin compatibilidad texto plano)
-    const valid = await bcrypt.compare(password, user.password);
+    const valid = await verifyPassword(
+      password,
+      user.password,
+      user.passwordExact,
+    );
     if (!valid) throw new UnauthorizedException('Credenciales inválidas');
     if (user.institution && user.institution.activa === false) {
       throw new UnauthorizedException('La institución está inactiva');
@@ -632,6 +638,7 @@ export class AuthService {
         where: { id: current.id },
         data: {
           password: hashed,
+          passwordExact: true,
           mustChangePassword: false,
           authVersion: { increment: 1 },
         },

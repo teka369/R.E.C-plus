@@ -1,7 +1,9 @@
 "use client";
+import { newPasswordError } from "@/lib/new-password";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import InstitutionPeriodsPanel from "@/components/super-admin/InstitutionPeriodsPanel";
+import InstitutionSecretariesPanel from "@/components/super-admin/InstitutionSecretariesPanel";
 import ThemeToggle from "@/components/ui/ThemeToggle";
 import api from "@/lib/axios";
 import { getErrorMessage } from "@/lib/errors";
@@ -14,6 +16,7 @@ type Institution = {
   dominio?: string | null;
   maxUsers: number;
   usersCount: number;
+  canDelete: boolean;
   activa: boolean;
 };
 
@@ -86,28 +89,67 @@ export default function SuperAdminDashboardPage() {
 
   const [success, setSuccess] = useState<string | null>(null);
   const [selectedPeriodInstitution, setSelectedPeriodInstitution] = useState<string | null>(null);
+  const [selectedSecretaryInstitution, setSelectedSecretaryInstitution] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Institution | null>(null);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const deleteTrigger = useRef<HTMLButtonElement | null>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const deletionSucceeded = useRef(false);
+  useEffect(() => {
+    if (deleteTarget || !deleteTrigger.current) return;
+    const trigger = deleteTrigger.current;
+    deleteTrigger.current = null;
+    if (deletionSucceeded.current) headingRef.current?.focus();
+    else trigger.focus();
+  }, [deleteTarget]);
+
+  const openDeleteDialog = (inst: Institution, trigger: HTMLButtonElement) => {
+    deleteTrigger.current = trigger;
+    deletionSucceeded.current = false;
+    setDeleteConfirmText("");
+    setDeleteError(null);
+    setDeleteTarget(inst);
+  };
+  const closeDeleteDialog = () => {
+    if (deleting) return;
+    setDeleteTarget(null);
+    setDeleteConfirmText("");
+    setDeleteError(null);
+  };
   const periodTrigger = useRef<HTMLButtonElement | null>(null);
+  const secretaryTrigger = useRef<HTMLButtonElement | null>(null);
+  const closeSecretaries = () => { setSelectedSecretaryInstitution(null); secretaryTrigger.current?.focus(); };
+  const toggleSecretaries = (institutionId: string, trigger: HTMLButtonElement) => {
+    secretaryTrigger.current = trigger;
+    setSelectedPeriodInstitution(null);
+    setSelectedSecretaryInstitution(current => current === institutionId ? null : institutionId);
+  };
   const closePeriods = () => { setSelectedPeriodInstitution(null); periodTrigger.current?.focus(); };
   const togglePeriods = (institutionId: string, trigger: HTMLButtonElement) => {
     periodTrigger.current = trigger;
+    setSelectedSecretaryInstitution(null);
     setSelectedPeriodInstitution(current => current === institutionId ? null : institutionId);
   };
 
   const handleDeleteInstitution = async () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget?.canDelete || deleteConfirmText !== deleteTarget.nombre || deleting) return;
     setDeleting(true);
-    setError(null);
+    setDeleteError(null);
+    setSuccess(null);
     try {
-      await api.delete(`/institutions/${deleteTarget.publicId}`);
-      setSuccess(`Institucion "${deleteTarget.nombre}" eliminada con todos sus datos.`);
+      await api.delete(`/institutions/${deleteTarget.publicId}`, {
+        data: { confirmationName: deleteConfirmText },
+      });
+      deletionSucceeded.current = true;
+      setInstitutions(current => current.filter(inst => inst.publicId !== deleteTarget.publicId));
+      setSuccess(`Registro vacío de "${deleteTarget.nombre}" eliminado.`);
       setDeleteTarget(null);
       setDeleteConfirmText("");
       await fetchInstitutions();
     } catch (err) {
-      setError(getErrorMessage(err, "No se pudo eliminar la institucion"));
+      setDeleteError(getErrorMessage(err, "No se pudo eliminar la institución. La lista aún no se ha modificado."));
     } finally {
       setDeleting(false);
     }
@@ -213,7 +255,7 @@ export default function SuperAdminDashboardPage() {
   const handleAddSecretaria = () => {
     setProvisionForm((p) => ({
       ...p,
-      secretarias: [...p.secretarias, emptySecretaria()],
+      secretarias: p.secretarias.length < 10 ? [...p.secretarias, emptySecretaria()] : p.secretarias,
     }));
   };
 
@@ -243,6 +285,15 @@ export default function SuperAdminDashboardPage() {
       return;
     }
 
+    const policyError = provisionForm.secretarias
+      .map(({ password }) => newPasswordError(password))
+      .find((error) => error !== null);
+    if (policyError) {
+      setError(policyError);
+      setProvisioning(false);
+      return;
+    }
+
     if (provisionForm.secretarias.length === 0) {
       setError("Debe agregar al menos una secretaria");
       setProvisioning(false);
@@ -263,7 +314,7 @@ export default function SuperAdminDashboardPage() {
           password: s.password,
         })),
       });
-      setSuccess("Institucion provisionada con secretarias.");
+      setSuccess("Institución provisionada. Las cuentas de Secretaría deben cambiar su contraseña al iniciar sesión.");
       setProvisionForm(emptyProvision);
       setProvisionSlugTouched(false);
       await fetchInstitutions();
@@ -275,6 +326,11 @@ export default function SuperAdminDashboardPage() {
   };
 
   const handleToggleActive = async (inst: Institution) => {
+    if (togglingId) return;
+    const explanation = inst.activa
+      ? `¿Suspender "${inst.nombre}"? Se revocarán sus sesiones y se bloqueará el acceso. No se perderán datos y podrás reactivarla.`
+      : `¿Reactivar "${inst.nombre}"? Sus usuarios podrán volver a iniciar sesión.`;
+    if (!window.confirm(explanation)) return;
     setTogglingId(inst.publicId);
     setSuccess(null);
     setError(null);
@@ -282,7 +338,7 @@ export default function SuperAdminDashboardPage() {
       await api.patch(`/institutions/${inst.publicId}`, {
         activa: !inst.activa,
       });
-      setSuccess(`Institucion ${inst.activa ? "inactivada" : "activada"}.`);
+      setSuccess(inst.activa ? "Institución suspendida. Los datos se conservan y se revocaron sus sesiones." : "Institución reactivada. Sus usuarios pueden iniciar sesión de nuevo.");
       await fetchInstitutions();
     } catch (err: unknown) {
       setError(getErrorMessage(err, "No se pudo actualizar el estado"));
@@ -381,7 +437,7 @@ export default function SuperAdminDashboardPage() {
           <div className="flex min-w-0 flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Administración global</p>
-              <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary sm:text-3xl">Instituciones</h1>
+              <h1 ref={headingRef} tabIndex={-1} className="mt-1 text-2xl font-semibold text-rec-text-primary sm:text-3xl">Instituciones</h1>
               <p className="mt-1 text-sm text-rec-text-muted">
                 {loading
                   ? "Cargando colegios…"
@@ -505,10 +561,12 @@ export default function SuperAdminDashboardPage() {
               <button
                 type="button"
                 onClick={handleAddSecretaria}
-                className="mt-2 rounded-lg border border-rec-border-strong px-3 py-2 text-sm font-semibold text-rec-text-secondary hover:bg-rec-bg-muted"
+                disabled={provisionForm.secretarias.length >= 10}
+                className="mt-2 rounded-lg border border-rec-border-strong px-3 py-2 text-sm font-semibold text-rec-text-secondary hover:bg-rec-bg-muted disabled:opacity-50"
               >
-                + Agregar secretaria
+                + Agregar secretaria ({provisionForm.secretarias.length}/10)
               </button>
+              <p className="mt-2 text-xs text-rec-text-muted">Cada cuenta deberá cambiar su contraseña inicial al ingresar.</p>
             </div>
 
             <button
@@ -522,13 +580,18 @@ export default function SuperAdminDashboardPage() {
         </section>
 
         <section className="min-w-0 rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-3 shadow-sm sm:p-4 md:p-6">
-          <h2 className="text-lg font-bold text-rec-text-primary">Instituciones registradas</h2>
-          <p className="mt-1 text-sm text-rec-text-subtle">Gestion operativa con activacion e inactivacion.</p>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-bold text-rec-text-primary">Instituciones registradas</h2>
+              <p className="mt-1 text-sm text-rec-text-subtle">Suspender bloquea el acceso sin borrar información. Los cupos ocupados no incluyen Secretaría ni cuentas archivadas.</p>
+            </div>
+            <button type="button" disabled={loading} onClick={() => void fetchInstitutions()} className="min-h-11 rounded-lg border border-rec-border-strong px-3 text-sm font-semibold disabled:opacity-60">Actualizar lista</button>
+          </div>
 
           <div className="mt-4 grid min-w-0 gap-3 md:grid-cols-3">
             <input
               value={searchTerm}
-              onChange={(e) => { setSearchTerm(e.target.value); setPage(1); setSelectedPeriodInstitution(null); }}
+              onChange={(e) => { setSearchTerm(e.target.value); setPage(1); setSelectedPeriodInstitution(null); setSelectedSecretaryInstitution(null); }}
               placeholder="Buscar por nombre, identificador o código"
               aria-label="Buscar colegio"
               className="min-w-0 w-full rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
@@ -536,7 +599,7 @@ export default function SuperAdminDashboardPage() {
             <select
               value={statusFilter}
               aria-label="Filtrar colegios por estado"
-              onChange={(e) => { setStatusFilter(e.target.value as "ALL" | "ACTIVE" | "INACTIVE"); setPage(1); setSelectedPeriodInstitution(null); }}
+              onChange={(e) => { setStatusFilter(e.target.value as "ALL" | "ACTIVE" | "INACTIVE"); setPage(1); setSelectedPeriodInstitution(null); setSelectedSecretaryInstitution(null); }}
               className="min-w-0 w-full rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
             >
               <option value="ALL">Todos los estados</option>
@@ -547,7 +610,7 @@ export default function SuperAdminDashboardPage() {
 
           {loading ? <p className="mt-4 text-sm text-rec-text-subtle">Cargando...</p> : null}
           {error ? <p className="mt-4 text-sm text-rec-danger-text">{error}</p> : null}
-          {success ? <p className="mt-4 text-sm text-rec-success-text">{success}</p> : null}
+          {success ? <p role="status" className="mt-4 text-sm text-rec-success-text">{success}</p> : null}
           {!loading && !error ? (
             <p className="mt-2 text-xs text-rec-text-subtle">
               Mostrando {sortedInstitutions.length} de {institutions.length} instituciones.
@@ -565,12 +628,15 @@ export default function SuperAdminDashboardPage() {
                     </div>
                     <span className="text-xs font-semibold text-rec-text-secondary">{inst.activa ? "Activa" : "Inactiva"}</span>
                   </div>
-                  <p className="text-sm text-rec-text-secondary">{inst.usersCount} de {inst.maxUsers} usuarios</p>
+                  <p className="text-sm text-rec-text-secondary">{inst.usersCount} de {inst.maxUsers} cupos ocupados</p>
                   <div className="flex flex-wrap gap-3 text-sm font-semibold">
                     <button type="button" className="text-rec-primary" onClick={() => handleEditInstitution(inst)}>Editar</button>
                     <button type="button" className="text-rec-text-secondary" aria-label={`Períodos de ${inst.nombre}`} aria-expanded={selectedPeriodInstitution === inst.publicId} aria-controls={selectedPeriodInstitution === inst.publicId ? `periods-${inst.publicId}` : undefined} onClick={event => togglePeriods(inst.publicId, event.currentTarget)}>{selectedPeriodInstitution === inst.publicId ? "Ocultar períodos" : "Períodos"}</button>
-                    <button type="button" className="text-rec-text-secondary" onClick={() => void handleToggleActive(inst)}>{inst.activa ? "Inactivar" : "Activar"}</button>
-                    <button type="button" className="text-rec-danger-text" onClick={() => { setDeleteTarget(inst); setDeleteConfirmText(""); }}>Eliminar</button>
+                    <button type="button" className="text-rec-text-secondary" aria-label={`Cuentas de Secretaría de ${inst.nombre}`} aria-expanded={selectedSecretaryInstitution === inst.publicId} aria-controls={selectedSecretaryInstitution === inst.publicId ? `secretaries-${inst.publicId}` : undefined} onClick={event => toggleSecretaries(inst.publicId, event.currentTarget)}>{selectedSecretaryInstitution === inst.publicId ? "Ocultar cuentas" : "Secretaría"}</button>
+                    <button type="button" className="text-rec-text-secondary" aria-label={`${inst.activa ? "Suspender" : "Reactivar"} ${inst.nombre}`} onClick={() => void handleToggleActive(inst)} disabled={togglingId !== null}>{inst.activa ? "Suspender" : "Reactivar"}</button>
+                    {inst.canDelete === true ? (
+                      <button type="button" className="text-rec-danger-text" aria-label={`Eliminar registro vacío de ${inst.nombre}`} onClick={event => openDeleteDialog(inst, event.currentTarget)}>Eliminar registro vacío</button>
+                    ) : <span className="text-xs font-normal text-rec-text-muted">{inst.activa ? "Datos protegidos · usa Suspender" : "Datos protegidos · suspensión reversible"}</span>}
                   </div>
                 </li>
               ))}
@@ -595,7 +661,7 @@ export default function SuperAdminDashboardPage() {
                     <th className="py-2 pr-4 font-semibold">Dominio</th>
                     <th className="py-2 pr-4">
                       <button onClick={() => handleSort("users")} className="font-semibold">
-                        Usuarios{sortIndicator("users")}
+                        Cupos ocupados{sortIndicator("users")}
                       </button>
                     </th>
                     <th className="py-2 pr-4">
@@ -608,7 +674,7 @@ export default function SuperAdminDashboardPage() {
                         Estado{sortIndicator("activa")}
                       </button>
                     </th>
-                    <th className="py-2 pr-4 font-semibold">Periodo</th>
+                    <th className="py-2 pr-4 font-semibold">Gestión</th>
                     <th className="py-2 pr-4">Accion</th>
                   </tr>
                 </thead>
@@ -650,7 +716,7 @@ export default function SuperAdminDashboardPage() {
                           <span className="text-xs text-rec-text-subtle">{inst.dominio || "—"}</span>
                         )}
                       </td>
-                      <td className="py-3 pr-4" data-label="Usuarios">{inst.usersCount}</td>
+                      <td className="py-3 pr-4" data-label="Cupos ocupados">{inst.usersCount}</td>
                       <td className="py-3 pr-4" data-label="Límite">
                         {editingMaxUsersId === inst.publicId ? (
                           <div className="flex gap-2">
@@ -685,7 +751,7 @@ export default function SuperAdminDashboardPage() {
                         )}
                       </td>
                       <td className="py-3 pr-4" data-label="Estado">{inst.activa ? "Activa" : "Inactiva"}</td>
-                      <td className="py-3 pr-4" data-label="Periodo">
+                      <td className="py-3 pr-4 space-y-2" data-label="Gestión">
                         <button
                           onClick={event => togglePeriods(inst.publicId, event.currentTarget)}
                           aria-label={`Períodos de ${inst.nombre}`}
@@ -694,6 +760,9 @@ export default function SuperAdminDashboardPage() {
                           className="text-xs font-semibold text-rec-info-text hover:underline"
                         >
                           {selectedPeriodInstitution === inst.publicId ? "Ocultar" : "Períodos"} ▾
+                        </button>
+                        <button type="button" onClick={event => toggleSecretaries(inst.publicId, event.currentTarget)} aria-label={`Cuentas de Secretaría de ${inst.nombre}`} aria-expanded={selectedSecretaryInstitution === inst.publicId} aria-controls={selectedSecretaryInstitution === inst.publicId ? `secretaries-${inst.publicId}` : undefined} className="block text-xs font-semibold text-rec-info-text hover:underline">
+                          {selectedSecretaryInstitution === inst.publicId ? "Ocultar cuentas" : "Secretaría"} ▾
                         </button>
                       </td>
                       <td className="py-3 pr-4" data-label="Acciones">
@@ -728,9 +797,11 @@ export default function SuperAdminDashboardPage() {
                               Editar
                             </button>
                             <button
+                              type="button"
+                              aria-label={`${inst.activa ? "Suspender" : "Reactivar"} ${inst.nombre}`}
                               onClick={() => void handleToggleActive(inst)}
                               disabled={
-                                togglingId === inst.publicId ||
+                                togglingId !== null ||
                                 editingMaxUsersId === inst.publicId ||
                                 editingInstitutionId === inst.publicId ||
                                 savingInstitutionId === inst.publicId
@@ -740,19 +811,20 @@ export default function SuperAdminDashboardPage() {
                               {togglingId === inst.publicId
                                 ? "Actualizando..."
                                 : inst.activa
-                                ? "Inactivar"
-                                : "Activar"}
+                                ? "Suspender"
+                                : "Reactivar"}
                             </button>
-                            <button
-                              onClick={() => { setDeleteTarget(inst); setDeleteConfirmText(""); }}
-                              disabled={
-                                editingInstitutionId === inst.publicId ||
-                                savingInstitutionId === inst.publicId
-                              }
-                              className="rounded-md border border-rec-danger-border px-3 py-1 text-xs font-semibold text-rec-danger-text hover:bg-rec-danger-bg disabled:opacity-60"
-                            >
-                              Eliminar
-                            </button>
+                            {inst.canDelete === true ? (
+                              <button
+                                type="button"
+                                aria-label={`Eliminar registro vacío de ${inst.nombre}`}
+                                onClick={event => openDeleteDialog(inst, event.currentTarget)}
+                                disabled={editingInstitutionId === inst.publicId || savingInstitutionId === inst.publicId || togglingId === inst.publicId}
+                                className="rounded-md border border-rec-danger-border px-3 py-1 text-xs font-semibold text-rec-danger-text hover:bg-rec-danger-bg disabled:opacity-60"
+                              >
+                                Eliminar registro vacío
+                              </button>
+                            ) : <span className="text-xs text-rec-text-muted">{inst.activa ? "Datos protegidos · usa Suspender" : "Datos protegidos · suspensión reversible"}</span>}
                           </div>
                         )}
                       </td>
@@ -766,6 +838,9 @@ export default function SuperAdminDashboardPage() {
 
           {!loading && !error && pagedInstitutions.filter(inst => inst.publicId === selectedPeriodInstitution).map(inst => (
             <InstitutionPeriodsPanel key={inst.publicId} institutionId={inst.publicId} institutionName={inst.nombre} onClose={closePeriods} />
+          ))}
+          {!loading && !error && pagedInstitutions.filter(inst => inst.publicId === selectedSecretaryInstitution).map(inst => (
+            <InstitutionSecretariesPanel key={inst.publicId} institutionId={inst.publicId} institutionName={inst.nombre} active={inst.activa} onClose={closeSecretaries} />
           ))}
 
           {!loading && !error && sortedInstitutions.length === 0 ? (
@@ -812,67 +887,70 @@ export default function SuperAdminDashboardPage() {
       </section>
 
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-rec-text-primary/50 p-4">
-          <div className="w-full max-w-md rounded-2xl border border-rec-danger-border bg-rec-bg-elevated p-6 shadow-2xl">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-rec-danger-bg-strong">
-                <svg className="h-5 w-5 text-rec-danger-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M3 6h18" /><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" /><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" />
-                </svg>
-              </div>
-              <div>
-                <h3 className="text-lg font-bold text-rec-text-primary">Eliminar institucion</h3>
-                <p className="text-sm text-rec-text-muted">{deleteTarget.nombre}</p>
-              </div>
-            </div>
-
-            <div className="mt-4 rounded-xl border border-rec-danger-border bg-rec-danger-bg p-4">
-              <p className="text-sm font-semibold text-rec-danger-text">Esta accion es IRREVERSIBLE.</p>
-              <p className="mt-1 text-xs text-rec-danger-text">
-                Se eliminara permanentemente:
-              </p>
-              <ul className="mt-2 list-inside list-disc space-y-1 text-xs text-rec-danger-text">
-                <li>Todos los usuarios ({deleteTarget.usersCount})</li>
-                <li>Grados, grupos y materias</li>
-                <li>Periodos academicos y notas</li>
-                <li>Materiales de estudio y horarios</li>
-                <li>Mensajes, notificaciones y feedback</li>
-                <li>Solicitudes de recuperacion</li>
-              </ul>
-            </div>
-
-            <div className="mt-4">
-              <label className="block text-sm font-medium text-rec-text-secondary">
-                Escribe <span className="font-bold text-rec-danger-text">{deleteTarget.nombre}</span> para confirmar:
-              </label>
-              <input
-                value={deleteConfirmText}
-                onChange={(e) => setDeleteConfirmText(e.target.value)}
-                placeholder={deleteTarget.nombre}
-                className="mt-1 w-full rounded-lg border border-rec-border-strong px-3 py-2 text-sm"
-                autoFocus
-              />
-            </div>
-
-            <div className="mt-5 flex justify-end gap-3">
-              <button
-                onClick={() => { setDeleteTarget(null); setDeleteConfirmText(""); }}
-                disabled={deleting}
-                className="rounded-lg border border-rec-border-strong px-4 py-2 text-sm font-semibold text-rec-text-secondary hover:bg-rec-bg-base disabled:opacity-60"
-              >
-                Cancelar
-              </button>
-              <button
-                onClick={() => void handleDeleteInstitution()}
-                disabled={deleteConfirmText !== deleteTarget.nombre || deleting}
-                className="rounded-lg bg-rec-danger-solid px-4 py-2 text-sm font-semibold text-rec-text-on-media hover:bg-rec-danger-solid-hover disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                {deleting ? "Eliminando..." : "Eliminar permanentemente"}
-              </button>
-            </div>
-          </div>
-        </div>
+        <InstitutionRemovalDialog
+          institution={deleteTarget}
+          confirmation={deleteConfirmText}
+          onConfirmation={setDeleteConfirmText}
+          error={deleteError}
+          pending={deleting}
+          onCancel={closeDeleteDialog}
+          onConfirm={() => void handleDeleteInstitution()}
+        />
       )}
     </main>
+  );
+}
+
+function InstitutionRemovalDialog({ institution, confirmation, onConfirmation, error, pending, onCancel, onConfirm }: {
+  institution: Institution;
+  confirmation: string;
+  onConfirmation: (text: string) => void;
+  error: string | null;
+  pending: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="institution-removal-title"
+      aria-describedby="institution-removal-description"
+      onCancel={event => { event.preventDefault(); onCancel(); }}
+      className="fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 text-rec-text-primary shadow-2xl backdrop:bg-rec-ink/50"
+    >
+      <h2 id="institution-removal-title" className="text-lg font-bold">¿Eliminar el registro vacío?</h2>
+      <p className="mt-3 break-words rounded-xl border border-rec-border-default bg-rec-bg-base p-3 text-sm font-semibold">{institution.nombre}</p>
+      <p id="institution-removal-description" className="mt-3 text-sm text-rec-text-muted">
+        Solo se puede eliminar un colegio sin cuentas (incluida Secretaría y cuentas archivadas), grados, grupos, materias, períodos ni configuración de notas.
+        Esta acción es definitiva. Para un colegio con datos, usa Suspender y conserva su información.
+      </p>
+      <div className="mt-4">
+        <label htmlFor="institution-removal-confirm" className="block text-sm font-medium">
+          Escribe el nombre exacto del colegio para confirmar
+        </label>
+        <input
+          id="institution-removal-confirm"
+          value={confirmation}
+          onChange={event => onConfirmation(event.target.value)}
+          disabled={pending}
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          className="mt-1 min-h-11 w-full rounded-lg border border-rec-border-strong bg-rec-bg-base px-3 py-2 text-sm"
+        />
+      </div>
+      {error && <p role="alert" className="mt-3 break-words text-sm text-rec-danger-text">{error}</p>}
+      <div className="mt-5 flex flex-wrap justify-end gap-2">
+        <button type="button" autoFocus disabled={pending} onClick={onCancel} className="min-h-11 rounded-xl border border-rec-border-strong px-4 text-sm">Cancelar</button>
+        <button type="button" disabled={pending || confirmation !== institution.nombre} onClick={onConfirm} className="min-h-11 rounded-xl bg-rec-danger-solid px-4 text-sm font-semibold text-rec-text-on-media disabled:opacity-50">{pending ? "Comprobando…" : "Eliminar registro vacío"}</button>
+      </div>
+    </dialog>
   );
 }

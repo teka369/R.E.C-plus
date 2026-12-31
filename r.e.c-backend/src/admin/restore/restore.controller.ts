@@ -3,6 +3,7 @@ import {
   Param,
   ParseIntPipe,
   Patch,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
@@ -11,6 +12,7 @@ import { RolesGuard } from '../../auth/roles.guard';
 import { Roles } from '../../auth/roles.decorator';
 import { UserRole } from '../../users/dto/user-role.enum';
 import { RestoreService } from './restore.service';
+import type { Actor } from '../../common/tenant';
 
 @Controller('admin/restore')
 @ApiTags('Admin – Restore')
@@ -21,57 +23,43 @@ export class RestoreController {
   constructor(private readonly restoreService: RestoreService) {}
 
   @Patch('users/:id')
-  restoreUser(@Param('id', ParseIntPipe) id: number) {
-    return this.restoreService.restore('user', id);
+  restoreUser(
+    @Req() req: { user: Actor },
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.restoreService.restoreSecretary(req.user, id);
+  }
+
+  @Patch('secretaries/:publicId')
+  restoreSecretary(
+    @Req() req: { user: Actor },
+    @Param('publicId') publicId: string,
+  ) {
+    return this.restoreService.restoreSecretary(req.user, publicId);
   }
 
   @Patch('institutions/:id')
-  restoreInstitution(@Param('id', ParseIntPipe) id: number) {
-    return this.restoreService.restore('institution', id);
+  restoreInstitution(
+    @Req() req: { user: Actor },
+    @Param('id', ParseIntPipe) id: number,
+  ) {
+    return this.restoreService.restoreInstitution(req.user, id);
   }
 
-  @Patch('student-groups/:id')
-  restoreStudentGroup(@Param('id', ParseIntPipe) id: number) {
-    return this.restoreService.restore('studentGroup', id);
-  }
-
-  @Patch('academic-offerings/:id')
-  restoreAcademicOffering(@Param('id', ParseIntPipe) id: number) {
-    return this.restoreService.restore('academicOffering', id);
-  }
-
-  @Patch('subjects/:id')
-  restoreSubject(@Param('id', ParseIntPipe) id: number) {
-    return this.restoreService.restore('subject', id);
-  }
-
-  @Patch('schedule-entries/:id')
-  restoreScheduleEntry(@Param('id', ParseIntPipe) id: number) {
-    return this.restoreService.restore('weeklyScheduleEntry', id);
-  }
-
-  @Patch('schedule-notes/:id')
-  restoreScheduleNote(@Param('id', ParseIntPipe) id: number) {
-    return this.restoreService.restore('scheduleNote', id);
-  }
-
-  @Patch('schedule-events/:id')
-  restoreScheduleEvent(@Param('id', ParseIntPipe) id: number) {
-    return this.restoreService.restore('scheduleEvent', id);
-  }
-
-  @Patch('study-materials/:id')
-  restoreStudyMaterial(@Param('id', ParseIntPipe) id: number) {
-    return this.restoreService.restore('studyMaterial', id);
-  }
-
-  @Patch('recovery-requests/:id')
-  restoreRecoveryRequest(@Param('id', ParseIntPipe) id: number) {
-    return this.restoreService.restore('recoveryRequest', id);
-  }
-
-  @Patch('notifications/:id')
-  restoreNotification(@Param('id', ParseIntPipe) id: number) {
-    return this.restoreService.restore('notification', id);
+  // Legacy routes remain explicitly denied rather than silently enabling
+  // generic restoration of data-plane records without domain invariants.
+  @Patch([
+    'student-groups/:id',
+    'academic-offerings/:id',
+    'subjects/:id',
+    'schedule-entries/:id',
+    'schedule-notes/:id',
+    'schedule-events/:id',
+    'study-materials/:id',
+    'recovery-requests/:id',
+    'notifications/:id',
+  ])
+  denyAcademicRestore() {
+    return this.restoreService.denyAcademicRestore();
   }
 }

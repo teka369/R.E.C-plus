@@ -138,6 +138,7 @@ model User {
   email              String   @unique
   codigo             String   @unique @default(cuid())
   password           String
+  passwordExact      Boolean  @default(false)
   mustChangePassword Boolean  @default(false)
   authVersion        Int      @default(0)
   role               Role     @default(ESTUDIANTE)
@@ -171,7 +172,7 @@ model User {
   authSessions       AuthSession[]
   passwordResetTokens PasswordResetToken[]
   pushTokens          PushToken[]
-  institution         Institution? @relation(fields: [institutionId], references: [id], onDelete: SetNull)
+  institution         Institution? @relation(fields: [institutionId], references: [id], onDelete: Restrict)
 
   @@index([institutionId])
   @@index([publicId])
@@ -231,7 +232,7 @@ model InstitutionGradingPolicy {
   createdAt            DateTime  @default(now())
   updatedAt            DateTime  @updatedAt
 
-  institution          Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  institution          Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict)
   gradingMode        GradingMode @default(SIMPLE)
   competencyWeights  Json        @default("{\"COGNITIVE\":30,\"PROCEDURAL\":30,\"ATTITUDINAL\":30,\"SELF_EVAL\":5,\"CO_EVAL\":5}")
 }
@@ -258,7 +259,7 @@ model AcademicPeriod {
   recoveryConfigs   RecoveryConfig[]    @relation("RecoveryConfigPeriod")
   recoverySchedules RecoverySchedule[]  @relation("RecoverySchedulePeriod")
   syllabi           Syllabus[]
-  institution       Institution         @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  institution       Institution         @relation(fields: [institutionId], references: [id], onDelete: Restrict)
 
   @@unique([institutionId, codigo])
   @@index([institutionId])
@@ -273,7 +274,7 @@ model Grade {
   groups    Group[]
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  institution Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict)
 
   @@unique([institutionId, nombre])
   @@index([institutionId])
@@ -284,7 +285,7 @@ model Group {
   institutionId      Int
   nombre             String
   gradeId            Int
-  grade              Grade    @relation(fields: [gradeId], references: [id], onDelete: Cascade)
+  grade              Grade    @relation(fields: [gradeId], references: [id], onDelete: Restrict)
   directorId         Int?
   director           User?    @relation("GroupDirector", fields: [directorId], references: [id], onDelete: SetNull)
   students           StudentGroup[]
@@ -304,9 +305,11 @@ model Group {
   academicRecords    StudentAcademicRecord[]
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
-  institution        Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  institution        Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict)
 
   @@unique([nombre, gradeId])
+  // FK checks when deleting an unused grade must not scan all groups.
+  @@index([gradeId])
   @@index([institutionId])
 }
 
@@ -328,7 +331,7 @@ model GradePerformance {
   createdAt                         DateTime @default(now())
   updatedAt                         DateTime @updatedAt
 
-  group                             Group          @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group                             Group          @relation(fields: [groupId], references: [id], onDelete: Restrict)
   academicPeriod                    AcademicPeriod @relation(fields: [academicPeriodId], references: [id], onDelete: Cascade)
   topStudents                       PerformanceTopStudent[]
 
@@ -353,7 +356,7 @@ model Subject {
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
   deletedAt          DateTime?
-  institution        Institution @relation(fields: [institutionId], references: [id], onDelete: Cascade)
+  institution        Institution @relation(fields: [institutionId], references: [id], onDelete: Restrict)
 
   @@unique([institutionId, nombre])
   @@index([institutionId])
@@ -380,7 +383,7 @@ model StudentAcademicRecord {
 
   academicOfferingId     Int?
   student                User              @relation("AcademicRecordStudent", fields: [studentId], references: [id], onDelete: Cascade)
-  group                  Group             @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group                  Group             @relation(fields: [groupId], references: [id], onDelete: Restrict)
   subject                Subject           @relation(fields: [subjectId], references: [id], onDelete: Cascade)
   updatedByTeacher       User?             @relation("AcademicRecordTeacher", fields: [updatedByTeacherId], references: [id], onDelete: SetNull)
   academicOffering       AcademicOffering? @relation(fields: [academicOfferingId, groupId, subjectId], references: [id, groupId, subjectId], onDelete: Restrict, onUpdate: Restrict, map: "StudentAcademicRecord_academicOfferingId_fkey")
@@ -403,7 +406,7 @@ model StudentGroup {
   status           EnrollmentStatus  @default(ACTIVE)
   endedAt          DateTime?
   student          User              @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  group            Group             @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group            Group             @relation(fields: [groupId], references: [id], onDelete: Restrict)
   academicPeriod   AcademicPeriod    @relation(fields: [academicPeriodId], references: [id], onDelete: Cascade)
   evaluationGrades EvaluationGrade[]
   createdAt        DateTime          @default(now())
@@ -423,7 +426,7 @@ model GroupSubject {
   academicPeriodId Int?
   weeklyHours      Int?
   isActive         Boolean         @default(true)
-  group            Group           @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group            Group           @relation(fields: [groupId], references: [id], onDelete: Restrict)
   subject          Subject         @relation(fields: [subjectId], references: [id], onDelete: Cascade)
   academicPeriod   AcademicPeriod? @relation(fields: [academicPeriodId], references: [id], onDelete: SetNull)
   academicOfferings AcademicOffering[]
@@ -445,7 +448,7 @@ model AcademicOffering {
   updatedAt        DateTime        @updatedAt
   deletedAt        DateTime?
 
-  group            Group           @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group            Group           @relation(fields: [groupId], references: [id], onDelete: Restrict)
   subject          Subject         @relation(fields: [subjectId], references: [id], onDelete: Cascade)
   academicPeriod   AcademicPeriod  @relation(fields: [academicPeriodId], references: [id], onDelete: Cascade)
   groupSubject     GroupSubject?   @relation(fields: [groupSubjectId], references: [id], onDelete: SetNull)
@@ -472,7 +475,7 @@ model TeacherAssignment {
   subjectId         Int
   academicOfferingId Int?
   teacher           User              @relation(fields: [teacherId], references: [id], onDelete: Cascade)
-  group             Group             @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group             Group             @relation(fields: [groupId], references: [id], onDelete: Restrict)
   subject           Subject           @relation(fields: [subjectId], references: [id], onDelete: Cascade)
   academicOffering  AcademicOffering? @relation(fields: [academicOfferingId], references: [id], onDelete: SetNull)
   createdAt         DateTime          @default(now())
@@ -517,7 +520,7 @@ model StudyMaterial {
   deletedAt          DateTime?
 
   subject            Subject          @relation(fields: [subjectId], references: [id], onDelete: Cascade)
-  group              Group            @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group              Group            @relation(fields: [groupId], references: [id], onDelete: Restrict)
   teacher            User             @relation(fields: [teacherId], references: [id], onDelete: Cascade)
   academicOffering   AcademicOffering? @relation(fields: [academicOfferingId], references: [id], onDelete: SetNull)
 
@@ -546,7 +549,7 @@ model Syllabus {
   updatedAt          DateTime @updatedAt
 
   subject            Subject           @relation(fields: [subjectId], references: [id], onDelete: Cascade)
-  group              Group             @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group              Group             @relation(fields: [groupId], references: [id], onDelete: Restrict)
   teacher            User              @relation(fields: [teacherId], references: [id], onDelete: Cascade)
   academicOffering   AcademicOffering? @relation(fields: [academicOfferingId], references: [id], onDelete: SetNull)
   academicPeriod     AcademicPeriod?   @relation(fields: [academicPeriodId], references: [id], onDelete: SetNull)
@@ -564,7 +567,7 @@ model GroupInfo {
   summary    String?
   updatedAt  DateTime @updatedAt
 
-  group           Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group           Group    @relation(fields: [groupId], references: [id], onDelete: Restrict)
   infoHighlights  GroupInfoHighlight[]
   infoMetrics     GroupInfoMetric[]
   infoLinks       GroupInfoLink[]
@@ -588,7 +591,7 @@ model Feedback {
 
   teacher    User     @relation("FeedbackTeacher", fields: [teacherId], references: [id], onDelete: Cascade)
   student    User     @relation("FeedbackStudent", fields: [studentId], references: [id], onDelete: Cascade)
-  group      Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group      Group    @relation(fields: [groupId], references: [id], onDelete: Restrict)
   subject    Subject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
 
   @@index([studentId])
@@ -650,7 +653,7 @@ model WeeklyScheduleEntry {
   createdAt    DateTime @default(now())
   deletedAt DateTime?
 
-  group        Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group        Group    @relation(fields: [groupId], references: [id], onDelete: Restrict)
   teacher      User     @relation("ScheduleEntryTeacher", fields: [teacherId], references: [id], onDelete: Cascade)
   subject      Subject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
 
@@ -668,7 +671,7 @@ model ScheduleNote {
 
   deletedAt DateTime?
 
-  group     Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group     Group    @relation(fields: [groupId], references: [id], onDelete: Restrict)
   teacher   User     @relation("ScheduleNoteTeacher", fields: [teacherId], references: [id], onDelete: Cascade)
 
   @@index([groupId])
@@ -688,7 +691,7 @@ model ScheduleEvent {
   createdAt DateTime @default(now())
   deletedAt DateTime?
 
-  group     Group    @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group     Group    @relation(fields: [groupId], references: [id], onDelete: Restrict)
   teacher   User     @relation("ScheduleEventTeacher", fields: [teacherId], references: [id], onDelete: Cascade)
 
   @@index([groupId])
@@ -715,7 +718,7 @@ model RecoveryRequest {
 
   student        User                  @relation("RecoveryStudent", fields: [studentId], references: [id], onDelete: Cascade)
   teacher        User                  @relation("RecoveryTeacher", fields: [teacherId], references: [id], onDelete: Cascade)
-  group          Group                 @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  group          Group                 @relation(fields: [groupId], references: [id], onDelete: Restrict)
   subject        Subject               @relation(fields: [subjectId], references: [id], onDelete: Cascade)
   activities     RecoveryActivity[]
   messages       RecoveryMessage[]

@@ -11,6 +11,7 @@ import { UserRole } from '../users/dto/user-role.enum';
 type AuthenticatedRequest = {
   user?: {
     role: UserRole;
+    institutionId?: number | null;
   };
 };
 
@@ -32,9 +33,11 @@ export class RolesGuard implements CanActivate {
     if (!user) {
       throw new ForbiddenException('No autenticado');
     }
-    if (user.role === UserRole.SUPER_ADMIN) {
-      return true;
-    }
+    // Platform identity is not a wildcard for institutional roles.
+    if (user.role === UserRole.SUPER_ADMIN && user.institutionId != null)
+      throw new ForbiddenException(
+        'Se requiere un administrador de plataforma global',
+      );
     if (!requiredRoles.includes(user.role)) {
       throw new ForbiddenException('No autorizado');
     }

@@ -12,11 +12,23 @@
  */
 const { createPrismaClient } = require('./create-prisma-client');
 const bcrypt = require('bcryptjs');
+const { assertExactPassword } = require('./password-policy');
 
+const localDb = new URL(process.env.DATABASE_URL || '');
+if (
+  process.env.NODE_ENV === 'production' ||
+  !['postgres:', 'postgresql:'].includes(localDb.protocol) ||
+  [...localDb.searchParams].some(([key, value]) => key !== 'schema' || value !== 'public') ||
+  ['PGHOST', 'PGPORT', 'PGDATABASE', 'PGHOSTADDR', 'PGSERVICE', 'PGSERVICEFILE', 'PGSYSCONFDIR', 'PGOPTIONS'].some(key => process.env[key]) ||
+  !['localhost', '127.0.0.1', '[::1]'].includes(localDb.hostname) ||
+  !['/rec_db', '/recedu_test', '/recedu_e2e'].includes(localDb.pathname)
+) {
+  throw new Error('bootstrap:dev-access solo admite bases locales de desarrollo de REC.');
+}
 const prisma = createPrismaClient();
 
 const defaults = {
-  superAdminEmail: '  ',
+  superAdminEmail: 'admin@rec-dev.local',
   superAdminPassword: 'RecDev2026!Sa',
   secretariaEmail: 'secretaria@rec-dev.local',
   secretariaPassword: 'RecDev2026!Se',
@@ -31,12 +43,6 @@ async function ensureInstitution() {
   let inst = await prisma.institution.findUnique({ where: { slug } });
   if (inst) {
     return inst;
-  }
-
-  const any = await prisma.institution.findFirst({ orderBy: { id: 'asc' } });
-  if (any) {
-    console.log(`Usando institución existente id=${any.id} (${any.nombre})`);
-    return any;
   }
 
   inst = await prisma.institution.create({
@@ -58,21 +64,13 @@ async function ensureSuperAdmin() {
   const password = process.env.SUPER_ADMIN_PASSWORD || defaults.superAdminPassword;
   const nombres = process.env.SUPER_ADMIN_NOMBRES || 'Super';
   const apellidos = process.env.SUPER_ADMIN_APELLIDOS || 'Administrador';
-  if (password.length < 10) {
-    throw new Error('SUPER_ADMIN_PASSWORD debe tener al menos 10 caracteres');
-  }
+  assertExactPassword(password, 'SUPER_ADMIN_PASSWORD', 10);
 
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
-    if (existing.role !== 'SUPER_ADMIN') {
-      await prisma.user.update({
-        where: { id: existing.id },
-        data: { role: 'SUPER_ADMIN', institutionId: null },
-      });
-      console.log(`Usuario ${email} promovido a SUPER_ADMIN.`);
-    } else {
-      console.log(`SUPER_ADMIN ya existe: ${email}`);
-    }
+    if (existing.role !== 'SUPER_ADMIN' || existing.institutionId !== null || existing.deletedAt)
+      throw new Error('El correo del Super Admin pertenece a otra cuenta o está archivado.');
+    console.log(`SUPER_ADMIN ya existe: ${email}`);
     return { email, password: '(la que ya tenías; no se cambió aquí)' };
   }
 
@@ -84,6 +82,7 @@ async function ensureSuperAdmin() {
       apellidos,
       email,
       password: hashed,
+      passwordExact: true,
       role: 'SUPER_ADMIN',
     },
   });
@@ -98,27 +97,13 @@ async function ensureSecretaria(institutionId) {
   const password = process.env.SECRETARIA_PASSWORD || defaults.secretariaPassword;
   const nombres = process.env.SECRETARIA_NOMBRES || 'Secretaría';
   const apellidos = process.env.SECRETARIA_APELLIDOS || 'Demo';
-  if (password.length < 8) {
-    throw new Error('SECRETARIA_PASSWORD debe tener al menos 8 caracteres');
-  }
+  assertExactPassword(password, 'SECRETARIA_PASSWORD', 8);
 
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) {
-    if (existing.role !== 'SECRETARIA') {
-      await prisma.user.update({
-        where: { id: existing.id },
-        data: { role: 'SECRETARIA', institutionId },
-      });
-      console.log(`Usuario ${email} actualizado a SECRETARIA (institución ${institutionId}).`);
-    } else if (existing.institutionId !== institutionId) {
-      await prisma.user.update({
-        where: { id: existing.id },
-        data: { institutionId },
-      });
-      console.log(`Secretaría ${email} reasignada a institución ${institutionId}.`);
-    } else {
-      console.log(`SECRETARIA ya existe: ${email}`);
-    }
+    if (existing.role !== 'SECRETARIA' || existing.institutionId !== institutionId || existing.deletedAt)
+      throw new Error('El correo de Secretaría pertenece a otra cuenta/colegio o está archivado.');
+    console.log(`SECRETARIA ya existe: ${email}`);
     return { email, password: '(la que ya tenías; no se cambió aquí)' };
   }
 
@@ -130,6 +115,7 @@ async function ensureSecretaria(institutionId) {
       apellidos,
       email,
       password: hashed,
+      passwordExact: true,
       role: 'SECRETARIA',
     },
   });
@@ -138,6 +124,11 @@ async function ensureSecretaria(institutionId) {
 }
 
 async function main() {
+  const [target] = await prisma.$queryRaw`SELECT current_database() AS database, host(inet_server_addr()) AS host, inet_server_port() AS port, current_schema() AS schema`;
+  if (!target || target.database !== localDb.pathname.slice(1) ||
+      !['127.0.0.1', '::1'].includes(target.host) || target.port !== Number(localDb.port || 5432) || target.schema !== 'public') {
+    throw new Error('La conexión real no coincide con la base local autorizada para desarrollo.');
+  }
   const inst = await ensureInstitution();
   const superCreds = await ensureSuperAdmin();
   const secCreds = await ensureSecretaria(inst.id);

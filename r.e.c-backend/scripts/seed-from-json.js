@@ -1,5 +1,6 @@
 const { createPrismaClient } = require('./create-prisma-client');
 const bcrypt = require('bcryptjs');
+const { assertExactPassword } = require('./password-policy');
 const fs = require('fs');
 const path = require('path');
 
@@ -68,7 +69,14 @@ async function main() {
       }
     }
 
-    const hashedPassword = await bcrypt.hash(passwordFinal, 10);
+    // Missing/invalid credentials must be reported, never normalized or hashed implicitly.
+    try {
+      assertExactPassword(passwordFinal, 'password');
+    } catch {
+      console.warn(`Contraseña no válida, se omite: ${email}`);
+      continue;
+    }
+    const hashedPassword = await bcrypt.hash(passwordFinal, 12);
 
     await prisma.user.create({
       data: {
@@ -76,6 +84,8 @@ async function main() {
         apellidos,
         email,
         password: hashedPassword,
+        passwordExact: true,
+        mustChangePassword: true,
         role: roleFinal,
       },
     });

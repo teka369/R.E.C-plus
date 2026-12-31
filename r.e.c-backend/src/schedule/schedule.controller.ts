@@ -31,19 +31,19 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 type AuthenticatedRequest = { user: Actor };
 
 @Controller('schedule')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.SECRETARIA, UserRole.PROFESOR, UserRole.ESTUDIANTE)
 @ApiTags('Schedule')
 @ApiBearerAuth()
 export class ScheduleController {
   constructor(private readonly schedule: ScheduleService) {}
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Get('my-groups')
   myGroups(@Req() req: AuthenticatedRequest) {
     return this.schedule.myGroups(req.user);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Get('groups/:groupId/overview')
   overview(
@@ -54,7 +54,6 @@ export class ScheduleController {
   }
 
   // Weekly entries
-  @UseGuards(JwtAuthGuard)
   @Get('groups/:groupId/entries')
   listEntries(
     @Param('groupId', ParseIntPipe) groupId: number,
@@ -63,7 +62,6 @@ export class ScheduleController {
     return this.schedule.listEntries(req.user, groupId);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Post('groups/:groupId/entries')
   createEntry(
@@ -74,7 +72,6 @@ export class ScheduleController {
     return this.schedule.createEntry(req.user, groupId, dto);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Put('entries/:id')
   updateEntry(
@@ -85,7 +82,6 @@ export class ScheduleController {
     return this.schedule.updateEntry(req.user, id, dto);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Delete('entries/:id')
   deleteEntry(
@@ -96,7 +92,6 @@ export class ScheduleController {
   }
 
   // Notes
-  @UseGuards(JwtAuthGuard)
   @Get('groups/:groupId/notes')
   listNotes(
     @Param('groupId', ParseIntPipe) groupId: number,
@@ -105,7 +100,6 @@ export class ScheduleController {
     return this.schedule.listNotes(req.user, groupId);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Post('groups/:groupId/notes')
   createNote(
@@ -116,7 +110,6 @@ export class ScheduleController {
     return this.schedule.createNote(req.user, groupId, dto);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Put('notes/:id')
   updateNote(
@@ -127,7 +120,6 @@ export class ScheduleController {
     return this.schedule.updateNote(req.user, id, dto);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Delete('notes/:id')
   deleteNote(
@@ -138,7 +130,6 @@ export class ScheduleController {
   }
 
   // Events
-  @UseGuards(JwtAuthGuard)
   @Get('groups/:groupId/events')
   listEvents(
     @Param('groupId', ParseIntPipe) groupId: number,
@@ -149,7 +140,6 @@ export class ScheduleController {
     return this.schedule.listEvents(req.user, groupId, startAt, endAt);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Post('groups/:groupId/events')
   createEvent(
@@ -160,7 +150,6 @@ export class ScheduleController {
     return this.schedule.createEvent(req.user, groupId, dto);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Put('events/:id')
   updateEvent(
@@ -171,7 +160,6 @@ export class ScheduleController {
     return this.schedule.updateEvent(req.user, id, dto);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR)
   @Delete('events/:id')
   deleteEvent(

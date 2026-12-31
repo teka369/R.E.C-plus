@@ -1,4 +1,7 @@
 import {
+  ArrayMinSize,
+  ArrayMaxSize,
+  IsDefined,
   IsArray,
   IsEmail,
   IsString,
@@ -21,16 +24,19 @@ export class ProvisionSecretaryDto {
   email: string;
 
   @IsString()
-  @Length(8, 64)
+  @Length(8, 72)
   password: string;
 }
 
 export class ProvisionInstitutionDto {
+  @IsDefined()
   @ValidateNested()
   @Type(() => CreateInstitutionDto)
   institution: CreateInstitutionDto;
 
   @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(10)
   @ValidateNested({ each: true })
   @Type(() => ProvisionSecretaryDto)
   secretarias: ProvisionSecretaryDto[];

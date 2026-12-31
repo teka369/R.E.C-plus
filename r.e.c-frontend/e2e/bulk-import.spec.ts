@@ -19,7 +19,7 @@ test('import parser preserves quoted CSV, row numbers, explicit roles and passwo
     expect(row).toContain('Selecciona un rol válido.');
     expect(row).toContain('Correo duplicado en el archivo.');
   }
-  expect(issues[1]).toContain('Contraseña: mínimo 8 caracteres, máximo 72 bytes.');
+  expect(issues[1]).toContain('La contraseña es demasiado larga. Usa una de hasta 72 bytes.');
   expect(() => parseImportCsv(header + '\n"sin cerrar,X,x@example.edu,PROFESOR')).toThrow(/comillas sin cerrar/);
   expect(() => parseImportCsv('nombres,apellidos,email\nA,B,x@example.edu')).toThrow(/encabezados/);
   expect(() => parseImportCsv(header + '\nA,B,C,x@example.edu,PROFESOR,algo')).toThrow(/columnas/);

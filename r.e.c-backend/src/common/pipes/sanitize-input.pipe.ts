@@ -4,7 +4,18 @@ import {
   Injectable,
   PipeTransform,
 } from '@nestjs/common';
+import { normalizeTextInput } from './normalize-text-input';
 import { multilineTextFields } from './multiline-text.decorator';
+
+// Credentials are opaque strings, not free-form prose. Allow only named
+// body leaves (including the nested provisioning DTO and bulk user array).
+// Never exempt a whole object or query from recursive key validation.
+const CREDENTIAL_FIELDS = new Set([
+  'password',
+  'currentPassword',
+  'newPassword',
+  'confirmPassword',
+]);
 
 const DANGEROUS_KEYS = new Set(['__proto__', 'prototype', 'constructor']);
 
@@ -15,21 +26,31 @@ export class SanitizeInputPipe implements PipeTransform {
       return value;
     }
 
+    if (
+      metadata.type === 'body' &&
+      typeof value === 'string' &&
+      metadata.data != null &&
+      CREDENTIAL_FIELDS.has(metadata.data)
+    ) {
+      return value;
+    }
     return this.sanitize(
       value,
       metadata.type === 'body'
         ? multilineTextFields(metadata.metatype)
         : undefined,
+      metadata.type === 'body',
     );
   }
 
   private sanitize(
     value: unknown,
     multilineFields?: ReadonlySet<string | symbol>,
+    body = false,
     preserveLines = false,
   ): unknown {
     if (Array.isArray(value)) {
-      return value.map((item) => this.sanitize(item));
+      return value.map((item) => this.sanitize(item, undefined, body));
     }
 
     if (value && typeof value === 'object') {
@@ -42,30 +63,21 @@ export class SanitizeInputPipe implements PipeTransform {
             'Payload contiene claves no permitidas',
           );
         }
-        output[key] = this.sanitize(
-          nested,
-          undefined,
-          multilineFields?.has(key) ?? false,
-        );
+        output[key] =
+          body && typeof nested === 'string' && CREDENTIAL_FIELDS.has(key)
+            ? nested
+            : this.sanitize(
+                nested,
+                undefined,
+                body,
+                multilineFields?.has(key) ?? false,
+              );
       }
       return output;
     }
 
     if (typeof value === 'string') {
-      // Sanitizacion defensiva para entradas comunes de inyeccion
-      const trimmed = (
-        preserveLines ? value.replace(/\r\n?/g, '\n') : value
-      ).trim();
-      const normalized = Array.from(trimmed)
-        .filter((char) => {
-          const code = char.charCodeAt(0);
-          return (
-            (code >= 32 && code !== 127) ||
-            (preserveLines && (code === 10 || code === 9))
-          );
-        })
-        .join('');
-      return normalized;
+      return normalizeTextInput(value, preserveLines);
     }
 
     return value;

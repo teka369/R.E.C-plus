@@ -27,18 +27,18 @@ type AuthenticatedRequest = {
 };
 
 @Controller('performance')
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.SECRETARIA, UserRole.PROFESOR, UserRole.ESTUDIANTE)
 @ApiTags('Performance')
 @ApiBearerAuth()
 export class PerformanceController {
   constructor(private readonly performance: PerformanceService) {}
 
-  @UseGuards(JwtAuthGuard)
   @Get('grades/:grade')
   getByGrade(@Param('grade') grade: string, @Req() req: AuthenticatedRequest) {
     return this.performance.getByGrade(req.user, grade);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get('groups/:groupId')
   getByGroup(
     @Param('groupId', ParseIntPipe) groupId: number,
@@ -47,7 +47,6 @@ export class PerformanceController {
     return this.performance.getByGroup(req.user, groupId);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get('grades/:gradeId/ranking')
   getGradeRanking(
     @Param('gradeId', ParseIntPipe) gradeId: number,
@@ -56,7 +55,6 @@ export class PerformanceController {
     return this.performance.getGradeRanking(req.user, gradeId);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR, UserRole.SECRETARIA)
   @Post('grades/:grade')
   upsertByGrade(
@@ -67,7 +65,6 @@ export class PerformanceController {
     return this.performance.upsertByGrade(req.user, grade, dto);
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get('students/:studentId/academic')
   getStudentAcademic(
     @Param('studentId', ParseIntPipe) studentId: number,
@@ -78,7 +75,6 @@ export class PerformanceController {
     return this.performance.getStudentAcademic(req.user, studentId, version);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR, UserRole.SECRETARIA)
   @Get('groups/:groupId/students-academic')
   getGroupAcademicOverview(
@@ -94,7 +90,6 @@ export class PerformanceController {
     );
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.PROFESOR, UserRole.SECRETARIA)
   @Post('groups/:groupId/students/:studentId/subjects/:subjectId/academic')
   upsertStudentAcademic(

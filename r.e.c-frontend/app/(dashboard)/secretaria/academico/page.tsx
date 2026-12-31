@@ -1,5 +1,5 @@
 "use client";
-import React, { Suspense, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Input from "@/components/ui/Input";
 import Button from "@/components/ui/Button";
@@ -23,6 +23,7 @@ type BulkOperationStatus = {
   tone?: "ok" | "error";
 };
 type AcademicoTab = "estructura" | "asignaciones" | "resumen";
+type CatalogRemoval = { kind: "grado" | "grupo"; id: number; label: string };
 
 function AcademicoContent() {
   const { user } = useAuth();
@@ -53,6 +54,23 @@ function AcademicoContent() {
   const [singleAssignmentStatus,setSingleAssignmentStatus]=useState<BulkOperationStatus>({loading:false});
   const [removingSubjectId,setRemovingSubjectId]=useState<number|null>(null);
   const [subjectRemovalError,setSubjectRemovalError]=useState<{groupId:number;message:string}|null>(null);
+
+  const [pendingRemoval, setPendingRemoval] = useState<CatalogRemoval | null>(null);
+  const [removalStatus, setRemovalStatus] = useState<BulkOperationStatus>({loading:false});
+  const [removalNotice, setRemovalNotice] = useState("");
+  const removalNoticeRef = useRef<HTMLParagraphElement>(null);
+  const removalTrigger = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (pendingRemoval) return;
+    // React unmounts the dialog before the browser can reliably restore the
+    // original focus. On cancel, return to its trigger; on success that row
+    // is gone, so focus the announcement instead.
+    const trigger = removalTrigger.current;
+    removalTrigger.current = null;
+    if (removalNotice) removalNoticeRef.current?.focus();
+    else trigger?.focus();
+  }, [pendingRemoval, removalNotice]);
 
   // Estado de edición/eliminación en Resumen
   const [editingGradeId, setEditingGradeId] = useState<number | null>(null);
@@ -110,6 +128,55 @@ function AcademicoContent() {
     });
     return () => controller.abort();
   }, [catalogAttempt]);
+
+  function requestRemoval(target: CatalogRemoval, trigger: HTMLButtonElement) {
+    removalTrigger.current = trigger;
+    setRemovalNotice("");
+    setRemovalStatus({ loading: false });
+    setPendingRemoval(target);
+  }
+
+  async function confirmRemoval() {
+    if (!pendingRemoval || removalStatus.loading) return;
+    const target = pendingRemoval;
+    setRemovalStatus({ loading: true });
+    try {
+      if (target.kind === "grado") {
+        await academicApi.deleteGrade(target.id);
+        setGrades((prev) => prev.filter((grade) => grade.id !== target.id));
+        setGroupGradeId((prev) => prev === String(target.id) ? "" : prev);
+      } else {
+        await academicApi.deleteGroup(target.id);
+        setGroups((prev) => prev.filter((group) => group.id !== target.id));
+        setGroupSubjectsByGroup((prev) => {
+          const next = { ...prev };
+          delete next[target.id];
+          return next;
+        });
+        setSelectedGroupIds((prev) => {
+          const next = { ...prev };
+          delete next[target.id];
+          return next;
+        });
+        setSelectedGroupIdsDirector((prev) => {
+          const next = { ...prev };
+          delete next[target.id];
+          return next;
+        });
+        setAssignGroupId((prev) => prev === String(target.id) ? "" : prev);
+        setAssignDirectorGroupId((prev) => prev === String(target.id) ? "" : prev);
+      }
+      setPendingRemoval(null);
+      setRemovalStatus({ loading: false });
+      setRemovalNotice(`Se eliminó ${target.kind === "grado" ? "el grado" : "el grupo"} ${target.label}.`);
+    } catch (error) {
+      setRemovalStatus({
+        loading: false,
+        tone: "error",
+        message: getErrorMessage(error, "No se pudo completar la eliminación. El registro sigue en la lista."),
+      });
+    }
+  }
 
   async function loadGroupSubjects(groupId: number): Promise<void> {
     const cached = groupSubjectsByGroup[groupId];
@@ -493,6 +560,8 @@ function AcademicoContent() {
         </div>
       )}
       <h3 className="font-medium">Resumen</h3>
+      <p className="text-sm text-rec-text-muted">Solo se pueden eliminar grados sin grupos y grupos sin registros vinculados. REC protege el historial, incluso si los datos ya están archivados.</p>
+      {removalNotice && <p ref={removalNoticeRef} role="status" tabIndex={-1} className="sec-card p-3 text-sm text-rec-text-primary">{removalNotice}</p>}
       <div className="sec-grid-cards">
         <div className="sec-stat">
           <p className="text-xs text-rec-text-muted">Grados</p>
@@ -551,12 +620,9 @@ function AcademicoContent() {
                         <button className="px-2 py-1 rounded text-xs rec-btn-secondary" onClick={() => { setEditingGradeId(g.id); setEditingGradeName(g.nombre); }}>Editar</button>
                         <button
                           className="px-2 py-1 rounded text-xs rec-btn-secondary text-rec-danger-text hover:bg-rec-danger-bg"
-                          onClick={async () => {
-                            await academicApi.deleteGrade(g.id);
-                            setGrades((prev) => prev.filter((x) => x.id !== g.id));
-                            // También actualizar grupos vinculados
-                            setGroups((prev) => prev.filter((gr) => gr.grade?.id !== g.id));
-                          }}
+                          type="button"
+                          aria-label={`Eliminar grado ${g.nombre}`}
+                          onClick={(event) => requestRemoval({kind: "grado", id: g.id, label: g.nombre}, event.currentTarget)}
                         >Eliminar</button>
                       </>
                     )}
@@ -659,12 +725,9 @@ function AcademicoContent() {
                         <button className="px-2 py-1 rounded text-xs rec-btn-secondary" onClick={() => { setEditingGroupId(gr.id); setEditingGroupName(gr.nombre); }}>Editar</button>
                         <button
                           className="px-2 py-1 rounded text-xs rec-btn-secondary text-rec-danger-text hover:bg-rec-danger-bg"
-                          onClick={async () => {
-                            const label = `${gr.grade?.nombre ?? gr.gradeId}-${gr.nombre}`;
-                            if (!window.confirm(`¿Eliminar el grupo ${label}? Esta acción no se puede deshacer desde esta pantalla.`)) return;
-                            await academicApi.deleteGroup(gr.id);
-                            setGroups((prev) => prev.filter((x) => x.id !== gr.id));
-                          }}
+                          type="button"
+                          aria-label={`Eliminar grupo ${gr.grade?.nombre ?? gr.gradeId}-${gr.nombre}`}
+                          onClick={(event) => requestRemoval({kind: "grupo", id: gr.id, label: `${gr.grade?.nombre ?? gr.gradeId}-${gr.nombre}`}, event.currentTarget)}
                         >Eliminar</button>
                         <button className="px-2 py-1 rounded text-xs rec-btn-secondary" onClick={() => { setEditingDirectorGroupId(gr.id); setEditingDirectorId(""); }}>Cambiar director</button>
                         <button
@@ -790,8 +853,55 @@ function AcademicoContent() {
         </div>
       </div>
       )}
+      {pendingRemoval && <CatalogRemovalDialog
+        target={pendingRemoval}
+        status={removalStatus}
+        onCancel={() => {
+          if (!removalStatus.loading) {
+            setPendingRemoval(null);
+            setRemovalStatus({ loading: false });
+          }
+        }}
+        onConfirm={() => void confirmRemoval()}
+      />}
     </section>
   );
+}
+
+function CatalogRemovalDialog({target, status, onCancel, onConfirm}: {
+  target: CatalogRemoval;
+  status: BulkOperationStatus;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return <dialog
+    ref={ref}
+    aria-labelledby="catalog-removal-title"
+    aria-describedby="catalog-removal-description"
+    onCancel={(event) => { event.preventDefault(); onCancel(); }}
+    className="fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5 text-rec-text-primary shadow-2xl backdrop:bg-rec-ink/50"
+  >
+    <h2 id="catalog-removal-title" className="text-lg font-bold">¿Eliminar {target.kind}?</h2>
+    <p className="mt-3 break-words rounded-xl border border-rec-border-default bg-rec-bg-base p-3 text-sm font-semibold">{target.label}</p>
+    <p id="catalog-removal-description" className="mt-3 text-sm text-rec-text-muted">
+      {target.kind === "grado"
+        ? "Solo se puede eliminar un grado que no tenga ningún grupo. No se borrarán grupos ni historiales vinculados."
+        : "Solo se puede eliminar un grupo si no tiene matrículas, materias, notas, horarios ni otros registros (incluidos los archivados)."}
+      {" "}La eliminación de un registro sin uso es definitiva.
+    </p>
+    {status.message && <p role="alert" className="mt-3 text-sm text-rec-danger-text">{status.message}</p>}
+    <div className="mt-5 flex flex-wrap justify-end gap-2">
+      <button type="button" autoFocus disabled={status.loading} onClick={onCancel} className="min-h-11 rounded-xl border border-rec-border-strong px-4 text-sm">Cancelar</button>
+      <button type="button" disabled={status.loading} onClick={onConfirm} className="min-h-11 rounded-xl bg-rec-danger-solid px-4 text-sm font-semibold text-rec-text-on-media disabled:opacity-50">{status.loading ? "Comprobando…" : "Sí, eliminar"}</button>
+    </div>
+  </dialog>;
 }
 
 export default function AcademicoPage() {

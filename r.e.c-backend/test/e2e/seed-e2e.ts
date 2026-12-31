@@ -6,6 +6,7 @@ import { assertPrismaDisposableConnection } from '../helpers/assert-prisma-dispo
 import { verifyDisposableConnections } from '../helpers/verify-disposable-connection';
 import * as bcrypt from 'bcryptjs';
 import { assertE2eDatabase } from './assert-e2e-database';
+import { resetSyntheticInstitution } from './disposable-catalog-cleanup';
 
 const SLUG = 'e2e-recedu';
 const CATALOG_SLUG = 'e2e-recedu-catalog';
@@ -132,14 +133,7 @@ async function main() {
 
   try {
     await assertPrismaDisposableConnection(prisma, target);
-    const existing = await prisma.institution.findUnique({
-      where: { slug: SLUG },
-      select: { id: true },
-    });
-    if (existing) {
-      await prisma.user.deleteMany({ where: { institutionId: existing.id } });
-      await prisma.institution.delete({ where: { id: existing.id } });
-    }
+    await resetSyntheticInstitution(prisma, SLUG);
 
     const institution = await prisma.institution.create({
       data: { nombre: 'E2E Recedu', slug: SLUG },
@@ -211,6 +205,7 @@ async function main() {
       apellidos: person.apellidos,
       email: person.email,
       password,
+      passwordExact: true,
       role,
       mustChangePassword: false,
     });
@@ -285,16 +280,7 @@ async function main() {
     }
 
     // Institución aparte: no altera los datos de las pruebas de otros roles.
-    const existingCatalog = await prisma.institution.findUnique({
-      where: { slug: CATALOG_SLUG },
-      select: { id: true },
-    });
-    if (existingCatalog) {
-      await prisma.user.deleteMany({
-        where: { institutionId: existingCatalog.id },
-      });
-      await prisma.institution.delete({ where: { id: existingCatalog.id } });
-    }
+    await resetSyntheticInstitution(prisma, CATALOG_SLUG);
     const catalogInstitution = await prisma.institution.create({
       data: { nombre: 'E2E Catálogo grande', slug: CATALOG_SLUG },
     });
@@ -324,6 +310,7 @@ async function main() {
         apellidos: 'Catálogo E2E',
         email: fixture.catalog.email,
         password,
+        passwordExact: true,
         role: 'SECRETARIA',
         mustChangePassword: false,
       },
@@ -340,6 +327,7 @@ async function main() {
           apellidos: suffix,
           email: `catalog-teacher-${suffix}@e2e.test`,
           password,
+          passwordExact: true,
           role: 'PROFESOR' as const,
           mustChangePassword: false,
         };
@@ -348,16 +336,7 @@ async function main() {
 
     // Dedicated school and platform account for period-lifecycle browser QA.
     // This fixture is recreated only after the same disposable-DB guard.
-    const previousRollover = await prisma.institution.findUnique({
-      where: { slug: ROLLOVER_SLUG },
-      select: { id: true },
-    });
-    if (previousRollover) {
-      await prisma.user.deleteMany({
-        where: { institutionId: previousRollover.id },
-      });
-      await prisma.institution.delete({ where: { id: previousRollover.id } });
-    }
+    await resetSyntheticInstitution(prisma, ROLLOVER_SLUG);
     await prisma.user.deleteMany({
       where: {
         email: fixture.users.superAdmin.email,
@@ -369,6 +348,7 @@ async function main() {
       data: {
         ...fixture.users.superAdmin,
         password,
+        passwordExact: true,
         role: 'SUPER_ADMIN',
         mustChangePassword: false,
       },
@@ -427,6 +407,7 @@ async function main() {
         apellidos: 'Rollover',
         email: 'e2e.rolloverteacher@e2e.test',
         password,
+        passwordExact: true,
         role: 'PROFESOR',
       },
     });
@@ -451,6 +432,7 @@ async function main() {
         apellidos: 'Rollover',
         email: fixture.rollover.secretaryEmail,
         password,
+        passwordExact: true,
         role: 'SECRETARIA',
       },
     });

@@ -1,5 +1,6 @@
 import { UserRole } from '../users/dto/user-role.enum';
 import { Actor, resolveInstitutionId } from './tenant';
+import { assertGlobalPlatformIdentity } from '../auth/platform-admin-lock';
 
 /**
  * Clase base para servicios que operan dentro de un tenant (institución).
@@ -26,14 +27,18 @@ export abstract class TenantScopedService {
 
   /**
    * Objeto parcial de filtro Prisma para consultas sobre el modelo Group.
-   * SUPER_ADMIN recibe {} (sin filtro) para acceso total.
+   * SUPER_ADMIN global recibe {} únicamente en los servicios de catálogo
+   * que autorizan explícitamente el plano de control. No usar para datos personales.
    * Cualquier otro rol recibe { institutionId: <valor del JWT> }.
    *
    * Uso típico:
    *   prisma.group.findMany({ where: { ...this.scopeToInstitution(actor) } })
    */
   protected scopeToInstitution(actor: Actor): { institutionId?: number } {
-    if (actor.role === UserRole.SUPER_ADMIN) return {};
+    if (actor.role === UserRole.SUPER_ADMIN) {
+      assertGlobalPlatformIdentity(actor);
+      return {};
+    }
     return { institutionId: resolveInstitutionId(actor) };
   }
 

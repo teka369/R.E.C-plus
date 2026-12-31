@@ -109,10 +109,7 @@ export class PerformanceService extends TenantScopedService {
   }
 
   private async ensureWriteAccess(actor: Actor, groupId: number) {
-    if (
-      actor.role === UserRole.SECRETARIA ||
-      actor.role === UserRole.SUPER_ADMIN
-    ) {
+    if (actor.role === UserRole.SECRETARIA) {
       const group = await this.prisma.group.findFirst({
         where: { id: groupId, ...this.scopeToInstitution(actor) },
         select: { id: true },

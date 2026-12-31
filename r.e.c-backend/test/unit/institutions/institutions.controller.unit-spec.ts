@@ -14,9 +14,7 @@ describe('InstitutionsController', () => {
       findAll: jest.fn(),
       findOne: jest.fn(),
       findOneByPublicId: jest.fn(),
-      update: jest.fn(),
       updateByPublicId: jest.fn(),
-      delete: jest.fn(),
       deleteByPublicId: jest.fn(),
       listPeriods: jest.fn(),
       listPeriodsByPublicId: jest.fn(),
@@ -36,14 +34,14 @@ describe('InstitutionsController', () => {
 
   it('create delegates', () => {
     const dto = { nombre: 'Inst' } as any;
-    controller.create(dto);
-    expect(service.create).toHaveBeenCalledWith(dto);
+    controller.create(req, dto);
+    expect(service.create).toHaveBeenCalledWith(req.user, dto);
   });
 
   it('provision delegates', () => {
     const dto = { nombre: 'Inst', adminEmail: 'a@b.co' } as any;
-    controller.provision(dto);
-    expect(service.provision).toHaveBeenCalledWith(dto);
+    controller.provision(req, dto);
+    expect(service.provision).toHaveBeenCalledWith(req.user, dto);
   });
 
   it('findAll delegates', () => {
@@ -58,13 +56,22 @@ describe('InstitutionsController', () => {
 
   it('update delegates', () => {
     const dto = { nombre: 'Updated' } as any;
-    controller.update('uuid-inst-5', dto);
-    expect(service.updateByPublicId).toHaveBeenCalledWith('uuid-inst-5', dto);
+    controller.update(req, 'uuid-inst-5', dto);
+    expect(service.updateByPublicId).toHaveBeenCalledWith(
+      req.user,
+      'uuid-inst-5',
+      dto,
+    );
   });
 
   it('remove delegates', () => {
-    controller.remove('uuid-inst-5');
-    expect(service.deleteByPublicId).toHaveBeenCalledWith('uuid-inst-5');
+    const dto = { confirmationName: 'Colegio' };
+    controller.remove(req, 'uuid-inst-5', dto);
+    expect(service.deleteByPublicId).toHaveBeenCalledWith(
+      req.user,
+      'uuid-inst-5',
+      dto,
+    );
   });
 
   it('listPeriods delegates', () => {

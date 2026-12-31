@@ -101,6 +101,6 @@ docker exec postgres_rec createdb -U postgres recedu_test
 
 ## Datos de desarrollo
 
-`pnpm run bootstrap:dev-access` es idempotente: no duplica emails y reasigna rol/institución si el usuario ya existe. No lo ejecutes contra una base real.
+`pnpm run bootstrap:dev-access` es idempotente: no duplica emails ni reasigna roles o colegios de cuentas existentes. Sólo permite las bases de desarrollo REC por loopback y verifica el destino real antes de escribir. Si el correo ya pertenece a una cuenta incompatible, detente y revisa la configuración.
 
 El seed de la migración `20251030223149_seed_secretaria` inserta una secretaria con contraseña en texto plano; el login actual compara con bcrypt, así que esa cuenta no sirve para entrar. Usa la que crea `bootstrap:dev-access`.

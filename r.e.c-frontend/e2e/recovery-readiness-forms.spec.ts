@@ -1,5 +1,6 @@
 import { expect, test, type BrowserContext } from '@playwright/test';
 import { loadE2eFixture } from './fixtures/load-fixture';
+import { disposeUsedAcademicGroup } from './fixtures/dispose-academic-group';
 import { dismissWelcomeIfPresent } from './fixtures/dismiss-welcome';
 
 async function login(context: BrowserContext, role: 'profesor' | 'secretaria') {
@@ -74,7 +75,7 @@ test('P0 material creation limits subject selector to exact assigned group and r
   } finally {
     expect((await request.delete(`/api/rec/academic/teachers/assignments/${assignmentId}`)).ok()).toBeTruthy();
     expect((await request.delete(`/api/rec/academic/group-subjects/${Number((await groupSubject.json()).id)}`)).ok()).toBeTruthy();
-    expect((await request.delete(`/api/rec/academic/groups/${groupId}`)).ok()).toBeTruthy();
+    await disposeUsedAcademicGroup(request, groupId, 'Ciclo33 grupo alterno');
     expect((await request.delete(`/api/rec/academic/subjects/${subjectId}`)).ok()).toBeTruthy();
     await staff.close();
   }

@@ -48,12 +48,13 @@ function CrearUsuarioContent() {
       return;
     }
     // SECRETARIA: contraseña requerida
-    if (role === "SECRETARIA" && !password.trim()) {
+    if (role === "SECRETARIA" && !password) {
       setError("La contraseña es obligatoria para secretaría");
       return;
     }
-    if (password && newPasswordError(password)) {
-      setError(newPasswordError(password));
+    const policyError = password ? newPasswordError(password) : null;
+    if (policyError) {
+      setError(policyError);
       return;
     }
     try {
@@ -97,9 +98,9 @@ function CrearUsuarioContent() {
           </p>
           <div className="rounded-xl border border-rec-warning-border bg-rec-warning-bg p-4 space-y-2">
             <p className="text-sm"><strong>Código:</strong> <code className="rounded bg-rec-bg-elevated px-2 py-0.5 text-sm font-mono border">{createdUser.codigo}</code></p>
-            <p className="text-sm"><strong>Contraseña inicial:</strong> <code className="rounded bg-rec-bg-elevated px-2 py-0.5 text-sm font-mono border">{usedPassword}</code></p>
+            <p className="text-sm"><strong>Contraseña inicial:</strong> <code className="rounded bg-rec-bg-elevated px-2 py-0.5 text-sm font-mono border whitespace-pre-wrap break-all">{usedPassword}</code></p>
             <p className="mt-2 text-xs text-rec-warning-text">
-              {password.trim()
+              {password
                 ? "Se usó la contraseña proporcionada."
                 : "Se generó una contraseña temporal distinta del código. El usuario debe cambiarla en el primer acceso."}
             </p>

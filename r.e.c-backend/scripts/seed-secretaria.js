@@ -1,5 +1,6 @@
 const { createPrismaClient } = require('./create-prisma-client');
 const bcrypt = require('bcryptjs');
+const { assertExactPassword } = require('./password-policy');
 const prisma = createPrismaClient();
 
 (async () => {
@@ -9,6 +10,7 @@ const prisma = createPrismaClient();
     if (!initial || initial.length < 12 || initial === 'admin12345') {
       throw new Error('Define SECRETARIA_BOOTSTRAP_PASSWORD (>=12, no admin12345) antes de ejecutar este script');
     }
+    assertExactPassword(initial, 'SECRETARIA_BOOTSTRAP_PASSWORD', 12);
     const hashed = await bcrypt.hash(initial, 12);
     await prisma.user.create({
       data: {
@@ -16,6 +18,8 @@ const prisma = createPrismaClient();
         apellidos: 'Retaria',
         email: 'secretaria@iejavieralondonobarriosevilla.edu.co',
         password: hashed,
+        passwordExact: true,
+        mustChangePassword: true,
         role: 'SECRETARIA',
       },
     });

@@ -28,6 +28,7 @@ describe('UsersService (unit)', () => {
     pushToken: { deleteMany: jest.fn() },
     authSession: { updateMany: jest.fn(), findFirst: jest.fn() },
     passwordResetToken: { updateMany: jest.fn() },
+    auditLog: { create: jest.fn() },
     $transaction: jest.fn(),
     $queryRaw: jest.fn(),
   };
@@ -178,7 +179,25 @@ describe('UsersService (unit)', () => {
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
-    it('SUPER_ADMIN puede crear otro SUPER_ADMIN', async () => {
+    it('platform only creates scoped secretary accounts, not other platform administrators', async () => {
+      const dto = {
+        nombres: 'Admin',
+        apellidos: 'Two',
+        email: 'admin2@test.co',
+        password: 'SecurePass!',
+      };
+      await expect(
+        service.create(superAdmin, { ...dto, role: UserRole.SUPER_ADMIN }),
+      ).rejects.toThrow(ForbiddenException);
+      await expect(
+        service.create(superAdmin, {
+          ...dto,
+          role: UserRole.PROFESOR,
+          institutionId: 5,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.user.create).not.toHaveBeenCalled();
+      expect(bcrypt.hash).not.toHaveBeenCalled();
       mockLocks([
         {
           ...actorRow,
@@ -186,22 +205,28 @@ describe('UsersService (unit)', () => {
           institutionId: null as unknown as number,
           role: UserRole.SUPER_ADMIN,
         },
-        targetRow,
       ]);
+      prisma.authSession.findFirst.mockResolvedValue({ id: 7 });
       prisma.user.create.mockResolvedValue({
         id: 300,
-        role: UserRole.SUPER_ADMIN,
+        publicId: 'uuid-300',
+        institutionId: 5,
+        mustChangePassword: true,
+        role: UserRole.SECRETARIA,
       });
-
-      const result = await service.create(superAdmin, {
-        nombres: 'Admin',
-        apellidos: 'Two',
-        email: 'admin2@test.co',
-        role: UserRole.SUPER_ADMIN,
-        password: 'SecurePass!',
-      });
-
-      expect(result.role).toBe(UserRole.SUPER_ADMIN);
+      const result = await service.create(
+        { ...superAdmin, sessionFamilyId: 'synthetic-family' },
+        { ...dto, role: UserRole.SECRETARIA, institutionId: 5 },
+      );
+      expect(result.role).toBe(UserRole.SECRETARIA);
+      expect(prisma.user.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            institutionId: 5,
+            role: UserRole.SECRETARIA,
+          }),
+        }),
+      );
     });
   });
 
@@ -235,7 +260,7 @@ describe('UsersService (unit)', () => {
       );
     });
 
-    it('SUPER_ADMIN puede filtrar por institutionId', async () => {
+    it('platform lists only secretaries of a chosen school without recovery codes', async () => {
       prisma.user.findMany.mockResolvedValue([]);
       prisma.user.count.mockResolvedValue(0);
 
@@ -243,7 +268,11 @@ describe('UsersService (unit)', () => {
 
       expect(prisma.user.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({ institutionId: 5 }),
+          where: expect.objectContaining({
+            institutionId: 5,
+            role: UserRole.SECRETARIA,
+          }),
+          select: expect.objectContaining({ codigo: false }),
         }),
       );
     });
@@ -271,15 +300,34 @@ describe('UsersService (unit)', () => {
       );
     });
 
-    it('SUPER_ADMIN puede ver cualquier usuario', async () => {
+    it('platform profile query is scoped to own identity or school secretary', async () => {
       prisma.user.findFirst.mockResolvedValue({
         publicId: 'uuid-5',
         nombres: 'X',
       });
-
       const result = await service.findOne(superAdmin, 5);
-
       expect(result.publicId).toBe('uuid-5');
+      expect(prisma.user.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            AND: [
+              { id: 5 },
+              {
+                deletedAt: null,
+                OR: [
+                  { id: 1 },
+                  { role: UserRole.SECRETARIA, institutionId: { not: null } },
+                ],
+              },
+            ],
+          },
+          select: expect.objectContaining({ codigo: false }),
+        }),
+      );
+      prisma.user.findFirst.mockResolvedValue(null);
+      await expect(service.findOne(superAdmin, 6)).rejects.toThrow(
+        ForbiddenException,
+      );
     });
   });
 
@@ -434,6 +482,7 @@ describe('UsersService (unit)', () => {
         expect.objectContaining({
           data: {
             password: 'hashed:NewPass123!',
+            passwordExact: true,
             mustChangePassword: true,
             authVersion: { increment: 1 },
           },
@@ -458,6 +507,7 @@ describe('UsersService (unit)', () => {
         expect.objectContaining({
           data: {
             password: 'hashed:NewPass123!',
+            passwordExact: true,
             mustChangePassword: false,
             authVersion: { increment: 1 },
           },
@@ -468,7 +518,7 @@ describe('UsersService (unit)', () => {
       (bcrypt.compare as jest.Mock).mockResolvedValueOnce(false);
       await expect(
         service.changePassword(self, 5, {
-          currentPassword: 'wrong',
+          currentPassword: 'WrongPass123!',
           newPassword: 'NewPass123!',
         }),
       ).rejects.toThrow(BadRequestException);
@@ -491,7 +541,7 @@ describe('UsersService (unit)', () => {
       ]);
       await expect(
         service.changePassword(self, 5, {
-          currentPassword: 'old',
+          currentPassword: 'OldPass123!',
           newPassword: 'NewPass123!',
         }),
       ).rejects.toThrow(ConflictException);
@@ -501,7 +551,7 @@ describe('UsersService (unit)', () => {
       mockLocks([actorRow, { ...targetRow, authVersion: 1 }]);
       await expect(
         service.changePassword(self, 5, {
-          currentPassword: 'old',
+          currentPassword: 'OldPass123!',
           newPassword: 'NewPass123!',
         }),
       ).rejects.toThrow('La cuenta cambió');
@@ -517,13 +567,13 @@ describe('UsersService (unit)', () => {
     it('rejects bcrypt truncation and user code as new password', async () => {
       await expect(
         service.changePassword(self, 5, {
-          currentPassword: 'old',
+          currentPassword: 'OldPass123!',
           newPassword: 'á'.repeat(40),
         }),
       ).rejects.toThrow(BadRequestException);
       await expect(
         service.changePassword(self, 5, {
-          currentPassword: 'old',
+          currentPassword: 'OldPass123!',
           newPassword: targetRow.codigo,
         }),
       ).rejects.toThrow(BadRequestException);

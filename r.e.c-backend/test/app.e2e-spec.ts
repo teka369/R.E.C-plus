@@ -7,6 +7,7 @@ import { AppModule } from './../src/app.module';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { UserRole } from '../src/users/dto/user-role.enum';
+import { removeSyntheticGroupRows } from './e2e/disposable-catalog-cleanup';
 import { assertE2eDatabase } from './e2e/assert-e2e-database';
 import { assertPrismaDisposableConnection } from './helpers/assert-prisma-disposable-connection';
 import { verifyDisposableConnections } from './helpers/verify-disposable-connection';
@@ -229,7 +230,11 @@ describe('AppController (e2e)', () => {
         });
       }
 
-      await prisma.group.deleteMany({ where: { id: groupId } });
+      if (institutionId && groupId) {
+        await prisma.$transaction((tx) =>
+          removeSyntheticGroupRows(tx, institutionId, [groupId]),
+        );
+      }
       await prisma.subject.deleteMany({ where: { nombre: names.subject } });
       await prisma.grade.deleteMany({ where: { nombre: names.grade } });
 
@@ -246,6 +251,9 @@ describe('AppController (e2e)', () => {
       }
 
       if (institutionId) {
+        await prisma.institutionGradingPolicy.deleteMany({
+          where: { institutionId },
+        });
         await prisma.institution.deleteMany({
           where: { id: institutionId },
         });

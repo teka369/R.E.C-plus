@@ -114,15 +114,21 @@ export async function provisionPeriodCurriculum(
   // pointer; do not reactivate explicitly disabled/deleted offers. On reopening
   // a period, an offer whose curriculum was retired is no longer operational.
   // Notes/evaluations and the old periods remain untouched.
+  // Use the unique group/subject key and already-joined tenant catalog.
+  // Rejoining the whole curriculum per offer caused 1,000 full curriculum
+  // scans when fresh cohorts had stale planner statistics.
   await tx.$executeRaw`
     WITH candidates AS (
       SELECT o.id, to_jsonb(o) - 'id' AS before, valid.id AS link,
              valid.id IS NOT NULL AS active
         FROM "AcademicOffering" o
         JOIN "Group" g ON g.id = o."groupId"
+        JOIN "Grade" gr ON gr.id = g."gradeId"
         JOIN "Subject" s ON s.id = o."subjectId"
-        LEFT JOIN (${curriculum(school)}) valid
+        LEFT JOIN "GroupSubject" valid
           ON valid."groupId" = o."groupId" AND valid."subjectId" = o."subjectId"
+          AND valid."isActive" AND s."deletedAt" IS NULL
+          AND gr."institutionId" = ${school}
        WHERE o."academicPeriodId" = ${periodId} AND g."institutionId" = ${school}
          AND s."institutionId" = ${school} AND o."isActive" AND o."deletedAt" IS NULL
          AND (valid.id IS NULL OR o."groupSubjectId" IS DISTINCT FROM valid.id)
@@ -146,8 +152,9 @@ export async function provisionPeriodCurriculum(
         JOIN "Grade" gr ON gr.id = g."gradeId"
         JOIN "Subject" s ON s.id = a."subjectId"
         JOIN "User" u ON u.id = a."teacherId"
-        LEFT JOIN (${curriculum(school)}) valid
+        LEFT JOIN "GroupSubject" valid
           ON valid."groupId" = a."groupId" AND valid."subjectId" = a."subjectId"
+          AND valid."isActive" AND s."deletedAt" IS NULL
         LEFT JOIN "AcademicOffering" o ON o."groupId" = valid."groupId"
           AND o."subjectId" = valid."subjectId" AND o."academicPeriodId" = ${periodId}
           AND o."isActive" AND o."deletedAt" IS NULL
@@ -179,24 +186,36 @@ export async function provisionPeriodCurriculum(
      WHERE o."isActive" AND o."deletedAt" IS NULL AND u."institutionId" = ${school}
        AND u.role = 'PROFESOR' AND u."deletedAt" IS NULL
   `;
+  // Reconcile by pair set difference. This computes eligibility once per
+  // statement and avoids quadratic correlated anti-joins on fresh statistics.
+  // Existing mirrors are scoped to the target period, whose offering IDs
+  // are globally unique; the two sets are disjoint and audit each change.
+  const existingTeachers = Prisma.sql`
+    SELECT m."teacherId", m."academicOfferingId"
+      FROM "TeacherOfferingAssignment" m
+      JOIN "AcademicOffering" o ON o.id = m."academicOfferingId"
+     WHERE o."academicPeriodId" = ${periodId}
+  `;
   await tx.$executeRaw`
-    WITH changes AS (
-      DELETE FROM "TeacherOfferingAssignment" m USING "AcademicOffering" o
-       WHERE m."academicOfferingId" = o.id AND o."academicPeriodId" = ${periodId}
-         AND NOT EXISTS (SELECT 1 FROM (${currentTeachers}) eligible
-           WHERE eligible."teacherId" = m."teacherId" AND eligible."academicOfferingId" = m."academicOfferingId")
+    WITH obsolete AS (
+      ${existingTeachers}
+      EXCEPT
+      ${currentTeachers}
+    ), changes AS (
+      DELETE FROM "TeacherOfferingAssignment" m USING obsolete
+       WHERE m."teacherId" = obsolete."teacherId"
+         AND m."academicOfferingId" = obsolete."academicOfferingId"
        RETURNING m.id, jsonb_build_object('teacherId', m."teacherId",
          'academicOfferingId', m."academicOfferingId") AS before, NULL::jsonb AS after
     ) ${audit(actor, school, 'TeacherOfferingAssignment', 'DELETE')}`;
   await tx.$executeRaw`
-    WITH changes AS (
+    WITH missing AS (
+      ${currentTeachers}
+      EXCEPT
+      ${existingTeachers}
+    ), changes AS (
       INSERT INTO "TeacherOfferingAssignment" ("teacherId", "academicOfferingId")
-      SELECT eligible.* FROM (${currentTeachers}) eligible
-       WHERE NOT EXISTS (
-         SELECT 1 FROM "TeacherOfferingAssignment" existing
-          WHERE existing."teacherId" = eligible."teacherId"
-            AND existing."academicOfferingId" = eligible."academicOfferingId"
-       )
+      SELECT "teacherId", "academicOfferingId" FROM missing
       ON CONFLICT ("teacherId", "academicOfferingId") DO NOTHING
       RETURNING id, NULL::jsonb AS before,
         jsonb_build_object('teacherId', "teacherId", 'academicOfferingId', "academicOfferingId") AS after

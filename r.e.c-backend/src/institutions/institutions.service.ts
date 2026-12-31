@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -21,7 +22,31 @@ import { randomBytes } from 'crypto';
 import { AcademicPeriodStatus, Prisma } from '@prisma/client';
 import { lockInstitution } from '../common/institution-lock';
 import { Actor } from '../common/tenant';
+import {
+  assertGlobalPlatformIdentity,
+  lockPlatformAdministrator,
+} from '../auth/platform-admin-lock';
+import { assertNewPassword } from '../auth/password-policy.util';
+import { DeleteInstitutionDto } from './dto/delete-institution.dto';
 import { provisionPeriodCurriculum } from '../common/academic-period-curriculum';
+import {
+  PaginationQuery,
+  paginateParams,
+  buildPaginatedResult,
+} from '../common/dto/pagination.dto';
+
+// All direct tenant dependents, including archived accounts and configuration.
+const unusedInstitution = {
+  users: { none: {} },
+  grades: { none: {} },
+  groups: { none: {} },
+  subjects: { none: {} },
+  periods: { none: {} },
+  gradingPolicy: { is: null },
+} satisfies Prisma.InstitutionWhereInput;
+
+const usedInstitutionMessage =
+  'La institución tiene cuentas o configuración académica, incluso registros archivados. Suspéndela para conservar su información.';
 
 function createId(): string {
   return 'c' + randomBytes(16).toString('hex');
@@ -43,23 +68,56 @@ export class InstitutionsService {
     updatedAt: true,
   } as const;
 
-  async create(dto: CreateInstitutionDto) {
-    return this.prisma.institution.create({
+  private async createInstitutionRecord(
+    tx: Prisma.TransactionClient,
+    actor: Actor,
+    dto: CreateInstitutionDto,
+  ) {
+    const institution = await tx.institution.create({
       data: {
         nombre: dto.nombre,
         slug: dto.slug,
         codigo: dto.codigo,
         dominio: dto.dominio,
-
         maxUsers: dto.maxUsers ?? 500,
       },
-      select: this.institutionSelect,
+      select: { ...this.institutionSelect, id: true },
+    });
+    await tx.auditLog.create({
+      data: {
+        userId: actor.userId,
+        institutionId: institution.id,
+        action: 'CREATE',
+        tableName: 'Institution',
+        recordId: institution.publicId,
+        newValues: {
+          nombre: institution.nombre,
+          slug: institution.slug,
+          activa: institution.activa,
+          maxUsers: institution.maxUsers,
+        },
+      },
+    });
+    return institution;
+  }
+
+  async create(actor: Actor, dto: CreateInstitutionDto) {
+    return this.prisma.$transaction(async (tx) => {
+      await lockPlatformAdministrator(tx, actor);
+      // Expose only public institution attributes.
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const { id: _id, ...institution } = await this.createInstitutionRecord(
+        tx,
+        actor,
+        dto,
+      );
+      return institution;
     });
   }
 
   async findAll() {
-    // 2 queries fijas independientemente del número de instituciones (antes: 1 + N)
-    const [institutions, countRows] = await Promise.all([
+    // Tres consultas fijas: censo, cupos y elegibilidad (sin datos personales).
+    const [institutions, countRows, unusedRows] = await Promise.all([
       this.prisma.institution.findMany({
         orderBy: { id: 'asc' },
         select: { ...this.institutionSelect, id: true },
@@ -73,15 +131,21 @@ export class InstitutionsService {
         },
         _count: { _all: true },
       }),
+      this.prisma.institution.findMany({
+        where: unusedInstitution,
+        select: { id: true },
+      }),
     ]);
 
     const countMap = new Map(
       countRows.map((r) => [r.institutionId, r._count._all]),
     );
 
+    const unusedIds = new Set(unusedRows.map((r) => r.id));
     return institutions.map(({ id: _id, ...inst }) => ({
       ...inst,
       usersCount: countMap.get(_id) ?? 0,
+      canDelete: unusedIds.has(_id),
     }));
   }
 
@@ -140,12 +204,27 @@ export class InstitutionsService {
     return inst.id;
   }
 
-  async update(id: number, dto: UpdateInstitutionDto) {
+  async updateByPublicId(
+    actor: Actor,
+    publicId: string,
+    dto: UpdateInstitutionDto,
+  ) {
     return this.prisma.$transaction(
       async (tx) => {
         // Same row lock used by login/refresh: either issuance commits before
         // suspension and is revoked here, or issuance sees the inactive state.
+        await lockPlatformAdministrator(tx, actor);
+        const target = await tx.institution.findUnique({
+          where: { publicId },
+          select: { id: true },
+        });
+        if (!target) throw new NotFoundException('Institución no encontrada');
+        const { id } = target;
         await lockInstitution(tx, id);
+        const previous = await tx.institution.findUniqueOrThrow({
+          where: { id },
+          select: this.institutionSelect,
+        });
         const updated = await tx.institution.update({
           where: { id },
           data: {
@@ -174,69 +253,104 @@ export class InstitutionsService {
             deletedAt: null,
           },
         });
+        // No credentials or student data in this audit event.
+        await tx.auditLog.create({
+          data: {
+            userId: actor.userId,
+            institutionId: id,
+            tableName: 'Institution',
+            recordId: updated.publicId,
+            action: 'UPDATE',
+            oldValues: {
+              nombre: previous.nombre,
+              slug: previous.slug,
+              codigo: previous.codigo,
+              dominio: previous.dominio,
+              activa: previous.activa,
+              maxUsers: previous.maxUsers,
+            },
+            newValues: {
+              nombre: updated.nombre,
+              slug: updated.slug,
+              codigo: updated.codigo,
+              dominio: updated.dominio,
+              activa: updated.activa,
+              maxUsers: updated.maxUsers,
+            },
+          },
+        });
         return { ...updated, usersCount };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
     );
   }
 
-  async updateByPublicId(publicId: string, dto: UpdateInstitutionDto) {
-    const internalId = await this.resolveInternalId(publicId);
-    return this.update(internalId, dto);
-  }
-
-  async provision(dto: ProvisionInstitutionDto) {
-    if (!dto.secretarias || dto.secretarias.length === 0) {
+  async provision(actor: Actor, dto: ProvisionInstitutionDto) {
+    assertGlobalPlatformIdentity(actor);
+    if (
+      !dto.institution ||
+      !Array.isArray(dto.secretarias) ||
+      dto.secretarias.length < 1 ||
+      dto.secretarias.length > 10
+    )
       throw new BadRequestException(
-        'Se requiere al menos una secretaria para provisionar la institución',
+        'Se requieren los datos del colegio y entre 1 y 10 cuentas iniciales de Secretaría',
       );
+    const emails = dto.secretarias.map((sec) => sec.email.trim().toLowerCase());
+    if (new Set(emails).size !== emails.length)
+      throw new BadRequestException(
+        'No repitas el correo de una cuenta de Secretaría',
+      );
+    // Validate and hash outside the database transaction. Bound work per
+    // request and revalidate the platform actor before creating anything.
+    const prepared: Omit<Prisma.UserCreateManyInput, 'institutionId'>[] = [];
+    for (const [i, sec] of dto.secretarias.entries()) {
+      const codigo = createId();
+      assertNewPassword(sec.password, codigo);
+      prepared.push({
+        nombres: sec.nombres,
+        apellidos: sec.apellidos,
+        email: emails[i],
+        codigo,
+        password: await bcrypt.hash(sec.password, 12),
+        passwordExact: true,
+        role: UserRole.SECRETARIA,
+        mustChangePassword: true,
+      });
     }
 
     return this.prisma.$transaction(async (tx) => {
-      const institution = await tx.institution.create({
-        data: {
-          nombre: dto.institution.nombre,
-          slug: dto.institution.slug,
-          codigo: dto.institution.codigo,
-          dominio: dto.institution.dominio,
-          maxUsers: dto.institution.maxUsers ?? 500,
+      await lockPlatformAdministrator(tx, actor);
+      const institution = await this.createInstitutionRecord(
+        tx,
+        actor,
+        dto.institution,
+      );
+      const secretarias = await tx.user.createManyAndReturn({
+        data: prepared.map((sec) => ({
+          ...sec,
+          institutionId: institution.id,
+        })),
+        select: {
+          publicId: true,
+          nombres: true,
+          apellidos: true,
+          email: true,
+          role: true,
+          institutionId: true,
+          mustChangePassword: true,
         },
       });
-
-      const secretarias = await Promise.all(
-        dto.secretarias.map(async (sec) => {
-          if (!sec.password || sec.password.length < 8) {
-            throw new BadRequestException(
-              'Cada secretaria debe tener una contraseña de al menos 8 caracteres',
-            );
-          }
-
-          const codigo = createId();
-          const hashedPassword = await bcrypt.hash(sec.password, 12);
-
-          return tx.user.create({
-            data: {
-              institutionId: institution.id,
-              nombres: sec.nombres,
-              apellidos: sec.apellidos,
-              email: sec.email.trim().toLowerCase(),
-              password: hashedPassword,
-              codigo,
-              role: UserRole.SECRETARIA,
-            },
-            select: {
-              publicId: true,
-              nombres: true,
-              apellidos: true,
-              email: true,
-              codigo: true,
-              role: true,
-              institutionId: true,
-            },
-          });
-        }),
-      );
-
+      await tx.auditLog.createMany({
+        data: secretarias.map((sec) => ({
+          userId: actor.userId,
+          institutionId: institution.id,
+          action: 'CREATE',
+          tableName: 'User',
+          recordId: sec.publicId,
+          newValues: { role: sec.role, mustChangePassword: true },
+        })),
+      });
       return {
         institution: {
           publicId: institution.publicId,
@@ -250,9 +364,34 @@ export class InstitutionsService {
     });
   }
 
-  async deleteByPublicId(publicId: string) {
-    const internalId = await this.resolveInternalId(publicId);
-    return this.delete(internalId);
+  /** Only the administrative accounts needed to run this school.
+   * Include archived Secretaries explicitly to make secure recovery usable. */
+  async listSecretariesByPublicId(publicId: string, query: PaginationQuery) {
+    const institutionId = await this.resolveInternalId(publicId);
+    const { skip, take, page, limit } = paginateParams(query);
+    const where: Prisma.UserWhereInput = {
+      institutionId,
+      role: UserRole.SECRETARIA,
+      OR: [{ deletedAt: null }, { deletedAt: { not: null } }],
+    };
+    const [data, total] = await Promise.all([
+      this.prisma.user.findMany({
+        where,
+        skip,
+        take,
+        orderBy: { id: 'asc' },
+        select: {
+          publicId: true,
+          nombres: true,
+          apellidos: true,
+          email: true,
+          deletedAt: true,
+          mustChangePassword: true,
+        },
+      }),
+      this.prisma.user.count({ where }),
+    ]);
+    return buildPaginatedResult(data, total, page, limit);
   }
 
   async listPeriodsByPublicId(publicId: string) {
@@ -438,135 +577,62 @@ export class InstitutionsService {
     );
   }
 
-  async delete(institutionId: number) {
-    const institution = await this.prisma.institution.findUnique({
-      where: { id: institutionId },
-    });
-    if (!institution) throw new NotFoundException('Institucion no encontrada');
-
-    await this.prisma.$transaction(async (tx) => {
-      // Obtener IDs de usuarios de la institución
-      const users = await tx.user.findMany({
-        where: { institutionId },
-        select: { id: true },
-      });
-      const userIds = users.map((u) => u.id);
-
-      if (userIds.length > 0) {
-        // Borrar datos de comunicación ligados a usuarios
-        await tx.message.deleteMany({
-          where: {
-            OR: [
-              { senderId: { in: userIds } },
-              { recipientId: { in: userIds } },
-            ],
-          },
-        });
-        await tx.notification.deleteMany({
-          where: { userId: { in: userIds } },
-        });
-        await tx.feedback.deleteMany({ where: { teacherId: { in: userIds } } });
-        await tx.authSession.deleteMany({ where: { userId: { in: userIds } } });
-
-        // Borrar recuperaciones ligadas a usuarios
-        await tx.recoveryMessage.deleteMany({
-          where: { authorId: { in: userIds } },
-        });
-        const recoveryRequests = await tx.recoveryRequest.findMany({
-          where: {
-            OR: [
-              { studentId: { in: userIds } },
-              { teacherId: { in: userIds } },
-            ],
-          },
-          select: { id: true },
-        });
-        if (recoveryRequests.length > 0) {
-          const rrIds = recoveryRequests.map((r) => r.id);
-          const activities = await tx.recoveryActivity.findMany({
-            where: { requestId: { in: rrIds } },
+  async deleteByPublicId(
+    actor: Actor,
+    publicId: string,
+    dto: DeleteInstitutionDto,
+  ) {
+    try {
+      return await this.prisma.$transaction(
+        async (tx) => {
+          await lockPlatformAdministrator(tx, actor);
+          // FOR UPDATE, not NO KEY UPDATE: block new tenant FK references.
+          // Subsequent ReadCommitted predicate sees inserts that committed first.
+          const [school] = await tx.$queryRaw<
+            {
+              id: number;
+              publicId: string;
+              nombre: string;
+              activa: boolean;
+              deletedAt: Date | null;
+            }[]
+          >`SELECT id, "publicId", nombre, activa, "deletedAt"
+             FROM "Institution" WHERE "publicId" = ${publicId} FOR UPDATE`;
+          if (!school || school.deletedAt)
+            throw new NotFoundException('Institución no encontrada');
+          if (dto.confirmationName !== school.nombre)
+            throw new ConflictException(
+              'El nombre de confirmación no coincide. Actualiza la lista y vuelve a intentarlo.',
+            );
+          const unused = await tx.institution.findFirst({
+            where: { id: school.id, ...unusedInstitution },
             select: { id: true },
           });
-          if (activities.length > 0) {
-            await tx.recoveryActivityAttachment.deleteMany({
-              where: { activityId: { in: activities.map((a) => a.id) } },
-            });
-            await tx.recoveryActivity.deleteMany({
-              where: { id: { in: activities.map((a) => a.id) } },
-            });
-          }
-          await tx.recoveryRequest.deleteMany({ where: { id: { in: rrIds } } });
-        }
+          if (!unused) throw new ConflictException(usedInstitutionMessage);
+          // No cascading purge. Restrictive FKs independently enforce this rule.
+          await tx.institution.delete({ where: { id: school.id } });
+          await tx.auditLog.create({
+            data: {
+              userId: actor.userId,
+              institutionId: school.id,
+              tableName: 'Institution',
+              recordId: school.publicId,
+              action: 'DELETE',
+              oldValues: { nombre: school.nombre, activa: school.activa },
+            },
+          });
+          return { deleted: true, publicId: school.publicId };
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+      );
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === 'P2003')
+          throw new ConflictException(usedInstitutionMessage);
+        if (error.code === 'P2025')
+          throw new NotFoundException('Institución no encontrada');
       }
-
-      // Obtener grupos de la institución para borrar en cascada
-      const groups = await tx.group.findMany({
-        where: { institutionId },
-        select: { id: true },
-      });
-      const groupIds = groups.map((g) => g.id);
-
-      if (groupIds.length > 0) {
-        // Borrar asignaciones de estudiantes
-        await tx.studentGroup.deleteMany({
-          where: { groupId: { in: groupIds } },
-        });
-        // Borrar asignaciones de profesores
-        await tx.teacherAssignment.deleteMany({
-          where: { groupId: { in: groupIds } },
-        });
-        // Borrar horarios
-        await tx.weeklyScheduleEntry.deleteMany({
-          where: { groupId: { in: groupIds } },
-        });
-        await tx.scheduleNote.deleteMany({
-          where: { groupId: { in: groupIds } },
-        });
-        await tx.scheduleEvent.deleteMany({
-          where: { groupId: { in: groupIds } },
-        });
-        // Borrar materiales de estudio
-        await tx.studyMaterial.deleteMany({
-          where: { groupId: { in: groupIds } },
-        });
-        // Delete records before offerings: the FK protects period attribution.
-        await tx.studentAcademicRecord.deleteMany({
-          where: { groupId: { in: groupIds } },
-        });
-        // Evaluations cascade from offerings.
-        await tx.academicOffering.deleteMany({
-          where: { groupId: { in: groupIds } },
-        });
-        await tx.gradePerformance.deleteMany({
-          where: { groupId: { in: groupIds } },
-        });
-        // Borrar relaciones grupo-materia
-        await tx.groupSubject.deleteMany({
-          where: { groupId: { in: groupIds } },
-        });
-        // Borrar info de grupo
-        await tx.groupInfo.deleteMany({ where: { groupId: { in: groupIds } } });
-      }
-
-      // Borrar usuarios de la institución
-      await tx.user.deleteMany({ where: { institutionId } });
-
-      // Borrar períodos académicos (cascade maneja recoveryConfig, recoverySchedule, syllabus)
-      await tx.academicPeriod.deleteMany({ where: { institutionId } });
-
-      // Borrar materias de la institución
-      await tx.subject.deleteMany({ where: { institutionId } });
-
-      // Borrar grados de la institución
-      await tx.grade.deleteMany({ where: { institutionId } });
-
-      // Borrar grupos de la institución
-      await tx.group.deleteMany({ where: { institutionId } });
-
-      // Finalmente, borrar la institución
-      await tx.institution.delete({ where: { id: institutionId } });
-    });
-
-    return { deleted: true, id: institutionId };
+      throw error;
+    }
   }
 }

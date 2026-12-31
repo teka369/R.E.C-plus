@@ -363,13 +363,11 @@ describe('MaterialsService (unit)', () => {
   });
 
   describe('listStudyMaterials', () => {
-    it('retorna todos los materiales para SUPER_ADMIN', async () => {
-      prisma.studyMaterial.findMany.mockResolvedValue([{ id: 1 }]);
-      prisma.studyMaterial.count.mockResolvedValue(1);
-
-      const result = await service.listStudyMaterials(superAdmin);
-
-      expect(result.data).toHaveLength(1);
+    it('denies platform material listing before querying', async () => {
+      await expect(service.listStudyMaterials(superAdmin)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(prisma.studyMaterial.findMany).not.toHaveBeenCalled();
     });
 
     it('retorna materiales del profesor por asignaciones', async () => {
@@ -402,17 +400,11 @@ describe('MaterialsService (unit)', () => {
   });
 
   describe('getStudyMaterial', () => {
-    it('retorna material para SUPER_ADMIN', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue({
-        id: 1,
-        group: { institutionId: 1 },
-        groupId: 5,
-        subjectId: 3,
-      });
-
-      const result = await service.getStudyMaterial(superAdmin, 1);
-
-      expect(result.id).toBe(1);
+    it('denies platform material detail before querying', async () => {
+      await expect(service.getStudyMaterial(superAdmin, 1)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(prisma.studyMaterial.findUnique).not.toHaveBeenCalled();
     });
 
     it('lanza NotFoundException si no existe', async () => {
@@ -488,7 +480,7 @@ describe('MaterialsService (unit)', () => {
         filePath: 'study-materials/teacher-5/file.pdf',
       });
 
-      const result = await service.getStudyFile(superAdmin, 1);
+      const result = await service.getStudyFile(secretaria, 1);
 
       expect(result.originalName).toBe('file.pdf');
       expect(result.mimeType).toBe('application/pdf');
@@ -503,7 +495,7 @@ describe('MaterialsService (unit)', () => {
         filePath: null,
       });
 
-      await expect(service.getStudyFile(superAdmin, 1)).rejects.toThrow(
+      await expect(service.getStudyFile(secretaria, 1)).rejects.toThrow(
         NotFoundException,
       );
     });
@@ -523,7 +515,7 @@ describe('MaterialsService (unit)', () => {
         downloads: 0,
       });
 
-      const result = await service.incrementStudyViews(superAdmin, 1);
+      const result = await service.incrementStudyViews(secretaria, 1);
 
       expect(result.views).toBe(5);
     });
@@ -543,7 +535,7 @@ describe('MaterialsService (unit)', () => {
         downloads: 3,
       });
 
-      const result = await service.incrementStudyDownloads(superAdmin, 1);
+      const result = await service.incrementStudyDownloads(secretaria, 1);
 
       expect(result.downloads).toBe(3);
     });
@@ -782,17 +774,11 @@ describe('MaterialsService (unit)', () => {
   });
 
   describe('getSyllabus', () => {
-    it('retorna temario para SUPER_ADMIN', async () => {
-      prisma.syllabus.findUnique.mockResolvedValue({
-        id: 1,
-        group: { institutionId: 1 },
-        groupId: 5,
-        subjectId: 3,
-      });
-
-      const result = await service.getSyllabus(superAdmin, 1);
-
-      expect(result.id).toBe(1);
+    it('denies platform syllabus detail before querying', async () => {
+      await expect(service.getSyllabus(superAdmin, 1)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(prisma.syllabus.findUnique).not.toHaveBeenCalled();
     });
 
     it('lanza NotFoundException si no existe', async () => {
