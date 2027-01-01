@@ -110,7 +110,7 @@ El backend de R.E.C está construido sobre NestJS (v11), con Prisma (v6) para ac
 ## Scripts Operativos
 
 - `scripts/seed-secretaria.js`: crea una Secretaría **solo local**, con institución, correo y contraseña explícitos (ver README).
-- `scripts/assign-director-and-groupinfo.js`: asigna director a grupo y crea/actualiza `groupInfo` con métricas y enlaces.
+- `scripts/assign-director-and-groupinfo.js` está retirado; Secretaría asigna director por API autenticada, y el director actualiza los datos de su grupo.
 - `scripts/uniqueness-checks.js` está retirado; usar `test/integration/prisma-relations.integration-spec.ts` con guardia de base desechable.
 - `scripts/verify-communication.js`: validaciones de flujo de comunicación.
 
@@ -184,7 +184,7 @@ El backend de R.E.C está construido sobre NestJS (v11), con Prisma (v6) para ac
 ### Scripts útiles
 
 - `node scripts/seed-secretaria.js`: requiere `INSTITUTION_ID`, `SECRETARIA_EMAIL` y contraseña explícitos, solo en BD local; ver README.
-- `node scripts/assign-director-and-groupinfo.js`: asigna director y datos del grupo.
+- `scripts/assign-director-and-groupinfo.js` está retirado; ver README y pruebas de integración.
 
 ---
 

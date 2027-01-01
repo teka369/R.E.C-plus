@@ -171,6 +171,159 @@ describe('Materials integration', () => {
     await app?.close();
   });
 
+  it('group information writes require the school’s current director', async () => {
+    const a = tenantA;
+    const b = tenantB;
+    const path = `/materials/groups/${a.group.id}/info`;
+    const write = (token: string, summary: string) =>
+      request(app!.getHttpServer())
+        .put(path)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ summary, highlights: ['Avance del grupo'] });
+
+    // A teacher with a subject assignment is not necessarily the director.
+    expect((await write(a.profesorToken, 'Sin dirección')).status).toBe(403);
+    expect((await write(b.profesorToken, 'Otro colegio')).status).toBe(404);
+    expect((await write(a.estudianteToken, 'Estudiante')).status).toBe(403);
+    expect(
+      await prisma.groupInfo.findUnique({ where: { groupId: a.group.id } }),
+    ).toBeNull();
+
+    // Fixture: the director has already been assigned by Secretaría.
+    await prisma.group.update({
+      where: { id: a.group.id },
+      data: { directorId: a.profesor.id },
+    });
+    const saved = await write(a.profesorToken, 'Resumen verificado');
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject({
+      groupId: a.group.id,
+      summary: 'Resumen verificado',
+      highlights: ['Avance del grupo'],
+    });
+    expect((await write(b.profesorToken, 'Sobrescritura')).status).toBe(404);
+    await prisma.group.update({
+      where: { id: a.group.id },
+      data: { directorId: null },
+    });
+    expect((await write(a.profesorToken, 'Director anterior')).status).toBe(
+      403,
+    );
+    expect(
+      await prisma.groupInfo.findUnique({ where: { groupId: a.group.id } }),
+    ).toMatchObject({
+      summary: 'Resumen verificado',
+    });
+    expect(
+      await prisma.groupInfo.findUnique({ where: { groupId: b.group.id } }),
+    ).toBeNull();
+  });
+
+  it('rolls back summary, highlights, metrics and links when a child write fails', async () => {
+    const a = tenantA;
+    await prisma.group.update({
+      where: { id: a.group.id },
+      data: { directorId: a.profesor.id },
+    });
+    const route = `/materials/groups/${a.group.id}/info`;
+    const write = (body: object) =>
+      request(app!.getHttpServer())
+        .put(route)
+        .set('Authorization', `Bearer ${a.profesorToken}`)
+        .send(body);
+    const original = {
+      summary: 'Original',
+      highlights: ['Original highlight'],
+      metrics: { asistencia: 80 },
+      links: ['https://fixture.invalid/original'],
+    };
+    expect((await write(original)).status).toBe(200);
+    await prisma.$executeRaw`
+      CREATE FUNCTION fail_group_info_link() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN IF NEW.url = 'https://fixture.invalid/fail' THEN
+        RAISE EXCEPTION 'synthetic group info failure';
+      END IF; RETURN NEW; END $$`;
+    try {
+      await prisma.$executeRaw`
+        CREATE TRIGGER fail_group_info_link BEFORE INSERT ON "GroupInfoLink"
+        FOR EACH ROW EXECUTE FUNCTION fail_group_info_link()`;
+      const failed = await write({
+        summary: 'Changed',
+        highlights: ['Changed highlight'],
+        metrics: { asistencia: 90 },
+        links: ['https://fixture.invalid/fail'],
+      });
+      expect(failed.status).toBeGreaterThanOrEqual(400);
+      const after = await request(app!.getHttpServer())
+        .get(route)
+        .set('Authorization', `Bearer ${a.profesorToken}`);
+      expect(after.status).toBe(200);
+      expect(after.body).toMatchObject(original);
+    } finally {
+      await prisma.$executeRaw`DROP TRIGGER IF EXISTS fail_group_info_link ON "GroupInfoLink"`;
+      await prisma.$executeRaw`DROP FUNCTION IF EXISTS fail_group_info_link()`;
+    }
+  });
+
+  it('rechecks director after waiting on a concurrent group reassignment', async () => {
+    const a = tenantA;
+    await prisma.group.update({
+      where: { id: a.group.id },
+      data: { directorId: a.profesor.id },
+    });
+    const route = `/materials/groups/${a.group.id}/info`;
+    const write = (summary: string) =>
+      request(app!.getHttpServer())
+        .put(route)
+        .set('Authorization', `Bearer ${a.profesorToken}`)
+        .send({ summary, highlights: [summary] });
+    expect((await write('Original')).status).toBe(200);
+    let acquired!: () => void;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (acquired = resolve));
+    const commit = new Promise<void>((resolve) => (release = resolve));
+    const reassignment = prisma.$transaction(
+      async (tx) => {
+        // Simulate the group row UPDATE performed by Secretaría.
+        await tx.group.update({
+          where: { id: a.group.id },
+          data: { directorId: null },
+        });
+        acquired();
+        await commit;
+      },
+      { timeout: 15000 },
+    );
+    await held;
+    const pending = write('Stale director').then((res) => res);
+    try {
+      let waiting = false;
+      for (let i = 0; i < 100; i++) {
+        const [result] = await prisma.$queryRaw<{ waiting: boolean }[]>`
+          SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database()
+            AND wait_event_type='Lock' AND query LIKE '%FROM "Group"%FOR NO KEY UPDATE%') AS waiting`;
+        if (result.waiting) {
+          waiting = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      expect(waiting).toBe(true);
+    } finally {
+      release();
+      await reassignment;
+    }
+    expect((await pending).status).toBe(403);
+    const after = await prisma.groupInfo.findUnique({
+      where: { groupId: a.group.id },
+      include: { infoHighlights: true },
+    });
+    expect(after).toMatchObject({
+      summary: 'Original',
+      infoHighlights: [{ texto: 'Original' }],
+    });
+  });
+
   it('P0 dashboard counts all scoped materials and temarios, grade visibility and no enrollment without sending content', async () => {
     const a = tenantA,
       b = tenantB;

@@ -1,0 +1,175 @@
+/* Fixed, accessible scene palette; independent of the authenticated role theme. */
+.hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  color: #f5faf6;
+  border-bottom: 1px solid #496b55;
+  background:
+    radial-gradient(ellipse at 90% 10%, #315f43 0%, transparent 50%),
+    radial-gradient(ellipse at 12% 90%, #213f32 0%, transparent 50%),
+    linear-gradient(125deg, #142b21 10%, #1a392a 65%, #233c2d);
+}
+
+.horizon {
+  position: absolute;
+  pointer-events: none;
+  inset: auto -15% -40% 10%;
+  height: 70%;
+  transform: perspective(650px) rotateX(62deg);
+  transform-origin: 50% 100%;
+  opacity: .2;
+  background-image:
+    linear-gradient(#83ad8d 1px, transparent 1px),
+    linear-gradient(90deg, #83ad8d 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: linear-gradient(transparent, #000 65%);
+}
+
+.journey {
+  position: relative;
+  min-width: 0;
+  isolation: isolate;
+  padding: 18px;
+  border: 1px solid #62836a;
+  border-radius: 26px;
+  background: linear-gradient(155deg, #264834, #1b3528);
+  box-shadow: 0 24px 50px #0e211a80;
+}
+
+.art {
+  position: relative;
+  height: 122px;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.orbit {
+  position: absolute;
+  width: min(85%, 260px);
+  height: 62px;
+  top: 56%;
+  border: 1px solid #a4cbb080;
+  border-radius: 50%;
+  transform: rotate(-9deg);
+  box-shadow: 0 0 0 15px #a4cbb012, 0 0 0 30px #a4cbb00d;
+}
+
+.apple {
+  position: relative;
+  width: 128px;
+  height: 128px;
+  filter: drop-shadow(0 12px 10px #10221980);
+  transform: rotate(-8deg);
+}
+
+.content {
+  position: relative;
+  z-index: 1;
+}
+
+.eyebrow {
+  color: #b7dfc3;
+  font-size: .7rem;
+  font-weight: 700;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+
+.title {
+  color: #fff;
+  margin-top: .3rem;
+  font-size: 1.65rem;
+  font-weight: 750;
+  line-height: 1.2;
+  letter-spacing: -.025em;
+}
+
+.caption {
+  color: #d3e7da;
+  font-size: .78rem;
+  margin-top: .4rem;
+}
+
+.steps {
+  display: grid;
+  gap: .65rem;
+  margin: 1rem 0 0;
+  list-style: none;
+  padding: 0;
+}
+
+.step {
+  display: flex;
+  align-items: center;
+  gap: .85rem;
+  min-width: 0;
+  padding: .8rem .9rem;
+  border-radius: 14px;
+  background: #f5faf6;
+  border: 1px solid #dce9df;
+  color: #183827;
+  box-shadow: 0 7px 0 #10291d66;
+}
+
+.number {
+  display: grid;
+  flex: 0 0 40px;
+  height: 40px;
+  place-items: center;
+  border-radius: 12px;
+  background: #d7ebdc;
+  color: #205a35;
+  font-size: .9rem;
+  font-weight: 750;
+}
+
+.step[data-accent="earth"] .number {
+  color: #684539;
+  background: #f1e5dd;
+}
+
+.step[data-accent="apple"] .number {
+  color: #8f332d;
+  background: #fbe3de;
+}
+
+.stepText { min-width: 0; }
+.role { color: #326043; font-size: .72rem; font-weight: 700; }
+.stepTitle { font-weight: 750; font-size: 1.06rem; line-height: 1.3; }
+.detail { color: #365644; font-size: .8rem; line-height: 1.5; overflow-wrap: anywhere; }
+
+@media (min-width: 640px) {
+  .journey { padding: 24px; }
+  .art { height: 147px; }
+  .apple { width: 152px; height: 152px; }
+}
+
+@media (min-width: 1024px) {
+  .journey { margin-inline: 0 14px; }
+  .step:nth-child(2) { margin-left: 9px; }
+  .step:nth-child(3) { margin-left: 18px; }
+}
+
+/* Only decorative art moves with native scrolling. The text, layout and
+   navigation never depend on support, JavaScript, or the scroll position. */
+@supports (animation-timeline: view()) {
+  @media (prefers-reduced-motion: no-preference) and (min-width: 1024px) {
+    .apple {
+      animation: apple-depth linear both;
+      animation-timeline: view();
+      animation-range: entry 0% exit 100%;
+    }
+    @keyframes apple-depth {
+      from { transform: translateY(-8px) rotate(-11deg) scale(.97); }
+      to { transform: translateY(8px) rotate(-3deg) scale(1.02); }
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .apple { animation: none; }
+}

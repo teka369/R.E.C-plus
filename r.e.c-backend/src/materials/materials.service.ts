@@ -1110,7 +1110,14 @@ export class MaterialsService extends TenantScopedService {
     });
     if (!group) throw new NotFoundException('Grupo no encontrado');
 
-    const info = await this.prisma.groupInfo.findUnique({
+    return this.readGroupInfo(this.prisma, groupId);
+  }
+
+  private async readGroupInfo(
+    db: Pick<Prisma.TransactionClient, 'groupInfo'>,
+    groupId: number,
+  ) {
+    const info = await db.groupInfo.findUnique({
       where: { groupId },
       include: {
         infoHighlights: { orderBy: { orden: 'asc' } },
@@ -1137,64 +1144,82 @@ export class MaterialsService extends TenantScopedService {
     groupId: number,
     dto: UpdateGroupInfoDto,
   ) {
-    const group = await this.prisma.group.findFirst({
-      where: { id: groupId, institutionId: this.getActorInstitutionId(actor) },
-    });
-    if (!group) throw new NotFoundException('Grupo no encontrado');
-    if (actor.role !== UserRole.PROFESOR || group.directorId !== actor.userId) {
+    if (actor.role !== UserRole.PROFESOR)
       throw new ForbiddenException(
         'Solo el director del grupo puede actualizar',
       );
-    }
-    // Upsert del registro raíz con solo el summary
-    await this.prisma.groupInfo.upsert({
-      where: { groupId },
-      update: { summary: dto.summary ?? undefined },
-      create: { groupId, summary: dto.summary ?? null },
-    });
-    // Sincronizar highlights
-    if (dto.highlights !== undefined) {
-      await this.prisma.groupInfoHighlight.deleteMany({ where: { groupId } });
-      if (dto.highlights.length > 0) {
-        await this.prisma.groupInfoHighlight.createMany({
-          data: dto.highlights.map((texto, i) => ({
-            groupId,
-            texto,
-            orden: i,
-          })),
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        // Use the standard user -> institution -> group lock order.
+        // ReadCommitted sees a director reassignment committed while waiting;
+        // the same group row is locked by assignment/removal and group edits.
+        const { school } = await lockAcademicStaff(tx, actor);
+        const [group] = await tx.$queryRaw<
+          { id: number; directorId: number | null }[]
+        >`
+          SELECT id, "directorId" FROM "Group"
+          WHERE id = ${groupId} AND "institutionId" = ${school}
+          FOR NO KEY UPDATE`;
+        if (!group) throw new NotFoundException('Grupo no encontrado');
+        if (group.directorId !== actor.userId)
+          throw new ForbiddenException(
+            'Solo el director del grupo puede actualizar',
+          );
+
+        // Upsert del registro raíz con solo el summary
+        await tx.groupInfo.upsert({
+          where: { groupId },
+          update: { summary: dto.summary ?? undefined },
+          create: { groupId, summary: dto.summary ?? null },
         });
-      }
-    }
-    // Sincronizar metrics
-    if (dto.metrics !== undefined && dto.metrics !== null) {
-      await this.prisma.groupInfoMetric.deleteMany({ where: { groupId } });
-      const metricRows = Object.entries(dto.metrics)
-        .filter(([, v]) => v != null)
-        .map(([k, v], i) => ({
-          groupId,
-          etiqueta: k,
-          valor: String(v),
-          orden: i,
-        }));
-      if (metricRows.length > 0) {
-        await this.prisma.groupInfoMetric.createMany({ data: metricRows });
-      }
-    }
-    // Sincronizar links
-    if (dto.links !== undefined) {
-      await this.prisma.groupInfoLink.deleteMany({ where: { groupId } });
-      if (dto.links.length > 0) {
-        await this.prisma.groupInfoLink.createMany({
-          data: dto.links.map((url, i) => ({
-            groupId,
-            titulo: url,
-            url,
-            orden: i,
-          })),
-        });
-      }
-    }
-    return this.getGroupInfo(actor, groupId);
+        // Sincronizar highlights
+        if (dto.highlights !== undefined) {
+          await tx.groupInfoHighlight.deleteMany({ where: { groupId } });
+          if (dto.highlights.length > 0) {
+            await tx.groupInfoHighlight.createMany({
+              data: dto.highlights.map((texto, i) => ({
+                groupId,
+                texto,
+                orden: i,
+              })),
+            });
+          }
+        }
+        // Sincronizar metrics
+        if (dto.metrics !== undefined && dto.metrics !== null) {
+          await tx.groupInfoMetric.deleteMany({ where: { groupId } });
+          const metricRows = Object.entries(dto.metrics)
+            .filter(([, v]) => v != null)
+            .map(([k, v], i) => ({
+              groupId,
+              etiqueta: k,
+              valor: String(v),
+              orden: i,
+            }));
+          if (metricRows.length > 0) {
+            await tx.groupInfoMetric.createMany({ data: metricRows });
+          }
+        }
+        // Sincronizar links
+        if (dto.links !== undefined) {
+          await tx.groupInfoLink.deleteMany({ where: { groupId } });
+          if (dto.links.length > 0) {
+            await tx.groupInfoLink.createMany({
+              data: dto.links.map((url, i) => ({
+                groupId,
+                titulo: url,
+                url,
+                orden: i,
+              })),
+            });
+          }
+        }
+        // Return the exact committed candidate, not a later writer's state.
+        return this.readGroupInfo(tx, groupId);
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
   }
 
   async listGradeLeagues(actor: Actor, gradeId: number) {
