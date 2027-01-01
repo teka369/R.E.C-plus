@@ -306,6 +306,17 @@ export class MaterialsService extends TenantScopedService {
     };
   }
 
+  /** Simple foreign keys do not prove that a publication belongs to one
+   * school. Match the dashboard boundary in every material reader. An
+   * archived author is still valid history if they belong to that school. */
+  private publicationTenantScope(school: number) {
+    return {
+      group: { institutionId: school, grade: { institutionId: school } },
+      subject: { institutionId: school, deletedAt: null },
+      teacher: { institutionId: school },
+    };
+  }
+
   /** Exact audience, shared by list/detail/dashboard. A syllabus has no
    * grade-wide visibility setting, unlike explicitly shared study materials. */
   private studentSyllabusVisibility(
@@ -337,11 +348,7 @@ export class MaterialsService extends TenantScopedService {
     };
     return this.prisma.$transaction(
       async (tx) => {
-        const coherent = {
-          group: { institutionId: school, grade: { institutionId: school } },
-          subject: { institutionId: school, deletedAt: null },
-          teacher: { institutionId: school },
-        };
+        const coherent = this.publicationTenantScope(school);
         let study: Prisma.StudyMaterialWhereInput;
         let syllabus: Prisma.SyllabusWhereInput;
         let studentGroup: Awaited<
@@ -728,10 +735,10 @@ export class MaterialsService extends TenantScopedService {
         'Solo profesores pueden consultar sus publicaciones',
       );
     }
-    const school = { institutionId: this.getActorInstitutionId(actor) };
+    const school = this.getActorInstitutionId(actor);
     const where: Prisma.StudyMaterialWhereInput = {
-      group: school,
-      subject: school,
+      ...this.publicationTenantScope(school),
+      deletedAt: null,
       ...(query.mine === 'true' ? { teacherId: actor.userId } : {}),
       ...(query.type ? { type: query.type } : {}),
       ...(query.visibility ? { visibility: query.visibility } : {}),
@@ -791,13 +798,23 @@ export class MaterialsService extends TenantScopedService {
 
   async getStudyMaterial(actor: Actor, id: number) {
     const school = this.getActorInstitutionId(actor);
-    const material = await this.prisma.studyMaterial.findUnique({
-      where: { id },
+    const material = await this.prisma.studyMaterial.findFirst({
+      where: {
+        id,
+        ...this.publicationTenantScope(school),
+        deletedAt: null,
+      },
       include: { group: true },
     });
-    if (!material) throw new NotFoundException('Material no encontrado');
-    if (material.group.institutionId !== school) {
-      throw new ForbiddenException('No autorizado');
+    if (!material) {
+      // Keep existing 403 vs 404 semantics without fetching unscoped
+      // titles, URLs, file pointers or associated objects.
+      const existing = await this.prisma.studyMaterial.findUnique({
+        where: { id },
+        select: { id: true },
+      });
+      if (existing) throw new ForbiddenException('No autorizado');
+      throw new NotFoundException('Material no encontrado');
     }
 
     if (actor.role === UserRole.SECRETARIA) {

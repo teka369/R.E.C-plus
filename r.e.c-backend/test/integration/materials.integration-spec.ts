@@ -6,6 +6,8 @@ import { AppModule } from '../../src/app.module';
 import { SanitizeInputPipe } from '../../src/common/pipes/sanitize-input.pipe';
 import { prismaTestClient as prisma } from '../helpers/prisma-test-client';
 import * as bcrypt from 'bcryptjs';
+import { promises as fs } from 'node:fs';
+import * as path from 'node:path';
 import { lockInstitution } from '../../src/common/institution-lock';
 
 const TEST_PASSWORD = 'Test1234!';
@@ -1308,6 +1310,231 @@ describe('Materials integration', () => {
   // ─── Study Materials ─────────────────────────────────────────────────────
 
   describe('Study Materials', () => {
+    it('P0 materiales: list, detail, file and counters reject incoherent tenant references', async () => {
+      const a = tenantA;
+      const b = tenantB;
+      const secretary = await prisma.user.create({
+        data: {
+          institutionId: a.institution.id,
+          nombres: 'Secretaría',
+          apellidos: 'Prueba',
+          email: `material-secretary-${a.institution.id}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'SECRETARIA',
+        },
+      });
+      const secretaryToken = await loginUser(app!, secretary.email);
+      const archivedTeacher = await prisma.user.create({
+        data: {
+          institutionId: a.institution.id,
+          nombres: 'Autor',
+          apellidos: 'Archivado',
+          email: `material-archived-${a.institution.id}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'PROFESOR',
+          deletedAt: new Date(),
+        },
+      });
+      const retiredSubject = await prisma.subject.create({
+        data: {
+          institutionId: a.institution.id,
+          nombre: 'Materia retirada',
+          deletedAt: new Date(),
+        },
+      });
+      const wrongGrade = await prisma.group.create({
+        data: {
+          institutionId: a.institution.id,
+          gradeId: b.grade.id,
+          nombre: 'Grado ajeno',
+        },
+      });
+      const sameGrade = await prisma.group.create({
+        data: {
+          institutionId: a.institution.id,
+          gradeId: a.grade.id,
+          nombre: 'Mismo grado',
+        },
+      });
+      await prisma.groupSubject.create({
+        data: { groupId: sameGrade.id, subjectId: a.subject.id },
+      });
+      await prisma.teacherAssignment.create({
+        data: {
+          groupId: sameGrade.id,
+          subjectId: a.subject.id,
+          teacherId: a.profesor.id,
+        },
+      });
+      const root = path.join(process.cwd(), 'uploads', 'study-materials');
+      await fs.mkdir(root, { recursive: true });
+      const dir = await fs.mkdtemp(path.join(root, 'rec68-fixture-'));
+      const bytes = Buffer.from('%PDF-1.7 contenido sintético');
+      const diskPath = path.join(dir, 'fixture.pdf');
+      const filePath = path
+        .relative(path.join(process.cwd(), 'uploads'), diskPath)
+        .replaceAll('\\', '/');
+      try {
+        await fs.writeFile(diskPath, bytes);
+        const base = {
+          groupId: a.group.id,
+          subjectId: a.subject.id,
+          teacherId: a.profesor.id,
+          type: 'PDF' as const,
+          filePath,
+          title: 'Material de prueba',
+          visibility: 'GROUP' as const,
+        };
+        const own = await prisma.studyMaterial.create({ data: base });
+        const archived = await prisma.studyMaterial.create({
+          data: {
+            ...base,
+            teacherId: archivedTeacher.id,
+            title: 'Autor archivado del mismo colegio',
+          },
+        });
+        const grade = await prisma.studyMaterial.create({
+          data: {
+            ...base,
+            groupId: sameGrade.id,
+            visibility: 'GRADE',
+            title: 'Grado compartido',
+          },
+        });
+        const privateGroup = await prisma.studyMaterial.create({
+          data: { ...base, groupId: sameGrade.id, title: 'Solo otro grupo' },
+        });
+        // Separate FKs allow these inconsistent imported records.
+        const inconsistent = await prisma.studyMaterial.createManyAndReturn({
+          data: [
+            { ...base, subjectId: b.subject.id, title: 'Materia ajena' },
+            { ...base, teacherId: b.profesor.id, title: 'Autor ajeno' },
+            { ...base, groupId: wrongGrade.id, title: 'Grado ajeno' },
+            {
+              ...base,
+              subjectId: retiredSubject.id,
+              title: 'Materia retirada',
+            },
+          ],
+        });
+        const softDeleted = await prisma.studyMaterial.create({
+          data: { ...base, deletedAt: new Date(), title: 'Material retirado' },
+        });
+        const other = await prisma.studyMaterial.create({
+          data: {
+            ...base,
+            groupId: b.group.id,
+            subjectId: b.subject.id,
+            teacherId: b.profesor.id,
+          },
+        });
+        const get = (token: string, url: string) =>
+          request(app!.getHttpServer())
+            .get(url)
+            .set('Authorization', 'Bearer ' + token);
+        const post = (token: string, url: string) =>
+          request(app!.getHttpServer())
+            .post(url)
+            .set('Authorization', 'Bearer ' + token);
+        const list = (token: string, query = '') =>
+          get(token, '/materials/study' + query);
+        const ids = (r: { body: { data: { id: number }[] } }) =>
+          r.body.data.map((m) => m.id).sort((x, y) => x - y);
+        // Verify count filters before pagination and exact visibility, no later
+        // response filtering which could leave mismatched totals/pages.
+        const studentList = await list(a.estudianteToken);
+        const secretaryList = await list(secretaryToken);
+        const teacherList = await list(a.profesorToken);
+        expect([
+          studentList.status,
+          secretaryList.status,
+          teacherList.status,
+        ]).toEqual([200, 200, 200]);
+        expect(ids(studentList)).toEqual([own.id, archived.id, grade.id]);
+        expect(studentList.body.meta.total).toBe(3);
+        expect(ids(secretaryList)).toEqual([
+          own.id,
+          archived.id,
+          grade.id,
+          privateGroup.id,
+        ]);
+        expect(secretaryList.body.meta.total).toBe(4);
+        expect(ids(teacherList)).toEqual([
+          own.id,
+          archived.id,
+          grade.id,
+          privateGroup.id,
+        ]);
+        const page = await list(a.estudianteToken, '?limit=1&page=2');
+        expect(page.body.meta.total).toBe(3);
+        expect(ids(page)).toEqual([archived.id]);
+        expect(
+          (await list(secretaryToken, '?q=Autor%20ajeno')).body.meta.total,
+        ).toBe(0);
+        expect(
+          (await get(a.estudianteToken, '/materials/dashboard-summary')).body
+            .materialsTotal,
+        ).toBe(3);
+        expect(ids(await list(b.estudianteToken))).toEqual([other.id]);
+
+        for (const invalid of inconsistent) {
+          for (const token of [
+            secretaryToken,
+            a.estudianteToken,
+            a.profesorToken,
+          ]) {
+            const url = `/materials/study/${invalid.id}`;
+            const responses = [
+              await get(token, url),
+              await get(token, url + '/file'),
+              await post(token, url + '/view'),
+              await post(token, url + '/download'),
+            ];
+            expect(responses.map((r) => r.status)).toEqual([
+              403, 403, 403, 403,
+            ]);
+          }
+          expect(
+            await prisma.studyMaterial.findUnique({
+              where: { id: invalid.id },
+            }),
+          ).toEqual(invalid);
+        }
+        expect(
+          (await get(secretaryToken, `/materials/study/${softDeleted.id}`))
+            .status,
+        ).toBe(404);
+        expect(
+          (await get(a.estudianteToken, `/materials/study/${privateGroup.id}`))
+            .status,
+        ).toBe(403);
+        expect(
+          (await get(a.estudianteToken, `/materials/study/${other.id}`)).status,
+        ).toBe(403);
+        expect(
+          (await get(a.estudianteToken, `/materials/study/${archived.id}`))
+            .status,
+        ).toBe(200);
+        const visible = await get(
+          a.estudianteToken,
+          `/materials/study/${grade.id}/file`,
+        );
+        expect(visible.status).toBe(200);
+        expect(visible.body).toEqual(bytes);
+        expect(
+          (await post(a.estudianteToken, `/materials/study/${own.id}/view`))
+            .body.views,
+        ).toBe(1);
+        expect(
+          (await post(a.estudianteToken, `/materials/study/${own.id}/download`))
+            .body.downloads,
+        ).toBe(1);
+        expect(await fs.readFile(diskPath)).toEqual(bytes);
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    });
+
     it('P0 materiales: el autor trasladado no puede editar ni eliminar en su colegio anterior', async () => {
       const material = await prisma.studyMaterial.create({
         data: {
