@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
-import type { StudentAcademicRecord } from '../lib/performanceApi';
-import { displayAverage, gradeLabel, gradeSummary, parseWeight, simulateGrades } from '../lib/academicGrades';
+import type { GroupStudentEntry, StudentAcademicRecord } from '../lib/performanceApi';
+import { displayAverage, gradeLabel, gradeSummary, parseWeight, simulateGrades, summarizeTeachingGroup } from '../lib/academicGrades';
 
 test('La vista previa y la simulación respetan los mismos pesos que la definitiva', () => {
   const scenarios = [
@@ -86,4 +86,42 @@ test('Valida pesos de competencias sin redondear un total incorrecto ni rellenar
     { COGNITIVE: '100' },
     null, [],
   ]) expect(parseCompetencyWeights(invalid)).toBeNull();
+});
+
+
+test('Indicadores docentes usan sólo materias visibles y toda la matrícula, en ambos modelos y cortes', () => {
+  const record = (subjectId: number, notaFinal: number | null, evaluaciones: StudentAcademicRecord['evaluaciones']): StudentAcademicRecord => ({
+    id: String(subjectId), subjectId, subject: { id: subjectId, nombre: 'Materia ' + subjectId },
+    notaFinal, promedioMateria: null, progresoMateria: null, observaciones: null,
+    updatedAt: '2027-01-01', inasistenciasJustificadas: 0, inasistenciasInjustificadas: 0,
+    evaluaciones,
+  });
+  const assigned = record(11, 2, [
+    { title: 'A', orden: 1, termSlot: 1, grade: 2, weight: 80, competencyCategory: 'COGNITIVE' },
+    { title: 'B', orden: 2, termSlot: 1, grade: 5, weight: 20, competencyCategory: 'PROCEDURAL' },
+  ]);
+  const zero = { ...record(11, 0, [{ title: 'C', orden: 1, termSlot: 1, grade: 4, weight: null, competencyCategory: 'COGNITIVE' }]), finalSource: 'OVERRIDE', finalOverride: 0 };
+  const other = record(12, 5, [{ title: 'No asignada', orden: 1, termSlot: 1, grade: 5, weight: null }]);
+  const roster: GroupStudentEntry[] = [
+    { student: { id: 1, nombres: 'A', apellidos: 'Uno', email: '' }, promedioGeneral: 3.5, records: [assigned, other] },
+    { student: { id: 2, nombres: 'B', apellidos: 'Dos', email: '' }, promedioGeneral: 2.5, records: [zero, other] },
+    { student: { id: 3, nombres: 'C', apellidos: 'Tres', email: '' }, promedioGeneral: 5, records: [other], legacyRecords: [assigned] },
+  ];
+  const visible = new Set([11]);
+  expect(summarizeTeachingGroup(roster, visible, 'all', 3)).toEqual({
+    total: 3, aprobados: 0, coverage: 2, promedio: 1, pctAprobados: 0, pctCobertura: 67, enRiesgo: 2,
+  });
+  expect(summarizeTeachingGroup(roster, visible, '1', 3)).toMatchObject({
+    promedio: 3.3, aprobados: 1, coverage: 2, pctAprobados: 33, enRiesgo: 1,
+  });
+  expect(summarizeTeachingGroup(roster, visible, '2', 3)).toMatchObject({ total: 3, promedio: null, coverage: 0, aprobados: 0 });
+  expect(summarizeTeachingGroup(roster, new Set(), 'all', 3)).toMatchObject({ total: 3, promedio: null, coverage: 0, aprobados: 0 });
+  const policy = { gradingMode: 'COMPETENCY', competencyWeights: { COGNITIVE: 20, PROCEDURAL: 80 } };
+  const pending = roster.map((row, index) => index === 0 ? { ...row, records: [{ ...assigned, notaFinal: null }, other] } : row);
+  expect(summarizeTeachingGroup(pending, visible, 'all', 3, policy)).toMatchObject({
+    total: 3, promedio: 2.2, aprobados: 1, pctAprobados: 33, coverage: 2, enRiesgo: 1,
+  });
+  expect(summarizeTeachingGroup(pending, visible, '1', 3, policy)).toMatchObject({
+    promedio: 4.2, aprobados: 2, pctAprobados: 67, coverage: 2, enRiesgo: 0,
+  });
 });

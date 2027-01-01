@@ -2,7 +2,7 @@
 
 import { getErrorMessage } from "@/lib/errors";
 import {
-  computeAverage, displayAverage, gradeLabel, gradeSummary, legacySlot, normalizeEvaluations, parseWeight, type AcademicDisplayPolicy,
+  averageAcademicRecords, displayAverage, gradeLabel, gradeSummary, legacySlot, normalizeEvaluations, parseWeight, summarizeTeachingGroup, type AcademicDisplayPolicy,
 } from "@/lib/academicGrades";
 import { LegacyAcademicRecords } from "@/components/LegacyAcademicRecords";
 import { Suspense, type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -38,7 +38,7 @@ import {
 } from "react-icons/fi";
 
 const COBERTURA_GRUPO_TOOLTIP =
-  "Porcentaje de estudiantes con al menos una nota registrada en el corte seleccionado.";
+  "Porcentaje de estudiantes con al menos una nota registrada en tus materias visibles para el corte seleccionado, sobre toda la matrícula del grupo.";
 
 const COBERTURA_ESTUDIANTE_TOOLTIP =
   "Porcentaje de materias con al menos una nota registrada en el corte seleccionado (respecto al total de materias asignadas al docente en este grupo).";
@@ -172,14 +172,6 @@ function getTermSlotFilterLabel(termSlotFilter: string): string {
   return termSlotFilter === "all" ? "Todos los cortes" : `Corte ${termSlotFilter}`;
 }
 
-function getStudentAverageForFilter(
-  records: StudentAcademicRecord[],
-  termSlotFilter: string,
-  policy?: AcademicDisplayPolicy | null,
-): number | null {
-  return computeAverage(records.map((r) => displayAverage(r, termSlotFilter, undefined, policy)));
-}
-
 function filterRecordsForTeacher(
   records: StudentAcademicRecord[],
   subjectIds: Set<number>,
@@ -304,6 +296,11 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
     [overviewSubjects, subjectIdsAssignedToTeacher],
   );
 
+  const visibleSubjectIds = useMemo(
+    () => new Set(subjectsForTeacher.map(subject => subject.id)),
+    [subjectsForTeacher],
+  );
+
   // Keep totals for the whole group. Only change the order of the editors.
   const preferred = subjectsForTeacher.find(subject => subject.id === preferredSubject);
   const orderedSubjects = preferred
@@ -313,14 +310,14 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
   const slotsWithData = useMemo(() => {
     const slots = new Set<number>();
     for (const student of overview?.students ?? []) {
-      for (const record of filterRecordsForTeacher(student.records, subjectIdsAssignedToTeacher)) {
+      for (const record of filterRecordsForTeacher(student.records, visibleSubjectIds)) {
         for (const ev of normalizeEvaluations(record)) {
           if (ev.termSlot != null) slots.add(ev.termSlot);
         }
       }
     }
     return slots;
-  }, [overview, subjectIdsAssignedToTeacher]);
+  }, [overview, visibleSubjectIds]);
 
   const cannotSaveGradesReason = useMemo(() => resolveCannotSaveGradesReason(overview), [overview]);
 
@@ -345,29 +342,14 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
 
   const selectedStudentAverage = useMemo(() => {
     if (!selectedStudent) return null;
-    const recs = filterRecordsForTeacher(selectedStudent.records, subjectIdsAssignedToTeacher);
-    return getStudentAverageForFilter(recs, termSlotFilter, overview);
-  }, [selectedStudent, termSlotFilter, subjectIdsAssignedToTeacher, overview]);
+    const recs = filterRecordsForTeacher(selectedStudent.records, visibleSubjectIds);
+    return averageAcademicRecords(recs, termSlotFilter, overview);
+  }, [selectedStudent, termSlotFilter, visibleSubjectIds, overview]);
 
   const groupStats = useMemo(() => {
-    if (!overview?.stats) return null;
-    const stats = overview.stats;
-    const total = stats.totalStudents;
-    const averages = overview.students.map(({ records }) =>
-      getStudentAverageForFilter(filterRecordsForTeacher(records, subjectIdsAssignedToTeacher), termSlotFilter, overview),
-    ).filter((avg): avg is number => avg != null);
-    // Keep the same denominator (all enrolled students) as the server.
-    const all = termSlotFilter === "all";
-    const aprobados = all ? stats.approvedCount : averages.filter(avg => avg >= passingThreshold).length;
-    const coverage = all ? stats.coverageCount : averages.length;
-    return {
-      total, aprobados, coverage,
-      promedio: all ? stats.groupAverage : computeAverage(averages),
-      pctAprobados: total ? Math.round(100 * aprobados / total) : 0,
-      pctCobertura: total ? Math.round(100 * coverage / total) : 0,
-      enRiesgo: averages.filter(avg => avg < passingThreshold).length,
-    };
-  }, [overview, termSlotFilter, subjectIdsAssignedToTeacher, passingThreshold]);
+    if (!overview?.stats || overview.stats.totalStudents !== overview.students.length) return null;
+    return summarizeTeachingGroup(overview.students, visibleSubjectIds, termSlotFilter, passingThreshold, overview);
+  }, [overview, termSlotFilter, visibleSubjectIds, passingThreshold]);
 
   useEffect(() => {
     if (!teacherId) return;
@@ -445,7 +427,7 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
     const groupId = Number(selectedGroupId);
     const studentId = Number(selectedStudentId);
     if (!groupId || !studentId || overview?.group.id !== groupId ||
-        !subjectIdsAssignedToTeacher.has(subjectId) || !overview.academicPeriod ||
+        !visibleSubjectIds.has(subjectId) || !overview.academicPeriod ||
         !overview.students.some(entry => entry.student.id === studentId)) {
       setError("Actualiza la gestión académica del grupo antes de guardar.");
       return;
@@ -651,10 +633,14 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
 
           {groupStats && !loadingOverview && (
             <p id="tour-ges-kpis" className="text-sm text-rec-text-secondary">
-          {getTermSlotFilterLabel(termSlotFilter)} · {groupStats.total} estudiantes · promedio {groupStats.promedio?.toFixed(2) ?? "—"} · aprobación {groupStats.coverage ? groupStats.pctAprobados + "%" : "—"} ({groupStats.aprobados} de {groupStats.total}) · cobertura {groupStats.pctCobertura}% ({groupStats.coverage}/{groupStats.total})
+          Mis materias · {getTermSlotFilterLabel(termSlotFilter)} · {groupStats.total} estudiantes · promedio {groupStats.promedio?.toFixed(2) ?? "—"} · aprobación {groupStats.coverage ? groupStats.pctAprobados + "%" : "—"} ({groupStats.aprobados} de {groupStats.total}) · cobertura {groupStats.pctCobertura}% ({groupStats.coverage}/{groupStats.total})
               <InfoTooltip text={COBERTURA_GRUPO_TOOLTIP} label="Información sobre cobertura del grupo" />
               {" "}· {groupStats.enRiesgo} en riesgo bajo {passingThreshold.toFixed(2)}
             </p>
+          )}
+
+          {!loadingOverview && overview?.stats && overview.stats.totalStudents !== overview.students.length && (
+            <p role="status" className="text-sm text-rec-warning-text">No pudimos verificar la matrícula completa para calcular los indicadores. Actualiza la gestión académica.</p>
           )}
 
           {loadingOverview && (
@@ -677,10 +663,10 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
                       const isSelected = String(item.student.id) === selectedStudentId;
                       const recordsDocente = filterRecordsForTeacher(
                         item.records,
-                        subjectIdsAssignedToTeacher,
+                        visibleSubjectIds,
                       );
                       const totalAbs = getStudentAbsenceTotals(recordsDocente).total;
-                      const studentAvg = getStudentAverageForFilter(recordsDocente, termSlotFilter, overview);
+                      const studentAvg = averageAcademicRecords(recordsDocente, termSlotFilter, overview);
                       const atRisk =
                         (studentAvg != null && studentAvg < passingThreshold) ||
                         (termSlotFilter === "all" && totalAbs >= 8);
@@ -741,7 +727,7 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
                       promedioGeneral={selectedStudentAverage}
                       records={filterRecordsForTeacher(
                         selectedStudent.records,
-                        subjectIdsAssignedToTeacher,
+                        visibleSubjectIds,
                       )}
                       subjectsTotal={subjectsForTeacher.length}
                       termSlotFilter={termSlotFilter}
@@ -769,7 +755,7 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
                       ) : (
                         orderedSubjects.map((subject) => {
                           const record = selectedStudent.records.find((r) => r.subjectId === subject.id);
-                          const editable = subjectIdsAssignedToTeacher.has(subject.id);
+                          const editable = visibleSubjectIds.has(subject.id);
                           const offering = offeringBySubjectId.get(subject.id);
                           const weights =
                             offering?.competencyWeights ?? overview.competencyWeights ?? {};

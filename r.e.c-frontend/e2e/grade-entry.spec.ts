@@ -571,3 +571,54 @@ test('Escala más baja: editar observaciones no reenvía notas históricas y la 
   expect(payloads[1].evaluations[0]).toMatchObject({ evaluationId: 1, grade: 3.8 });
   await expect(grades.last()).toHaveValue('3');
 });
+
+
+test('Los indicadores del director usan sus materias visibles en todos los cortes y no la dirección completa', async ({ page }) => {
+  const group = { id: 91, nombre: '8A', grade: { id: 9, nombre: 'Octavo' } };
+  const math = { id: 11, nombre: 'Álgebra' };
+  const art = { id: 12, nombre: 'Artes' };
+  const retired = { id: 13, nombre: 'Archivada' };
+  const record = (id: number, notaFinal: number, nota: number) => ({
+    id: 'rec-' + id, subjectId: id, notaFinal, promedioMateria: nota,
+    updatedAt: '2027-01-01T12:00:00.000Z',
+    evaluaciones: [{ evaluationId: id, titulo: 'Parcial', orden: 1, termSlot: 1, nota, porcentaje: null }],
+  });
+  // A director may read Artes, but only teaches Álgebra. A stale assignment
+  // to Archivada is not present in this response's active subject catalog.
+  await page.route('**/api/rec/academic/teachers/*/assignments', route => route.fulfill({ json: [
+    { id: 1, group, subject: math },
+    { id: 2, group, subject: retired },
+  ] }));
+  let total = 3;
+  await page.route('**/api/rec/performance/groups/*/students-academic?*', route => route.fulfill({ json: {
+    group, subjects: [math, art], gradingMode: 'SIMPLE', gradeInputMax: 5,
+    academicPeriod: { id: 8, nombre: 'Período QA', estado: 'ACTIVE' },
+    students: [
+      { student: { id: 41, nombres: 'Ana', apellidos: 'Mora' }, promedioGeneral: 3.5, records: [record(11, 2, 2), record(12, 5, 5)] },
+      { student: { id: 42, nombres: 'Leo', apellidos: 'Ríos' }, promedioGeneral: 2.5, records: [{ ...record(11, 0, 4), finalSource: 'OVERRIDE', finalOverride: 0 }, record(12, 5, 5)] },
+      { student: { id: 43, nombres: 'Eva', apellidos: 'Paz' }, promedioGeneral: 5, records: [record(12, 5, 5), record(13, 5, 5)] },
+    ],
+    stats: { totalStudents: total, passingThreshold: 3, coverageCount: 3, approvedCount: 2, groupAverage: 3.67, approvalRate: 66.67 },
+  } }));
+  await page.goto('/docente/gestion-academica?groupId=91&subjectId=11');
+  await dismissWelcomeIfPresent(page);
+  const kpis = page.locator('#tour-ges-kpis');
+  await expect(kpis).toContainText('3 estudiantes · promedio 1.00 · aprobación 0% (0 de 3) · cobertura 67% (2/3)', { timeout: 20000 });
+  await expect(kpis).toContainText('2 en riesgo bajo 3.00');
+  await expect(page.getByRole('button', { name: /Ríos, Leo/ })).toContainText('0.00');
+  await expect(page.getByRole('button', { name: /Paz, Eva/ })).toContainText('—');
+  await expect(page.getByRole('button', { name: 'Artes', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Archivada', exact: true })).toHaveCount(0);
+
+  const filter = page.getByLabel('Corte (filtro)');
+  await filter.selectOption('1');
+  await expect(kpis).toContainText('3 estudiantes · promedio 3.00 · aprobación 33% (1 de 3) · cobertura 67% (2/3)');
+  await expect(kpis).toContainText('1 en riesgo bajo 3.00');
+  await filter.selectOption('2');
+  await expect(kpis).toContainText('promedio — · aprobación — (0 de 3) · cobertura 0% (0/3)');
+  total = 4; // Do not show misleading enrollment KPIs on a mismatched response.
+  await page.reload();
+  await dismissWelcomeIfPresent(page);
+  await expect(page.getByText(/No pudimos verificar la matrícula completa/)).toBeVisible();
+  await expect(kpis).toHaveCount(0);
+});
