@@ -213,6 +213,191 @@ describe('Recovery workflow and academic scope', () => {
     return pending;
   }
 
+  it('P0 ambiguous active periods never choose a recovery window, schedule or current inbox', async () => {
+    const f = await fixture();
+    const b = await fixture();
+    const [secretary, teacher, student, otherSchool] = await Promise.all([
+      f.token(f.secretary.email),
+      f.token(f.teacher.email),
+      f.token(f.student.email),
+      b.token(b.secretary.email),
+    ]);
+    const get = (url: string, auth = secretary) =>
+      request(app.getHttpServer()).get(url).set('Authorization', auth);
+    const config = (auth: string, periodId?: number) =>
+      request(app.getHttpServer())
+        .post('/recovery/config')
+        .set('Authorization', auth)
+        .send({
+          startAt: date(-2).toISOString(),
+          endAt: date(2).toISOString(),
+          ...(periodId === undefined
+            ? {}
+            : { expectedAcademicPeriodId: periodId }),
+        });
+    const upload = (auth: string, body: string) =>
+      request(app.getHttpServer())
+        .post('/recovery/schedule')
+        .set('Authorization', auth)
+        .attach('horario', Buffer.from(body), {
+          filename: 'horario.pdf',
+          contentType: 'application/pdf',
+        });
+    const inbox = (body: object, auth = secretary) =>
+      request(app.getHttpServer())
+        .post('/recovery/requests/pending/search')
+        .set('Authorization', auth)
+        .send(body);
+    const create = () =>
+      request(app.getHttpServer())
+        .post('/recovery/requests')
+        .set('Authorization', student)
+        .send({
+          subjectId: f.subject.id,
+          type: 'RECOVERY',
+          reason: 'Apoyo de prueba',
+        });
+    const parent = await f.create();
+    const historical = await prisma.recoveryRequest.create({
+      data: {
+        studentId: f.student.id,
+        teacherId: f.otherTeacher.id,
+        groupId: f.oldGroup.id,
+        subjectId: f.subject.id,
+        reason: 'Caso histórico',
+        requestedAt: date(-40),
+      },
+    });
+    expect((await upload(secretary, '%PDF-1.7 original')).status).toBe(201);
+    // Simulate inconsistent imported state, outside the normal API transition
+    // which serializes on the institution and closes the former period.
+    const second = await prisma.academicPeriod.create({
+      data: {
+        institutionId: f.institutionId,
+        nombre: 'Otro activo',
+        codigo: 'duplicated-active',
+        tipo: 'TERM',
+        estado: 'ACTIVE',
+        fechaInicio: date(-10),
+        fechaFin: date(50),
+      },
+    });
+    await prisma.recoveryConfig.create({
+      data: { academicPeriodId: second.id, startAt: date(-3), endAt: date(3) },
+    });
+    await prisma.studentGroup.create({
+      data: {
+        studentId: f.student.id,
+        groupId: f.group.id,
+        academicPeriodId: second.id,
+      },
+    });
+    const where = { academicPeriodId: { in: [f.period.id, second.id] } };
+    const readConfigs = () =>
+      prisma.recoveryConfig.findMany({
+        where,
+        orderBy: { id: 'asc' },
+      });
+    const readSchedules = () =>
+      prisma.recoverySchedule.findMany({
+        where,
+        orderBy: { id: 'asc' },
+      });
+    const readRequests = () =>
+      prisma.recoveryRequest.findMany({
+        where: { studentId: f.student.id },
+        orderBy: { id: 'asc' },
+      });
+    const readAudit = () =>
+      prisma.auditLog.count({
+        where: { institutionId: f.institutionId },
+      });
+    const readNotifications = () =>
+      prisma.notification.count({
+        where: {
+          userId: { in: [f.student.id, f.teacher.id, f.otherTeacher.id] },
+        },
+      });
+    const configs = await readConfigs();
+    const schedules = await readSchedules();
+    const requests = await readRequests();
+    const audits = await readAudit();
+    const notifications = await readNotifications();
+    const result = [
+      await get('/recovery/config'),
+      await get('/recovery/schedule'),
+      await config(secretary),
+      await config(secretary, f.period.id),
+      await config(secretary, second.id),
+      await upload(secretary, '%PDF-1.7 rejected'),
+      await create(),
+      await request(app.getHttpServer())
+        .patch(`/recovery/requests/${parent.id}/status`)
+        .set('Authorization', teacher)
+        .send({ status: 'APPROVED' }),
+      await get('/recovery/dashboard-summary', teacher),
+      await get('/recovery/dashboard-summary', student),
+      await inbox({}),
+      await inbox({ band: 'WITHIN' }),
+    ];
+    expect(result.map((r) => r.status)).toEqual(Array(result.length).fill(409));
+    expect(await readConfigs()).toEqual(configs);
+    expect(await readSchedules()).toEqual(schedules);
+    expect(await readRequests()).toEqual(requests);
+    expect(await readAudit()).toBe(audits);
+    expect(await readNotifications()).toBe(notifications);
+    expect(
+      await fs.readFile(
+        path.join(process.cwd(), 'uploads', 'recovery', schedules[0].filePath),
+        'utf8',
+      ),
+    ).toBe('%PDF-1.7 original');
+    // No period is needed for history/counts or explicit Secretaría action.
+    expect((await get('/recovery/pending-count')).body.pending).toBe(2);
+    expect((await get('/recovery/requests/my', student)).body.data).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: parent.id })]),
+    );
+    expect(
+      (await get('/recovery/config', otherSchool)).body.academicPeriodId,
+    ).toBe(b.period.id);
+    expect((await config(otherSchool, b.period.id)).status).toBe(201);
+    expect((await inbox({}, otherSchool)).body.period.id).toBe(b.period.id);
+    expect(
+      (
+        await request(app.getHttpServer())
+          .patch(`/recovery/requests/${historical.id}/status`)
+          .set('Authorization', secretary)
+          .send({ status: 'APPROVED' })
+      ).status,
+    ).toBe(200);
+    // Explicit authorized correction restores the original active period.
+    expect(
+      (
+        await request(app.getHttpServer())
+          .put(`/academic/periods/${second.id}/close`)
+          .set('Authorization', secretary)
+      ).status,
+    ).toBe(200);
+    expect((await get('/recovery/config')).body.academicPeriodId).toBe(
+      f.period.id,
+    );
+    expect((await get('/recovery/schedule')).body).toEqual(
+      Buffer.from('%PDF-1.7 original'),
+    );
+    expect(
+      (await get('/recovery/dashboard-summary', teacher)).body.window
+        .academicPeriodId,
+    ).toBe(f.period.id);
+    expect((await inbox({})).body.period.id).toBe(f.period.id);
+    expect((await config(secretary, second.id)).status).toBe(409);
+    expect((await create()).status).toBe(201);
+    expect(
+      await prisma.recoveryConfig.findUnique({
+        where: { academicPeriodId: second.id },
+      }),
+    ).toEqual(configs.find((c) => c.academicPeriodId === second.id));
+  });
+
   it('P0 race create must wait for formal window closure with no request or notification', async () => {
     const f = await fixture();
     const auth = await f.token(f.student.email);

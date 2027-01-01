@@ -1,4 +1,8 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { RecoveryService } from '../../../src/recovery/recovery.service';
 import { UserRole } from '../../../src/users/dto/user-role.enum';
 import { AuditContextService } from '../../../src/common/audit-context.service';
@@ -24,7 +28,7 @@ jest.mock('node:crypto', () => {
 
 describe('RecoveryService (unit)', () => {
   const prisma = {
-    academicPeriod: { findFirst: jest.fn() },
+    academicPeriod: { findMany: jest.fn() },
     user: { findFirst: jest.fn() },
     $queryRaw: jest.fn(),
     $transaction: jest.fn(),
@@ -157,7 +161,6 @@ describe('RecoveryService (unit)', () => {
 
   // Helper: simular periodo de recuperación activo
   function setupRecoveryPeriodActive() {
-    prisma.academicPeriod.findFirst.mockResolvedValue({ id: 1 });
     const now = new Date();
     const future = new Date(now.getTime() + 86400000);
     const past = new Date(now.getTime() - 86400000);
@@ -169,13 +172,72 @@ describe('RecoveryService (unit)', () => {
   }
 
   function setupRecoveryPeriodInactive() {
-    prisma.academicPeriod.findFirst.mockResolvedValue({ id: 1 });
     const past = new Date(Date.now() - 86400000 * 2);
     const yesterday = new Date(Date.now() - 86400000);
     prisma.$queryRaw.mockResolvedValue([
       { id: 1, startAt: past, endAt: yesterday },
     ]);
   }
+
+  describe('período activo ambiguo', () => {
+    const now = Date.now();
+    const periods = [
+      {
+        id: 1,
+        nombre: 'A',
+        fechaInicio: new Date(now - 86400000),
+        fechaFin: new Date(now + 86400000),
+      },
+      {
+        id: 2,
+        nombre: 'B',
+        fechaInicio: new Date(now - 172800000),
+        fechaFin: new Date(now + 172800000),
+      },
+    ];
+
+    beforeEach(() => {
+      prisma.academicPeriod.findMany.mockResolvedValue(periods);
+      prisma.$queryRaw.mockImplementation((parts: TemplateStringsArray) => {
+        const sql = parts.join('');
+        if (sql.includes('LEFT JOIN "RecoveryConfig"'))
+          return periods.map((p) => ({
+            id: p.id,
+            startAt: p.fechaInicio,
+            endAt: p.fechaFin,
+          }));
+        if (sql.includes('count(*)::int AS total')) return [{ total: 0 }];
+        return [{ id: 1 }];
+      });
+      prisma.teacherAssignment.findFirst.mockResolvedValue({ teacherId: 5 });
+      prisma.recoveryRequest.create.mockResolvedValue(mockRequest);
+      prisma.recoveryRequest.groupBy.mockResolvedValue([]);
+    });
+
+    it('no crea solicitudes contra una ventana arbitraria', async () => {
+      await expect(
+        service.createRequest(estudiante, {
+          subjectId: 3,
+          type: 'RECOVERY',
+          reason: 'Apoyo de prueba',
+        } as never),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.recoveryRequest.create).not.toHaveBeenCalled();
+      expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it('no calcula un resumen operativo de un período arbitrario', async () => {
+      await expect(service.dashboardSummary(profesor)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    });
+
+    it('no etiqueta peticiones históricas contra un período arbitrario', async () => {
+      await expect(service.pendingInbox(secretaria, {})).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    });
+  });
 
   // ======================================================
   // createRequest
