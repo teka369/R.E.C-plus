@@ -13,6 +13,8 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { hasTeacherCurriculum } from '../common/teacher-curriculum';
+import { publicationTenantScope } from '../common/publication-tenant-scope';
+import { recoveryRequestTenantWhere } from '../common/recovery-request-scope';
 import { UserRole } from '../users/dto/user-role.enum';
 import { UpsertGradePerformanceDto } from './dto/performance.dto';
 import {
@@ -750,15 +752,18 @@ export class PerformanceService extends TenantScopedService {
       evalGradesIndex.set(key, list);
     });
 
+    // Match the source readers' tenant boundaries. Explicit soft-delete
+    // predicates also apply to the transaction client, not just the root.
+    const publicationScope = publicationTenantScope(school);
     const materialsCount = await db.studyMaterial.count({
-      where: { groupId },
+      where: { groupId, ...publicationScope, deletedAt: null },
     });
     const activeSyllabiCount = await db.syllabus.count({
-      where: { groupId, status: SyllabusStatus.ACTIVO },
+      where: { groupId, ...publicationScope, status: SyllabusStatus.ACTIVO },
     });
     const recoveryCounts = await db.recoveryRequest.groupBy({
       by: ['status'],
-      where: { groupId },
+      where: { groupId, ...recoveryRequestTenantWhere(school) },
       _count: { _all: true },
     });
 

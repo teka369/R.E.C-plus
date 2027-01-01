@@ -35,6 +35,7 @@ import {
   currentGroupRecipients,
 } from '../common/current-enrollment';
 import { readTeacherCurriculum } from '../common/teacher-curriculum';
+import { publicationTenantScope } from '../common/publication-tenant-scope';
 import {
   lockAcademicStaff,
   uniqueActivePeriod,
@@ -306,17 +307,6 @@ export class MaterialsService extends TenantScopedService {
     };
   }
 
-  /** Simple foreign keys do not prove that a publication belongs to one
-   * school. Match the dashboard boundary in every material reader. An
-   * archived author is still valid history if they belong to that school. */
-  private publicationTenantScope(school: number) {
-    return {
-      group: { institutionId: school, grade: { institutionId: school } },
-      subject: { institutionId: school, deletedAt: null },
-      teacher: { institutionId: school },
-    };
-  }
-
   /** Exact audience, shared by list/detail/dashboard. A syllabus has no
    * grade-wide visibility setting, unlike explicitly shared study materials. */
   private studentSyllabusVisibility(
@@ -348,7 +338,7 @@ export class MaterialsService extends TenantScopedService {
     };
     return this.prisma.$transaction(
       async (tx) => {
-        const coherent = this.publicationTenantScope(school);
+        const coherent = publicationTenantScope(school);
         let study: Prisma.StudyMaterialWhereInput;
         let syllabus: Prisma.SyllabusWhereInput;
         let studentGroup: Awaited<
@@ -737,7 +727,7 @@ export class MaterialsService extends TenantScopedService {
     }
     const school = this.getActorInstitutionId(actor);
     const where: Prisma.StudyMaterialWhereInput = {
-      ...this.publicationTenantScope(school),
+      ...publicationTenantScope(school),
       deletedAt: null,
       ...(query.mine === 'true' ? { teacherId: actor.userId } : {}),
       ...(query.type ? { type: query.type } : {}),
@@ -801,7 +791,7 @@ export class MaterialsService extends TenantScopedService {
     const material = await this.prisma.studyMaterial.findFirst({
       where: {
         id,
-        ...this.publicationTenantScope(school),
+        ...publicationTenantScope(school),
         deletedAt: null,
       },
       include: { group: true },
