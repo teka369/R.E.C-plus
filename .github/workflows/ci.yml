@@ -39,7 +39,7 @@ jobs:
   # Stage 1 — Lint
   # ──────────────────────────────────────────────
   lint:
-    name: Lint
+    name: Lint (${{ matrix.app }}, ${{ matrix.lint-script }})
     needs: [secret-guard, secrets-and-uploads]
     runs-on: ubuntu-latest
     strategy:
@@ -100,6 +100,24 @@ jobs:
           NEXT_PUBLIC_SITE_URL: http://127.0.0.1:3000
           NEXT_PUBLIC_EMAIL_DOMAIN: example.edu.co
         run: pnpm --filter ${{ matrix.app }} run build
+
+  # Branch protection requires the exact check name "Lint". Always evaluate
+  # the full matrix, including when a prerequisite failed or was skipped.
+  lint-required:
+    name: Lint
+    needs: lint
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Require successful lint and builds for both apps
+        env:
+          MATRIX_RESULT: ${{ needs.lint.result }}
+        run: |
+          if [[ "$MATRIX_RESULT" != "success" ]]; then
+            echo "::error::Lint and build matrix did not pass ($MATRIX_RESULT)"
+            exit 1
+          fi
 
   # ──────────────────────────────────────────────
   # Stage 2 — Unit Tests (backend)
