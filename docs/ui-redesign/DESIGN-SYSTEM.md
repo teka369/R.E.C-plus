@@ -8,7 +8,7 @@ La identidad R.E.C Education conserva la manzana roja, las dos hojas verdes y la
 - `components/brand/RecMark.tsx` + `RecWordmark.tsx`: firma de texto real con proporción y espaciado coherentes. En la portada el nombre queda debajo de la manzana; en navbar, drawer y footer, composición horizontal y nombre en dos líneas. Usar los tokens `--rec-title` y `--rec-footer-fg` para contraste. El texto accesible es R.E.C Education; la imagen es decorativa junto al nombre o enlace Inicio.
 - Archivos completos autónomos en `public/brand/rec-education.svg` (fondos claros) y `rec-education-dark.svg` (fondos oscuros), fondo transparente y wordmark convertido a curvas de Inter Bold, sin dependencia de fuentes. Son exportaciones derivadas del maestro y deben actualizarse conjuntamente si éste cambia; no se descargan en las vistas normales.
 - Tamaños del símbolo: 24 px en sidebar colapsado, 32 px expandido (función Inicio), 44–48 px en navbar, 128–144 px en la firma pública. En iconos utilitarios pequeños, no comprimir el texto hasta hacerlo ilegible. Los originales WebP permanecen como referencia.
-- Validación visual del propietario pendiente antes de integrar esta identidad; no confundir QA técnico con aprobación de marca.
+- Identidad dimensional con órbita continua aprobada visualmente por el propietario el 31 dic 2026 a las 23:49 COT. Integrar únicamente en el corte técnico validado; no confundir aprobación de marca con QA de producción.
 
 ## Decisión
 
