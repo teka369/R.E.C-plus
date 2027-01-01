@@ -35,7 +35,10 @@ import {
   currentGroupRecipients,
 } from '../common/current-enrollment';
 import { readTeacherCurriculum } from '../common/teacher-curriculum';
-import { publicationTenantScope } from '../common/publication-tenant-scope';
+import {
+  publicationTenantIdentity,
+  publicationTenantScope,
+} from '../common/publication-tenant-scope';
 import {
   lockAcademicStaff,
   uniqueActivePeriod,
@@ -317,9 +320,17 @@ export class MaterialsService extends TenantScopedService {
       groupId: ctx.groupId,
       status: SyllabusStatus.ACTIVO,
       subjectId: { in: ctx.subjects.map((subject) => subject.id) },
-      group: { institutionId: school, grade: { institutionId: school } },
-      subject: { institutionId: school, deletedAt: null },
-      teacher: { institutionId: school },
+      ...publicationTenantScope(school),
+    };
+  }
+
+  private teacherSyllabusVisibility(
+    actor: Actor,
+    school: number,
+  ): Prisma.SyllabusWhereInput {
+    return {
+      ...publicationTenantScope(school),
+      OR: [{ teacherId: actor.userId }, { status: SyllabusStatus.ACTIVO }],
     };
   }
 
@@ -1052,7 +1063,7 @@ export class MaterialsService extends TenantScopedService {
       return (await this.studentSyllabiOverview(actor)).syllabi;
     if (actor.role === UserRole.SECRETARIA) {
       const rows = await this.prisma.syllabus.findMany({
-        where: { group: { institutionId: school } },
+        where: publicationTenantIdentity(school),
         include: syllabusPeriodInclude,
         orderBy: { id: 'desc' },
       });
@@ -1066,18 +1077,8 @@ export class MaterialsService extends TenantScopedService {
         if (!pairs.length) return [];
         const rows = await tx.syllabus.findMany({
           where: {
-            group: { institutionId: school, grade: { institutionId: school } },
-            subject: { institutionId: school, deletedAt: null },
-            teacher: { institutionId: school },
-            OR: pairs,
-            AND: [
-              {
-                OR: [
-                  { teacherId: actor.userId },
-                  { status: SyllabusStatus.ACTIVO },
-                ],
-              },
-            ],
+            ...this.teacherSyllabusVisibility(actor, school),
+            AND: [{ OR: pairs }],
           },
           include: syllabusPeriodInclude,
           orderBy: { id: 'desc' },
@@ -1113,30 +1114,49 @@ export class MaterialsService extends TenantScopedService {
       );
     }
 
+    if (actor.role !== UserRole.SECRETARIA && actor.role !== UserRole.PROFESOR)
+      throw new ForbiddenException('No autorizado');
     return this.prisma.$transaction(
       async (tx) => {
-        const syl = await tx.syllabus.findUnique({
-          where: { id },
-          include: syllabusPeriodInclude,
-        });
-        if (!syl) throw new NotFoundException('Temario no encontrado');
-        if (syl.group?.institutionId !== school)
+        if (actor.role === UserRole.SECRETARIA) {
+          const syl = await tx.syllabus.findFirst({
+            where: { id, ...publicationTenantIdentity(school) },
+            include: syllabusPeriodInclude,
+          });
+          if (syl) return syllabusView(syl, true);
+          // Preserve the missing/forbidden distinction without reading
+          // unscoped title, content, or related catalog labels.
+          const existing = await tx.syllabus.findUnique({
+            where: { id },
+            select: { id: true },
+          });
+          if (!existing) throw new NotFoundException('Temario no encontrado');
           throw new ForbiddenException('No autorizado');
-        if (actor.role === UserRole.SECRETARIA) return syllabusView(syl, true);
-        if (actor.role !== UserRole.PROFESOR)
+        }
+        // Resolve only the tuple needed for the assignment check, not the
+        // syllabus content. Both reads share the same transaction snapshot.
+        const identity = await tx.syllabus.findUnique({
+          where: { id },
+          select: {
+            groupId: true,
+            subjectId: true,
+            group: { select: { institutionId: true } },
+          },
+        });
+        if (!identity) throw new NotFoundException('Temario no encontrado');
+        if (identity.group?.institutionId !== school)
           throw new ForbiddenException('No autorizado');
         await this.ensureTeacherAssignment(
           actor,
-          syl.groupId,
-          syl.subjectId,
+          identity.groupId,
+          identity.subjectId,
           tx,
         );
-        if (
-          syl.teacher.institutionId !== this.getActorInstitutionId(actor) ||
-          (syl.teacherId !== actor.userId &&
-            syl.status !== SyllabusStatus.ACTIVO)
-        )
-          throw new NotFoundException('Temario no disponible');
+        const syl = await tx.syllabus.findFirst({
+          where: { id, ...this.teacherSyllabusVisibility(actor, school) },
+          include: syllabusPeriodInclude,
+        });
+        if (!syl) throw new NotFoundException('Temario no disponible');
         return syllabusView(syl, true);
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },

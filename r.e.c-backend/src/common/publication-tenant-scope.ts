@@ -1,10 +1,19 @@
 /** Simple foreign keys do not prove that a publication belongs to one
- * school. Share the dashboard boundary with other readers and aggregates.
- * An archived author is still valid history if they belong to that school. */
-export function publicationTenantScope(school: number) {
+ * school. Administrative history may include a retired same-school subject
+ * or archived author, but never a reference to another institution. */
+export function publicationTenantIdentity(school: number) {
   return {
     group: { institutionId: school, grade: { institutionId: school } },
-    subject: { institutionId: school, deletedAt: null },
+    subject: { institutionId: school },
     teacher: { institutionId: school },
+  };
+}
+
+/** Operational readers and aggregates additionally require a live subject. */
+export function publicationTenantScope(school: number) {
+  const identity = publicationTenantIdentity(school);
+  return {
+    ...identity,
+    subject: { ...identity.subject, deletedAt: null },
   };
 }
