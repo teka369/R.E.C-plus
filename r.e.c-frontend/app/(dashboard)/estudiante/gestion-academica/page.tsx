@@ -307,7 +307,7 @@ export default function EstudianteGestionAcademicaPage() {
           </p>
 
           <div id="tour-est-ges-grupo" className="bg-rec-bg-elevated rounded-2xl border border-rec-border-default shadow-sm px-5 py-4 flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[var(--rec-primary)] to-[var(--rec-primary-strong)] flex items-center justify-center text-rec-text-on-media shrink-0">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[var(--rec-primary)] to-[var(--rec-primary-strong)] flex items-center justify-center text-rec-text-on-primary shrink-0">
               <FiCheckCircle className="w-5 h-5" />
             </div>
             <div>

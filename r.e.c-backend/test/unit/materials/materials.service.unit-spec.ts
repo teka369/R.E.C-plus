@@ -806,6 +806,55 @@ describe('MaterialsService (unit)', () => {
   // Group Info (Leagues)
   // ======================================================
   describe('getGroupInfo', () => {
+    it('acota el detalle del alumno a su matrícula vigente, con grado e institución coherentes', async () => {
+      prisma.group.findFirst.mockResolvedValue(null);
+      await expect(service.getGroupInfo(estudiante, 7)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(prisma.group.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            id: 7,
+            institutionId: 1,
+            grade: { institutionId: 1 },
+            students: {
+              some: expect.objectContaining({
+                studentId: estudiante.userId,
+                deletedAt: null,
+                status: 'ACTIVE',
+                endedAt: null,
+                academicPeriod: { institutionId: 1, estado: 'ACTIVE' },
+              }),
+            },
+          }),
+        }),
+      );
+      expect(prisma.groupInfo.findUnique).not.toHaveBeenCalled();
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+        isolationLevel: 'RepeatableRead',
+      });
+    });
+
+    it('acota al profesor por dirección o currículo vigente, sin confiar en punteros legados', async () => {
+      prisma.$queryRaw.mockResolvedValue([
+        { groupId: 5, subjectId: 2, curriculumActive: true },
+      ]);
+      prisma.group.findFirst.mockResolvedValue({ id: 5 });
+      prisma.groupInfo.findUnique.mockResolvedValue(null);
+      await service.getGroupInfo(profesor, 5);
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(prisma.group.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            id: 5,
+            institutionId: 1,
+            grade: { institutionId: 1 },
+            OR: [{ directorId: profesor.userId }, { id: { in: [5] } }],
+          }),
+        }),
+      );
+    });
+
     it('retorna info del grupo', async () => {
       prisma.group.findFirst.mockResolvedValue({ id: 5 });
       prisma.groupInfo.findUnique.mockResolvedValue({
@@ -959,6 +1008,48 @@ describe('MaterialsService (unit)', () => {
   });
 
   describe('listGradeLeagues', () => {
+    it('usa el mismo permiso para el listado de grado y no carga textos de otros grupos', async () => {
+      prisma.group.findMany.mockResolvedValue([]);
+      prisma.$queryRaw.mockResolvedValue([
+        { groupId: 5, subjectId: 2, curriculumActive: true },
+        { groupId: 5, subjectId: 3, curriculumActive: true },
+      ]);
+      await expect(service.listGradeLeagues(profesor, 9)).resolves.toEqual([]);
+      expect(prisma.group.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            gradeId: 9,
+            institutionId: 1,
+            grade: { institutionId: 1 },
+            OR: [{ directorId: profesor.userId }, { id: { in: [5] } }],
+          }),
+        }),
+      );
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+        isolationLevel: 'RepeatableRead',
+      });
+    });
+
+    it('la matrícula vigente también acota el listado del alumno', async () => {
+      prisma.group.findMany.mockResolvedValue([]);
+      await service.listGradeLeagues(estudiante, 9);
+      expect(prisma.group.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            gradeId: 9,
+            institutionId: 1,
+            grade: { institutionId: 1 },
+            students: {
+              some: expect.objectContaining({
+                studentId: estudiante.userId,
+                status: 'ACTIVE',
+              }),
+            },
+          }),
+        }),
+      );
+    });
+
     it('retorna ligas del grado', async () => {
       prisma.group.findMany.mockResolvedValue([
         {

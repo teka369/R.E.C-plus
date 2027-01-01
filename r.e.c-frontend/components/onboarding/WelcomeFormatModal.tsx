@@ -194,7 +194,7 @@ export default function WelcomeFormatModal({ open, onClose, variant, userId }: P
               <button
                 type="button"
                 onClick={handleVideoDone}
-                className="w-full rounded-2xl bg-rec-primary px-4 py-3 text-sm font-bold text-rec-text-on-media shadow-md transition hover:opacity-95 sm:w-auto"
+                className="w-full rounded-2xl bg-rec-primary px-4 py-3 text-sm font-bold text-rec-text-on-primary shadow-md transition hover:opacity-95 sm:w-auto"
               >
                 Entendido
               </button>

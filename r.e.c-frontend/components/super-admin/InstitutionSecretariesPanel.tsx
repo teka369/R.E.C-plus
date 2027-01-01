@@ -15,7 +15,7 @@ type Secretary = {
 };
 type Page = { data: Secretary[]; meta: { page: number; total: number; totalPages: number } };
 const actionClass = "min-h-11 rounded-lg border border-rec-border-strong px-3 py-2 text-sm font-medium text-rec-text-primary hover:bg-rec-bg-muted disabled:opacity-50";
-const primaryClass = "min-h-11 rounded-lg bg-rec-primary-strong px-4 py-2 text-sm font-semibold text-rec-text-on-media disabled:opacity-50";
+const primaryClass = "min-h-11 rounded-lg bg-rec-primary-strong px-4 py-2 text-sm font-semibold text-rec-text-on-primary disabled:opacity-50";
 const inputClass = "min-h-11 min-w-0 w-full rounded-lg border border-rec-border-strong bg-rec-bg-base px-3 py-2 text-sm text-rec-text-primary";
 
 export default function InstitutionSecretariesPanel({ institutionId, institutionName, active, onClose }: {

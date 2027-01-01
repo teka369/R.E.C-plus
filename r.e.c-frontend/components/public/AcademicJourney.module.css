@@ -3,12 +3,12 @@
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  color: #f5faf6;
+  color: #fffdf8;
   border-bottom: 1px solid #496b55;
   background:
-    radial-gradient(ellipse at 90% 10%, #315f43 0%, transparent 50%),
-    radial-gradient(ellipse at 12% 90%, #213f32 0%, transparent 50%),
-    linear-gradient(125deg, #142b21 10%, #1a392a 65%, #233c2d);
+    radial-gradient(ellipse at 90% 10%, #315b4d 0%, transparent 50%),
+    radial-gradient(ellipse at 12% 90%, #214f46 0%, transparent 50%),
+    linear-gradient(125deg, #15342f 10%, #214f46 65%, #284e43);
 }
 
 .horizon {
@@ -33,7 +33,7 @@
   padding: 18px;
   border: 1px solid #62836a;
   border-radius: 26px;
-  background: linear-gradient(155deg, #264834, #1b3528);
+  background: linear-gradient(155deg, #28594f, #193a34);
   box-shadow: 0 24px 50px #0e211a80;
 }
 
@@ -47,23 +47,13 @@
   pointer-events: none;
 }
 
-.orbit {
-  position: absolute;
-  width: min(85%, 260px);
-  height: 62px;
-  top: 56%;
-  border: 1px solid #a4cbb080;
-  border-radius: 50%;
-  transform: rotate(-9deg);
-  box-shadow: 0 0 0 15px #a4cbb012, 0 0 0 30px #a4cbb00d;
-}
-
-.apple {
+.emblem {
   position: relative;
   width: 128px;
   height: 128px;
-  filter: drop-shadow(0 12px 10px #10221980);
-  transform: rotate(-8deg);
+  background: url("/brand/rec-mark.svg") center / contain no-repeat;
+  filter: drop-shadow(0 10px 8px #10221965);
+  transform: rotate(-4deg);
 }
 
 .content {
@@ -109,7 +99,7 @@
   min-width: 0;
   padding: .8rem .9rem;
   border-radius: 14px;
-  background: #f5faf6;
+  background: #fffdf8;
   border: 1px solid #dce9df;
   color: #183827;
   box-shadow: 0 7px 0 #10291d66;
@@ -121,20 +111,20 @@
   height: 40px;
   place-items: center;
   border-radius: 12px;
-  background: #d7ebdc;
-  color: #205a35;
+  background: #dce9e1;
+  color: #214f46;
   font-size: .9rem;
   font-weight: 750;
 }
 
 .step[data-accent="earth"] .number {
-  color: #684539;
-  background: #f1e5dd;
+  color: #765729;
+  background: #f5edcc;
 }
 
-.step[data-accent="apple"] .number {
-  color: #8f332d;
-  background: #fbe3de;
+.step[data-accent="coral"] .number {
+  color: #9a4535;
+  background: #f5e1d7;
 }
 
 .stepText { min-width: 0; }
@@ -145,7 +135,7 @@
 @media (min-width: 640px) {
   .journey { padding: 24px; }
   .art { height: 147px; }
-  .apple { width: 152px; height: 152px; }
+  .emblem { width: 152px; height: 152px; }
 }
 
 @media (min-width: 1024px) {
@@ -158,18 +148,18 @@
    navigation never depend on support, JavaScript, or the scroll position. */
 @supports (animation-timeline: view()) {
   @media (prefers-reduced-motion: no-preference) and (min-width: 1024px) {
-    .apple {
-      animation: apple-depth linear both;
+    .emblem {
+      animation: emblem-depth linear both;
       animation-timeline: view();
       animation-range: entry 0% exit 100%;
     }
-    @keyframes apple-depth {
-      from { transform: translateY(-8px) rotate(-11deg) scale(.97); }
-      to { transform: translateY(8px) rotate(-3deg) scale(1.02); }
+    @keyframes emblem-depth {
+      from { transform: translateY(-8px) rotate(-6deg) scale(.97); }
+      to { transform: translateY(8px) rotate(2deg) scale(1.02); }
     }
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .apple { animation: none; }
+  .emblem { animation: none; }
 }

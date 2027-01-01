@@ -3,7 +3,8 @@ import Link from "next/link";
 import { useAuth } from "@/hooks/useAuth";
 import { usePathname } from "next/navigation";
 import { useMemo, useRef, useState, useEffect } from "react";
-import Image from "next/image";
+import RecMark from "@/components/brand/RecMark";
+import RecWordmark from "@/components/brand/RecWordmark";
 import ThemeToggle from "@/components/ui/ThemeToggle";
 import { REC_WHATSAPP_URL } from "@/lib/siteContact";
 import { FaWhatsapp } from "react-icons/fa";
@@ -87,16 +88,9 @@ export default function Navbar() {
         <div className="mx-auto flex min-h-16 max-w-6xl items-center justify-between px-4 py-2">
         {/* Brand */}
         <div className="flex items-center gap-2">
-          <Link href="/" prefetch={false} className="flex items-center gap-3" aria-label="Ir a inicio">
-            <Image
-              src="/logo.webp"
-              alt="Logo R.E.C"
-              width={160}
-              height={160}
-              className="rec-logo-on-dark h-14 w-14 object-contain sm:h-16 sm:w-16"
-              priority
-            />
-            <span className="text-lg font-bold text-[color:var(--rec-primary)]">R.E.C</span>
+          <Link href="/" prefetch={false} className="flex items-center gap-2" aria-label="Ir a inicio">
+            <RecMark className="h-11 w-11 sm:h-12 sm:w-12" priority />
+            <RecWordmark className="text-rec-title" />
           </Link>
         </div>
 
@@ -291,7 +285,7 @@ export default function Navbar() {
           {!token ? (
             <>
               <Link href="/login" prefetch={false} className="px-3 py-2 rounded-full border border-[color:var(--rec-primary)] text-[color:var(--rec-primary)] text-sm hover:bg-[color:var(--rec-soft)]">Ingresar</Link>
-              <Link href="/acceso-secretaria" prefetch={false} className="px-3 py-2 rounded-full bg-[color:var(--rec-primary)] text-rec-text-on-media text-sm hover:bg-[color:var(--rec-primary-strong)]">Acceso Secretaría</Link>
+              <Link href="/acceso-secretaria" prefetch={false} className="px-3 py-2 rounded-full bg-[color:var(--rec-primary)] text-rec-text-on-primary text-sm hover:bg-[color:var(--rec-primary-strong)]">Acceso Secretaría</Link>
             </>
           ) : (
             <div
@@ -301,7 +295,7 @@ export default function Navbar() {
               onMouseLeave={() => { if (!profileLocked) setProfileOpen(false); }}
               onClick={() => { setProfileLocked((v) => !v); setProfileOpen(true); }}
             >
-              <div className="w-8 h-8 rounded-full bg-[color:var(--rec-primary)] text-rec-text-on-media flex items-center justify-center font-semibold">
+              <div className="w-8 h-8 rounded-full bg-[color:var(--rec-primary)] text-rec-text-on-primary flex items-center justify-center font-semibold">
                 {initial}
               </div>
               <div className="leading-tight">
@@ -383,14 +377,8 @@ export default function Navbar() {
             style={{ backgroundColor: "var(--rec-bg-elevated)" }}
           >
             <Link href="/" prefetch={false} className="flex items-center gap-2 text-[color:var(--rec-primary)]" onClick={() => setMobileOpen(false)} aria-label="Ir a inicio">
-              <Image
-                src="/logo.webp"
-                alt="Logo R.E.C"
-                width={128}
-                height={128}
-                className="rec-logo-on-dark h-14 w-14 object-contain"
-              />
-              <span className="text-lg font-bold">R.E.C</span>
+              <RecMark className="h-11 w-11" />
+              <RecWordmark className="text-rec-title" />
             </Link>
             <div className="flex items-center gap-2">
               <ThemeToggle />
@@ -437,7 +425,7 @@ export default function Navbar() {
               {!token ? (
                 <div className="flex gap-2">
                   <Link href="/login" prefetch={false} className="flex-1 px-3 py-2 rounded-md border border-[color:var(--rec-primary)] text-[color:var(--rec-primary)] text-sm hover:bg-[color:var(--rec-soft)]" onClick={() => setMobileOpen(false)}>Ingresar</Link>
-                  <Link href="/acceso-secretaria" prefetch={false} className="flex-1 px-3 py-2 rounded-md bg-[color:var(--rec-primary)] text-rec-text-on-media text-sm hover:bg-[color:var(--rec-primary-strong)]" onClick={() => setMobileOpen(false)}>Acceso Secretaría</Link>
+                  <Link href="/acceso-secretaria" prefetch={false} className="flex-1 px-3 py-2 rounded-md bg-[color:var(--rec-primary)] text-rec-text-on-primary text-sm hover:bg-[color:var(--rec-primary-strong)]" onClick={() => setMobileOpen(false)}>Acceso Secretaría</Link>
                 </div>
               ) : (
                 <button className="w-full px-3 py-2 rounded-md text-sm text-rec-danger-text hover:bg-rec-danger-bg" onClick={logout}>Salir</button>

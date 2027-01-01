@@ -163,7 +163,7 @@ export default function ProfilePage() {
             <button
               type="submit"
               disabled={updating}
-              className="rounded-lg bg-rec-primary px-6 py-2 text-sm font-semibold text-rec-text-on-media hover:bg-rec-primary-strong disabled:opacity-60"
+              className="rounded-lg bg-rec-primary px-6 py-2 text-sm font-semibold text-rec-text-on-primary hover:bg-rec-primary-strong disabled:opacity-60"
             >
               {updating ? "Guardando..." : "Guardar Cambios"}
             </button>

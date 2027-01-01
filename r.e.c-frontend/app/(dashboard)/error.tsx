@@ -62,7 +62,7 @@ export default function DashboardError({
               onClick={() => {
                 window.location.reload();
               }}
-              className="rounded-xl bg-[color:var(--rec-primary)] px-6 py-3 text-sm font-semibold text-rec-text-on-media transition hover:bg-[color:var(--rec-primary-strong)]"
+              className="rounded-xl bg-[color:var(--rec-primary)] px-6 py-3 text-sm font-semibold text-rec-text-on-primary transition hover:bg-[color:var(--rec-primary-strong)]"
             >
               Recargar página
             </button>
@@ -73,7 +73,7 @@ export default function DashboardError({
             className={`rounded-xl px-6 py-3 text-sm font-semibold transition ${
               chunkIssue
                 ? "border border-rec-border-default bg-rec-bg-elevated text-rec-text-primary hover:bg-rec-bg-base"
-                : "bg-[color:var(--rec-primary)] text-rec-text-on-media hover:bg-[color:var(--rec-primary-strong)]"
+                : "bg-[color:var(--rec-primary)] text-rec-text-on-primary hover:bg-[color:var(--rec-primary-strong)]"
             }`}
           >
             Reintentar

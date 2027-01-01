@@ -4,7 +4,8 @@ import heroStyles from "@/components/public/AcademicJourney.module.css";
 import Footer from "@/components/layouts/Footer";
 import HeroActions from "@/components/ui/HeroActions";
 import Navbar from "@/components/layouts/Navbar";
-import Image from "next/image";
+import RecMark from "@/components/brand/RecMark";
+import RecWordmark from "@/components/brand/RecWordmark";
 import Link from "next/link";
 import { type SVGProps } from "react";
 
@@ -113,10 +114,10 @@ export default function Home() {
               </div>
             </article>
 
-            <article className="rounded-2xl border border-[color:var(--rec-soft)] bg-[color:var(--rec-primary)] p-6 text-rec-text-on-media shadow-sm">
-              <p className="text-xs uppercase tracking-[0.14em] text-rec-text-on-media/70">Panel institucional</p>
+            <article className="rounded-2xl border border-[color:var(--rec-soft)] bg-[color:var(--rec-primary)] p-6 text-rec-text-on-primary shadow-sm">
+              <p className="text-xs uppercase tracking-[0.14em] text-rec-text-on-primary">Panel institucional</p>
               <h3 className="mt-2 text-2xl font-black">Control con foco en resultados</h3>
-              <p className="mt-3 text-sm text-rec-text-on-media/85">
+              <p className="mt-3 text-sm text-rec-text-on-primary">
                 Administra estudiantes, docentes, recuperaciones y rendimiento desde un ecosistema unificado.
               </p>
               <div className="mt-6 space-y-3">
@@ -126,7 +127,7 @@ export default function Home() {
                   "Flujo de recuperaciones",
                   "Comunicacion y feedback",
                 ].map((item) => (
-                  <div key={item} className="rounded-lg border border-rec-text-on-media/20 bg-rec-bg-elevated/10 px-3 py-2 text-sm">
+                  <div key={item} className="rounded-lg border border-rec-text-on-primary/20 bg-rec-bg-elevated/10 px-3 py-2 text-sm">
                     {item}
                   </div>
                 ))}
@@ -142,15 +143,10 @@ export default function Home() {
               R.E.C es un ecosistema educativo para fortalecer el aprendizaje, simplificar la gestión
               institucional y conectar a toda la comunidad académica.
             </p>
-            <div className="mx-auto mt-6 flex w-full max-w-[13rem] justify-center px-2 sm:mt-7 sm:max-w-[15rem] md:max-w-[16.5rem]">
-              <Image
-                src="/logo2.webp"
-                alt="Marca R.E.C — Refuerzo Educativo Complementario"
-                width={480}
-                height={480}
-                className="rec-logo-on-dark h-auto w-full object-contain"
-                sizes="(max-width: 640px) 13rem, (max-width: 768px) 15rem, 16.5rem"
-              />
+            <div data-testid="rec-brand-signature" className="mx-auto mt-7 flex w-fit max-w-full flex-col items-center gap-3 px-3 sm:mt-8">
+              <RecMark className="h-32 w-32 sm:h-36 sm:w-36" />
+              <RecWordmark size="signature" className="text-rec-title" />
+              <p className="text-xs font-semibold tracking-wide text-rec-text-secondary">Refuerzo Educativo Complementario</p>
             </div>
           </div>
 
@@ -259,11 +255,11 @@ export default function Home() {
         </section>
 
         <section className="mx-auto max-w-6xl px-6 pb-14">
-          <div className="rounded-3xl border border-[color:var(--rec-soft)] bg-gradient-to-r from-[color:var(--rec-primary-strong)] to-[color:var(--rec-primary)] p-8 text-rec-text-on-media md:p-10">
+          <div className="rounded-3xl border border-[color:var(--rec-soft)] bg-gradient-to-r from-[color:var(--rec-primary-strong)] to-[color:var(--rec-primary)] p-8 text-rec-text-on-primary md:p-10">
             <div className="grid gap-8 md:grid-cols-[1fr_auto] md:items-center">
               <div>
                 <h2 className="text-3xl font-black md:text-4xl">Listo para subir el nivel de tu gestion academica</h2>
-                <p className="mt-3 max-w-2xl text-sm text-rec-text-on-media/85 md:text-base">
+                <p className="mt-3 max-w-2xl text-sm text-rec-text-on-primary md:text-base">
                   Diseno claro, estructura escalable y experiencia enfocada en confianza institucional y rendimiento.
                 </p>
               </div>
@@ -278,7 +274,7 @@ export default function Home() {
                 <Link
                   href="/Contacto"
                   prefetch={false}
-                  className="inline-flex items-center rounded-full bg-[color:var(--rec-cta)] px-6 py-3 text-sm font-semibold text-rec-text-on-media hover:brightness-95"
+                  className="inline-flex items-center rounded-full bg-[color:var(--rec-cta)] px-6 py-3 text-sm font-semibold text-rec-text-on-cta hover:brightness-95"
                 >
                   Solicitar informacion
                 </Link>

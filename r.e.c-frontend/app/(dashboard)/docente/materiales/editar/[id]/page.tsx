@@ -428,7 +428,7 @@ export default function EditarMaterialPage() {
             {!confirmDelete && (
               <button type="button" onClick={() => setConfirmDelete(true)} disabled={!isProfessor} className="px-4 py-2 rounded-md text-sm border border-rec-danger-border text-rec-danger-text hover:bg-rec-danger-bg disabled:opacity-50">Eliminar</button>
             )}
-            <button disabled={saving || !isProfessor} className="px-4 py-2 rounded-md text-sm text-rec-text-on-media hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed" style={{ background: "var(--rec-primary)" }}>{saving ? "Guardando..." : "Guardar cambios"}</button>
+            <button disabled={saving || !isProfessor} className="px-4 py-2 rounded-md text-sm text-rec-text-on-primary hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed" style={{ background: "var(--rec-primary)" }}>{saving ? "Guardando..." : "Guardar cambios"}</button>
             {confirmDelete && (
               <div className="flex items-center gap-2">
                 <span className="text-xs text-rec-text-muted">¿Confirmar?</span>

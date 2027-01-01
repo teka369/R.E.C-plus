@@ -354,7 +354,7 @@ export default function EstudianteRecuperacionesPage() {
             <button
               type="submit"
               disabled={disabled||creating||subjectQuery.loading||subjectQuery.error||!subjects.length}
-              className="rounded-lg bg-gradient-to-r from-[var(--rec-primary)] to-[var(--rec-primary-strong)] px-5 py-2 text-sm font-semibold text-rec-text-on-media shadow-sm hover:from-[var(--rec-primary-strong)] hover:to-[var(--rec-primary-strong)] disabled:opacity-50"
+              className="rounded-lg bg-gradient-to-r from-[var(--rec-primary)] to-[var(--rec-primary-strong)] px-5 py-2 text-sm font-semibold text-rec-text-on-primary shadow-sm hover:from-[var(--rec-primary-strong)] hover:to-[var(--rec-primary-strong)] disabled:opacity-50"
             >
               {creating?"Enviando…":"Enviar solicitud"}
             </button>
@@ -492,7 +492,7 @@ export default function EstudianteRecuperacionesPage() {
                       onClick={() => setActiveTab(tab)}
                       className={`rounded-lg px-3 py-1.5 text-sm font-semibold transition ${
                         activeTab === tab
-                          ? "bg-gradient-to-r from-[var(--rec-primary)] to-[var(--rec-primary-strong)] text-rec-text-on-media shadow-sm"
+                          ? "bg-gradient-to-r from-[var(--rec-primary)] to-[var(--rec-primary-strong)] text-rec-text-on-primary shadow-sm"
                           : "border border-rec-border-default text-rec-text-muted hover:bg-rec-bg-base"
                       }`}
                     >
@@ -622,7 +622,7 @@ export default function EstudianteRecuperacionesPage() {
                             <div
                               className={`max-w-full sm:max-w-[80%] rounded-2xl px-3 py-2 text-sm ${
                                 isMe
-                                  ? "rounded-br-none bg-rec-primary text-rec-text-on-media"
+                                  ? "rounded-br-none bg-rec-primary text-rec-text-on-primary"
                                   : "rounded-bl-none border border-rec-border-default bg-rec-bg-elevated text-rec-text-primary"
                               }`}
                             >
@@ -657,7 +657,7 @@ export default function EstudianteRecuperacionesPage() {
                         <button
                           type="submit"
                           disabled={caseDisabled||!isConnected||sending||!messageBody.trim()}
-                          className="rounded-lg bg-gradient-to-r from-[var(--rec-primary)] to-[var(--rec-primary-strong)] px-4 py-2 text-sm font-semibold text-rec-text-on-media shadow-sm hover:from-[var(--rec-primary-strong)] hover:to-[var(--rec-primary-strong)] disabled:opacity-50"
+                          className="rounded-lg bg-gradient-to-r from-[var(--rec-primary)] to-[var(--rec-primary-strong)] px-4 py-2 text-sm font-semibold text-rec-text-on-primary shadow-sm hover:from-[var(--rec-primary-strong)] hover:to-[var(--rec-primary-strong)] disabled:opacity-50"
                         >
                           {sending?"Enviando…":"Enviar"}
                         </button>

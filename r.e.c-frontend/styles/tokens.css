@@ -7,30 +7,37 @@
 :root {
 	color-scheme: light;
 
-	/* ── Marca (acentos; en oscuro se mantienen reconocibles) ── */
-	--rec-primary: #32a656;
-	--rec-primary-strong: #289a4e;
-	--rec-accent: #de4d3f;
-	--rec-earth: #5b3a31;
-	--rec-title: #5b3a31;
-	--rec-cta: #de4d3f;
-	--rec-leaf: #38ad44;
+	/* ── Bitácora: colores de identidad aprobados (invariables en ambos temas) ── */
+	--rec-brand-forest: #214f46;
+	--rec-brand-gold: #dfbe77;
+	--rec-brand-cream: #fff3d5;
+	--rec-brand-sage: #82b29e;
+	--rec-brand-coral: #c86750;
+	/* Acentos funcionales derivados de la marca, con contraste por tema. */
+	--rec-primary: var(--rec-brand-forest);
+	--rec-primary-strong: #173a33;
+	--rec-accent: var(--rec-brand-coral);
+	--rec-earth: #765729;
+	--rec-title: var(--rec-brand-forest);
+	--rec-cta: #a44d3c;
+	--rec-text-on-cta: #fffdf8;
+	--rec-leaf: var(--rec-brand-sage);
 
 	/* ── Superficies ── */
-	--rec-bg-base: #f5fcf6;
-	--rec-bg-elevated: #ffffff;
-	--rec-bg-muted: #e8f2eb;
-	--rec-bg-subtle: #dce8e0;
-	--rec-surface: #f5fcf6;
-	--rec-soft: #e6f4e8;
+	--rec-bg-base: #f8f4ea;
+	--rec-bg-elevated: #fffdf8;
+	--rec-bg-muted: #e9f1ec;
+	--rec-bg-subtle: #dce9e1;
+	--rec-surface: #f8f4ea;
+	--rec-soft: #e4efe7;
 
 	/* ── Texto ── */
-	--rec-ink: #18241b;
+	--rec-ink: #1c332f;
 	--rec-text-primary: var(--rec-ink);
-	--rec-text-secondary: color-mix(in srgb, var(--rec-ink) 78%, white 22%);
-	--rec-text-muted: color-mix(in srgb, var(--rec-ink) 55%, white 45%);
-	--rec-text-subtle: color-mix(in srgb, var(--rec-ink) 42%, white 58%);
-	--rec-text-on-primary: #ffffff;
+	--rec-text-secondary: #314f47;
+	--rec-text-muted: #50665f;
+	--rec-text-subtle: #556b63;
+	--rec-text-on-primary: #fffdf8;
 	--rec-text-on-media: #ffffff;
 	--rec-text-on-inverse: #ffffff;
 
@@ -70,25 +77,25 @@
 	--rec-auth-panel-border: var(--rec-border-default);
 	--rec-auth-secretaria-bg: linear-gradient(
 		145deg,
-		color-mix(in srgb, #eff6ff 100%, transparent) 0%,
-		color-mix(in srgb, #dceef8 100%, transparent) 100%
+		color-mix(in srgb, #f8f4ea 100%, transparent) 0%,
+		color-mix(in srgb, #e4efe7 100%, transparent) 100%
 	);
 	--rec-login-panel-bg: linear-gradient(
 		145deg,
-		color-mix(in srgb, #eef7f1 100%, transparent) 0%,
-		color-mix(in srgb, #dff0e7 100%, transparent) 100%
+		color-mix(in srgb, #f8f4ea 100%, transparent) 0%,
+		color-mix(in srgb, #e4efe7 100%, transparent) 100%
 	);
 	--rec-auth-secretaria-page-bg: radial-gradient(
 		circle at top,
-		color-mix(in srgb, #edf7ff 100%, transparent) 0%,
-		color-mix(in srgb, #f7fbff 100%, transparent) 42%,
+		color-mix(in srgb, #f5eddc 100%, transparent) 0%,
+		color-mix(in srgb, #fffdf8 100%, transparent) 42%,
 		var(--rec-bg-elevated) 100%
 	);
 
 	/* ── Footer ── */
-	--rec-footer-from: #26323d;
-	--rec-footer-to: #2f3e4b;
-	--rec-footer-fg: #ffffff;
+	--rec-footer-from: #173a33;
+	--rec-footer-to: var(--rec-brand-forest);
+	--rec-footer-fg: #fff2d5;
 	--rec-footer-fg-muted: rgb(255 255 255 / 0.82);
 	--rec-footer-fg-subtle: rgb(255 255 255 / 0.7);
 	--rec-footer-border: rgb(255 255 255 / 0.15);
@@ -106,7 +113,7 @@
 
 	--rec-danger-bg: color-mix(in srgb, var(--rec-accent) 10%, white 90%);
 	--rec-danger-bg-strong: color-mix(in srgb, var(--rec-accent) 18%, white 82%);
-	--rec-danger-text: color-mix(in srgb, var(--rec-accent) 88%, black 12%);
+	--rec-danger-text: #9a4535;
 	--rec-danger-border: color-mix(in srgb, var(--rec-accent) 35%, white 65%);
 	--rec-danger-solid: #c53d32;
 	--rec-danger-solid-hover: #a83229;
@@ -136,10 +143,10 @@
 	--rec-modal-close-fg: var(--rec-text-subtle);
 
 	/* ── Gráficos / anillos de progreso ── */
-	--rec-chart-emerald: #10b981;
+	--rec-chart-emerald: #386f60;
 	--rec-chart-cyan: #06b6d4;
-	--rec-chart-amber: #f59e0b;
-	--rec-chart-rose: #f43f5e;
+	--rec-chart-amber: #b18437;
+	--rec-chart-rose: var(--rec-brand-coral);
 	--rec-chart-track: #cbd5e1;
 
 	/* ── Banner / widget recuperación ── */
@@ -164,9 +171,9 @@
 	--rec-table-row-error-bg: var(--rec-danger-bg);
 
 	/* ── Secretaría (dashboard) ── */
-	--sec-primary: #238f50;
-	--sec-primary-strong: #1d7a44;
-	--sec-surface: #eef7f1;
+	--sec-primary: #28594f;
+	--sec-primary-strong: #173a33;
+	--sec-surface: #e9f1ec;
 	--sec-border: color-mix(in srgb, var(--sec-primary) 18%, white 82%);
 
 	/* ── Rol docente / estudiante (Sidebar y vistas) ── */
@@ -188,17 +195,17 @@
 
 /* ── Docente (variante verde más profunda; sin azul para armonía con la marca) ── */
 .docente-theme {
-	--role-primary: #2a7d4f;
-	--role-primary-strong: #236b44;
-	--role-surface: #eef7f1;
+	--role-primary: #28594f;
+	--role-primary-strong: #173a33;
+	--role-surface: #e9f1ec;
 	--role-border: color-mix(in srgb, var(--role-primary) 18%, white 82%);
 }
 
 /* ── Estudiante (verde más luminoso / hoja; sin morado) ── */
 .estudiante-theme {
-	--role-primary: #2f9d5a;
-	--role-primary-strong: #288a4f;
-	--role-surface: #f0faf3;
+	--role-primary: #386f60;
+	--role-primary-strong: #28594f;
+	--role-surface: #f8f4ea;
 	--role-border: color-mix(in srgb, var(--role-primary) 18%, white 82%);
 }
 
@@ -206,44 +213,45 @@
    Modo oscuro (clase en <html> vía next-themes)
    ═══════════════════════════════════════════════════════════════════════════ */
 
-/* Modo oscuro: “slate profundo” — base azul-gris neutra; verde de marca como acento */
+/* Modo oscuro: bosque profundo, papel cálido y salvia de alto contraste. */
 .dark {
 	color-scheme: dark;
 
-	--rec-primary: #3ecf7a;
-	--rec-primary-strong: #2fb86a;
-	--rec-accent: #f07166;
-	--rec-earth: #e7c2b4;
-	--rec-title: #f6f1ec;
-	--rec-cta: #f07166;
-	--rec-leaf: #3ecf7a;
+	--rec-primary: var(--rec-brand-sage);
+	--rec-primary-strong: #a3cdbb;
+	--rec-accent: #e59379;
+	--rec-earth: var(--rec-brand-gold);
+	--rec-title: #fff2d5;
+	--rec-cta: #e59379;
+	--rec-text-on-cta: #15342f;
+	--rec-leaf: #a3cdbb;
 
-	--rec-bg-base: #121614;
-	--rec-bg-elevated: #1c2320;
-	--rec-bg-muted: #24302a;
-	--rec-bg-subtle: #2c3a33;
-	--rec-surface: #1c2320;
-	--rec-soft: #2a3830;
+	--rec-bg-base: #112a25;
+	--rec-bg-elevated: #193a34;
+	--rec-bg-muted: #244940;
+	--rec-bg-subtle: #2d554a;
+	--rec-surface: #193a34;
+	--rec-soft: #244940;
 
-	--rec-ink: #f6f1ec;
-	--rec-text-primary: #f6f1ec;
-	--rec-text-secondary: #d5cdc4;
-	--rec-text-muted: #a89b90;
-	--rec-text-subtle: #8c7d72;
-	--rec-text-on-primary: #0a1a12;
+	--rec-ink: #fff2d5;
+	--rec-text-primary: #fff2d5;
+	--rec-text-secondary: #d4c8b1;
+	--rec-text-muted: #c1c9bc;
+	--rec-text-subtle: #bdc5b8;
+	--rec-text-on-primary: #15342f;
 	--rec-text-on-media: #f0f4ff;
-	--rec-text-on-inverse: #0f1117;
+	--rec-text-on-inverse: #15342f;
 
 	--rec-border-default: rgba(255, 255, 255, 0.08);
 	--rec-border-strong: rgba(255, 255, 255, 0.14);
 	--rec-border-subtle: rgba(255, 255, 255, 0.05);
 
-	--rec-glass-bg: rgba(22, 27, 39, 0.75);
+	--rec-glass-bg: rgba(25, 58, 52, 0.75);
 	--rec-glass-border: rgba(255, 255, 255, 0.08);
 	--rec-glass-shadow: 0 20px 50px rgb(0 0 0 / 0.45);
 	--rec-glass-blur: 16px;
 
-	--rec-nav-bg: rgba(15, 17, 23, 0.85);
+	--rec-nav-bg: rgba(17, 42, 37, 0.85);
 	--rec-nav-border: rgba(255, 255, 255, 0.08);
 	--rec-dropdown-bg: var(--rec-bg-elevated);
 	--rec-dropdown-shadow: 0 20px 48px rgb(0 0 0 / 0.5);
@@ -256,7 +264,7 @@
 	);
 	--rec-scrim-mobile: rgb(0 0 0 / 0.5);
 
-	--rec-auth-bg-gradient: linear-gradient(135deg, #0f1117 0%, #161b27 100%);
+	--rec-auth-bg-gradient: linear-gradient(135deg, #112a25 0%, #193a34 100%);
 	--rec-auth-panel-border: rgba(255, 255, 255, 0.08);
 	--rec-auth-secretaria-bg: linear-gradient(
 		160deg,
@@ -275,12 +283,12 @@
 		var(--rec-bg-elevated) 100%
 	);
 
-	--rec-footer-bg: #0c0f1a;
-	--rec-footer-from: #0c0f1a;
-	--rec-footer-to: #0f1117;
-	--rec-footer-fg: #f0f4ff;
+	--rec-footer-bg: #102c26;
+	--rec-footer-from: #102c26;
+	--rec-footer-to: #15342f;
+	--rec-footer-fg: #fff2d5;
 	--rec-footer-fg-muted: rgb(240 244 255 / 0.8);
-	--rec-footer-fg-subtle: rgb(136 146 170 / 0.85);
+	--rec-footer-fg-subtle: #b2bbae;
 	--rec-footer-border: rgba(255, 255, 255, 0.08);
 	--rec-footer-link: rgb(240 244 255 / 0.88);
 	--rec-footer-icon-bg: rgba(255, 255, 255, 0.05);
@@ -317,15 +325,15 @@
 	--rec-btn-secondary-fg: var(--rec-text-primary);
 
 	--rec-modal-scrim: rgba(0, 0, 0, 0.65);
-	--rec-modal-bg: #161b27;
+	--rec-modal-bg: #193a34;
 	--rec-modal-close-hover: var(--rec-bg-muted);
 	--rec-modal-close-fg: var(--rec-text-muted);
 
-	--rec-chart-emerald: #34c98a;
+	--rec-chart-emerald: var(--rec-brand-sage);
 	--rec-chart-cyan: #60a5fa;
-	--rec-chart-amber: #fbbf24;
-	--rec-chart-rose: #f87171;
-	--rec-chart-track: #252d40;
+	--rec-chart-amber: var(--rec-brand-gold);
+	--rec-chart-rose: #e59379;
+	--rec-chart-track: #2d554a;
 
 	--rec-recovery-fab-bg: #145239;
 	--rec-recovery-fab-bg-hover: #104030;
@@ -339,33 +347,33 @@
 	--rec-stripe-bg: color-mix(in srgb, var(--rec-bg-elevated) 55%, transparent);
 	--rec-pill-bg: var(--rec-bg-muted);
 
-	--rec-table-header-bg: #1e2535;
-	--rec-table-row: #1e2535;
-	--rec-table-row-alt: #161b27;
+	--rec-table-header-bg: var(--rec-bg-muted);
+	--rec-table-row: var(--rec-bg-elevated);
+	--rec-table-row-alt: var(--rec-bg-base);
 	--rec-table-row-error-bg: var(--rec-danger-bg);
 	--rec-table-border: rgba(255, 255, 255, 0.06);
 
-	--sec-primary: #34c98a;
-	--sec-primary-strong: #28b87a;
-	--sec-surface: #161b27;
+	--sec-primary: var(--rec-brand-sage);
+	--sec-primary-strong: #a3cdbb;
+	--sec-surface: var(--rec-bg-elevated);
 	--sec-border: rgba(255, 255, 255, 0.08);
 }
 
-/* Oscuro + rol: docente = menta marca; estudiante = azul suave (misma base slate) */
+/* Oscuro + rol: misma identidad Bitácora, sin colores corporativos divergentes. */
 .dark.docente-theme,
 .dark .docente-theme {
-	--role-primary: #34c98a;
-	--role-primary-strong: #28b87a;
-	--role-surface: #161b27;
+	--role-primary: var(--rec-brand-sage);
+	--role-primary-strong: #a3cdbb;
+	--role-surface: var(--rec-bg-elevated);
 	--role-border: rgba(255, 255, 255, 0.08);
 }
 
 .dark.estudiante-theme,
 .dark .estudiante-theme {
-	--role-primary: #60a5fa;
-	--role-primary-strong: #3b82f6;
-	--role-surface: #161b27;
-	--role-border: rgba(96, 165, 250, 0.22);
+	--role-primary: var(--rec-brand-sage);
+	--role-primary-strong: #a3cdbb;
+	--role-surface: var(--rec-bg-elevated);
+	--role-border: rgba(130, 178, 158, 0.22);
 }
 
 /* Variables derivadas (color-mix sobre tokens actuales) */

@@ -888,7 +888,7 @@ function StudentSummaryCard({
     <div className="bg-rec-bg-elevated rounded-2xl border border-rec-border-default shadow-sm p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[var(--rec-primary)] to-[var(--rec-primary-strong)] flex items-center justify-center text-rec-text-on-media text-lg font-black flex-shrink-0">
+          <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[var(--rec-primary)] to-[var(--rec-primary-strong)] flex items-center justify-center text-rec-text-on-primary text-lg font-black flex-shrink-0">
             {student.apellidos.charAt(0).toUpperCase()}
           </div>
           <div>

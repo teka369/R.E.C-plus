@@ -1115,15 +1115,64 @@ export class MaterialsService extends TenantScopedService {
     );
   }
 
-  // Group Info (Leagues)
-  async getGroupInfo(actor: Actor, groupId: number) {
-    const group = await this.prisma.group.findFirst({
-      where: { id: groupId, institutionId: this.getActorInstitutionId(actor) },
-      select: { id: true },
-    });
-    if (!group) throw new NotFoundException('Grupo no encontrado');
+  // Legacy manual GroupInfo, not the aggregate grade ranking in PerformanceService.
+  // Free-text summaries, highlights and links may contain information about
+  // students. A school membership alone is not permission to read every group.
+  private async groupInfoReadScope(
+    actor: Actor,
+    tx: Prisma.TransactionClient,
+    target: { groupId?: number; gradeId?: number },
+  ): Promise<Prisma.GroupWhereInput> {
+    const school = this.getActorInstitutionId(actor);
+    const base: Prisma.GroupWhereInput = {
+      ...(target.groupId === undefined ? {} : { id: target.groupId }),
+      ...(target.gradeId === undefined ? {} : { gradeId: target.gradeId }),
+      institutionId: school,
+      grade: { institutionId: school },
+    };
+    if (actor.role === UserRole.SECRETARIA) return base;
+    if (actor.role === UserRole.ESTUDIANTE) {
+      return {
+        ...base,
+        students: {
+          some: {
+            ...currentEnrollment(school),
+            studentId: actor.userId,
+          },
+        },
+      };
+    }
+    if (actor.role === UserRole.PROFESOR) {
+      const assignments = await readTeacherCurriculum(
+        tx,
+        school,
+        actor.userId,
+        target,
+      );
+      return {
+        ...base,
+        OR: [
+          { directorId: actor.userId },
+          { id: { in: [...new Set(assignments.map((row) => row.groupId))] } },
+        ],
+      };
+    }
+    throw new ForbiddenException('No autorizado');
+  }
 
-    return this.readGroupInfo(this.prisma, groupId);
+  async getGroupInfo(actor: Actor, groupId: number) {
+    return this.prisma.$transaction(
+      async (tx) => {
+        const group = await tx.group.findFirst({
+          where: await this.groupInfoReadScope(actor, tx, { groupId }),
+          select: { id: true },
+        });
+        // Keep missing and non-visible group IDs indistinguishable.
+        if (!group) throw new NotFoundException('Grupo no encontrado');
+        return this.readGroupInfo(tx, group.id);
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   }
 
   private async readGroupInfo(
@@ -1233,32 +1282,36 @@ export class MaterialsService extends TenantScopedService {
   }
 
   async listGradeLeagues(actor: Actor, gradeId: number) {
-    const groups = await this.prisma.group.findMany({
-      where: {
-        gradeId,
-        institutionId: this.getActorInstitutionId(actor),
-      },
-      include: {
-        info: {
+    return this.prisma.$transaction(
+      async (tx) => {
+        // Same scope as detail: returning all group documents here would
+        // bypass getGroupInfo. Aggregate rankings have their own API.
+        const groups = await tx.group.findMany({
+          where: await this.groupInfoReadScope(actor, tx, { gradeId }),
           include: {
-            infoHighlights: { orderBy: { orden: 'asc' } },
-            infoMetrics: { orderBy: { orden: 'asc' } },
-            infoLinks: { orderBy: { orden: 'asc' } },
+            info: {
+              include: {
+                infoHighlights: { orderBy: { orden: 'asc' } },
+                infoMetrics: { orderBy: { orden: 'asc' } },
+                infoLinks: { orderBy: { orden: 'asc' } },
+              },
+            },
           },
-        },
+        });
+        return groups.map((g) => ({
+          groupId: g.id,
+          nombre: g.nombre,
+          info: g.info
+            ? {
+                summary: g.info.summary,
+                highlights: g.info.infoHighlights.map((h) => h.texto),
+                metrics: groupInfoMetrics(g.info.infoMetrics),
+                links: g.info.infoLinks.map((l) => l.url),
+              }
+            : { summary: null, highlights: [], metrics: {}, links: [] },
+        }));
       },
-    });
-    return groups.map((g) => ({
-      groupId: g.id,
-      nombre: g.nombre,
-      info: g.info
-        ? {
-            summary: g.info.summary,
-            highlights: g.info.infoHighlights.map((h) => h.texto),
-            metrics: groupInfoMetrics(g.info.infoMetrics),
-            links: g.info.infoLinks.map((l) => l.url),
-          }
-        : { summary: null, highlights: [], metrics: {}, links: [] },
-    }));
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   }
 }

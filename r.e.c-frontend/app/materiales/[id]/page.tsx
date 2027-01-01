@@ -198,7 +198,7 @@ export default function VerMaterialPage() {
                 <Link
                   href={`/docente/materiales/editar/${idNum}`}
                   prefetch={false}
-                  className="px-3 py-1.5 rounded-md text-sm bg-rec-primary text-rec-text-on-media hover:bg-rec-primary-strong"
+                  className="px-3 py-1.5 rounded-md text-sm bg-rec-primary text-rec-text-on-primary hover:bg-rec-primary-strong"
                 >
                   Editar
                 </Link>
@@ -350,7 +350,7 @@ export default function VerMaterialPage() {
                   target="_blank"
                   rel="noreferrer"
                   onClick={() => { void materialsApi.trackStudyDownload(idNum).catch(() => undefined); }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-rec-primary text-rec-text-on-media hover:bg-rec-primary-strong shrink-0"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-rec-primary text-rec-text-on-primary hover:bg-rec-primary-strong shrink-0"
                 >
                   Abrir recurso ↗
                 </a>
@@ -444,7 +444,7 @@ export default function VerMaterialPage() {
                       target="_blank"
                       rel="noreferrer"
                       onClick={() => { void materialsApi.trackStudyDownload(idNum).catch(() => undefined); }}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-rec-primary text-rec-text-on-media hover:bg-rec-primary-strong"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium bg-rec-primary text-rec-text-on-primary hover:bg-rec-primary-strong"
                     >
                       Descargar archivo ↗
                     </a>

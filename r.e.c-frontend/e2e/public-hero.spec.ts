@@ -55,12 +55,13 @@ for (const width of [320, 390, 768, 1440]) {
           const box = node.getBoundingClientRect();
           return box.left < bounds.left - 1 || box.right > bounds.right + 1;
         }),
-        animation: getComputedStyle(element.querySelector('[data-testid="journey-apple"]')!).animationName,
+        animation: getComputedStyle(element.querySelector('[data-testid="journey-emblem"]')!).animationName,
       };
     });
     expect(geometry.overflow).toBe(false);
     expect(geometry.clipped).toBe(false);
     expect(geometry.animation).toBe('none');
+    await expect(hero.getByTestId('journey-emblem')).toHaveCSS('background-image', /rec-mark\.svg/);
 
     // Covers the old 5.2-second autoplay period on desktop. Other viewports
     // verify the SSR/hydration path without artificially extending the suite.
@@ -83,11 +84,11 @@ test('desktop uses progressive decorative scroll motion without hiding content',
   await page.goto('/');
   const hero = page.getByTestId('public-hero');
   const actions = hero.getByTestId('hero-actions');
-  const apple = hero.getByTestId('journey-apple');
+  const emblem = hero.getByTestId('journey-emblem');
   await expect(actions).toHaveCSS('opacity', '1');
   const support = await page.evaluate(() => CSS.supports('animation-timeline: view()'));
   if (support) {
-    const animation = await apple.evaluate(node => getComputedStyle(node).animationName);
+    const animation = await emblem.evaluate(node => getComputedStyle(node).animationName);
     expect(animation).not.toBe('none');
   }
   await page.evaluate(() => window.scrollTo(0, 180));

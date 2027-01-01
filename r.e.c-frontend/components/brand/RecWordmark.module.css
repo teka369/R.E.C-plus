@@ -1,0 +1,26 @@
+/* Brand glyph-only subsets of Fraunces and Manrope, SIL OFL 1.1;
+   licenses ship in /brand/fonts. No fetch to a typography CDN. */
+@font-face {
+  font-family: "REC Brand Display";
+  src: url("/brand/fonts/rec-display.woff") format("woff");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "REC Brand Sans";
+  src: url("/brand/fonts/rec-education.woff") format("woff");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+.display {
+  font-family: "REC Brand Display", Georgia, serif;
+  font-weight: 700;
+  letter-spacing: .045em;
+}
+.education {
+  font-family: "REC Brand Sans", system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: .17em;
+}

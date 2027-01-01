@@ -13,7 +13,7 @@ export default function DashboardNotFound() {
         </p>
         <Link
           href="/"
-          className="mt-6 inline-block rounded-xl bg-[color:var(--rec-primary)] px-6 py-3 text-sm font-semibold text-rec-text-on-media transition hover:bg-[color:var(--rec-primary-strong)]"
+          className="mt-6 inline-block rounded-xl bg-[color:var(--rec-primary)] px-6 py-3 text-sm font-semibold text-rec-text-on-primary transition hover:bg-[color:var(--rec-primary-strong)]"
         >
           Volver al inicio
         </Link>

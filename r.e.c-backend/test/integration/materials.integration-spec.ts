@@ -284,6 +284,163 @@ describe('Materials integration', () => {
     });
   });
 
+  it('limits legacy free-text group information to current authorized groups in both readers', async () => {
+    const a = tenantA;
+    const b = tenantB;
+    const peer = await prisma.group.create({
+      data: {
+        institutionId: a.institution.id,
+        gradeId: a.grade.id,
+        nombre: 'Grupo compañero',
+      },
+    });
+    const differentGrade = await prisma.grade.create({
+      data: { institutionId: a.institution.id, nombre: 'Otro grado' },
+    });
+    const other = await prisma.group.create({
+      data: {
+        institutionId: a.institution.id,
+        gradeId: differentGrade.id,
+        nombre: 'Otro grupo',
+      },
+    });
+    // Synthetic, distinguishable documents; no references to actual pupils.
+    for (const groupId of [a.group.id, peer.id, other.id, b.group.id]) {
+      await prisma.groupInfo.create({
+        data: {
+          groupId,
+          summary: `Resumen reservado ${groupId}`,
+          infoHighlights: { create: { texto: `Detalle ${groupId}` } },
+          infoLinks: {
+            create: {
+              titulo: 'Documento',
+              url: `https://fixture.invalid/${groupId}`,
+            },
+          },
+          infoMetrics: { create: { etiqueta: 'asistencia', valor: '0' } },
+        },
+      });
+    }
+    const secretaria = await prisma.user.create({
+      data: {
+        institutionId: a.institution.id,
+        nombres: 'Secretaría',
+        apellidos: 'Fixture',
+        email: `secretaria.groupinfo.${a.institution.id}@test.edu`,
+        password: HASHED_PASSWORD,
+        role: 'SECRETARIA',
+      },
+    });
+    const admin = await loginUser(app!, secretaria.email);
+    const detail = (token: string, groupId: number) =>
+      request(app!.getHttpServer())
+        .get(`/materials/groups/${groupId}/info`)
+        .set('Authorization', `Bearer ${token}`);
+    const gradeList = (token: string, gradeId = a.grade.id) =>
+      request(app!.getHttpServer())
+        .get(`/materials/grades/${gradeId}/leagues`)
+        .set('Authorization', `Bearer ${token}`);
+    const expectGroups = async (
+      token: string,
+      ids: number[],
+      gradeId = a.grade.id,
+    ) => {
+      const res = await gradeList(token, gradeId);
+      expect(res.status).toBe(200);
+      expect(res.body).toHaveLength(ids.length);
+      expect(res.body).toEqual(
+        expect.arrayContaining(
+          ids.map((id) =>
+            expect.objectContaining({
+              groupId: id,
+              info: {
+                summary: `Resumen reservado ${id}`,
+                highlights: [`Detalle ${id}`],
+                links: [`https://fixture.invalid/${id}`],
+                metrics: { asistencia: 0 },
+              },
+            }),
+          ),
+        ),
+      );
+    };
+    // Same-grade peers do not get free-text documents from one another.
+    for (const token of [a.profesorToken, a.estudianteToken]) {
+      expect((await detail(token, a.group.id)).status).toBe(200);
+      for (const id of [peer.id, other.id, b.group.id]) {
+        const res = await detail(token, id);
+        expect(res.status).toBe(404);
+        expect(res.body).not.toHaveProperty('summary');
+      }
+      await expectGroups(token, [a.group.id]);
+      await expectGroups(token, [], differentGrade.id);
+      await expectGroups(token, [], b.grade.id);
+    }
+    // Secretariat still reviews all documents in its own school.
+    await expectGroups(admin, [a.group.id, peer.id]);
+    await expectGroups(admin, [other.id], differentGrade.id);
+    expect((await detail(admin, peer.id)).status).toBe(200);
+    expect((await detail(admin, b.group.id)).status).toBe(404);
+    await expectGroups(admin, [], b.grade.id);
+    // Current group direction grants access even without a subject assignment.
+    await prisma.group.update({
+      where: { id: peer.id },
+      data: { directorId: a.profesor.id },
+    });
+    expect((await detail(a.profesorToken, peer.id)).status).toBe(200);
+    await expectGroups(a.profesorToken, [a.group.id, peer.id]);
+    // Both grants must disappear when direction/curriculum is withdrawn.
+    await prisma.group.update({
+      where: { id: peer.id },
+      data: { directorId: null },
+    });
+    await prisma.groupSubject.update({
+      where: {
+        groupId_subjectId: { groupId: a.group.id, subjectId: a.subject.id },
+      },
+      data: { isActive: false },
+    });
+    expect((await detail(a.profesorToken, a.group.id)).status).toBe(404);
+    expect((await detail(a.profesorToken, peer.id)).status).toBe(404);
+    await expectGroups(a.profesorToken, []);
+    // A retained membership row is history, not authorization.
+    await prisma.studentGroup.update({
+      where: {
+        studentId_groupId_academicPeriodId: {
+          studentId: a.estudiante.id,
+          groupId: a.group.id,
+          academicPeriodId: a.period.id,
+        },
+      },
+      data: { status: 'WITHDRAWN', endedAt: new Date() },
+    });
+    await prisma.studentGroup.create({
+      data: {
+        studentId: a.estudiante.id,
+        groupId: peer.id,
+        academicPeriodId: a.period.id,
+      },
+    });
+    expect((await detail(a.estudianteToken, a.group.id)).status).toBe(404);
+    expect((await detail(a.estudianteToken, peer.id)).status).toBe(200);
+    await expectGroups(a.estudianteToken, [peer.id]);
+    await prisma.academicPeriod.update({
+      where: { id: a.period.id },
+      data: { estado: 'CLOSED' },
+    });
+    expect((await detail(a.estudianteToken, peer.id)).status).toBe(404);
+    await expectGroups(a.estudianteToken, []);
+    // No disclosure across tenant or deletion of any retained manual data.
+    expect((await detail(b.estudianteToken, peer.id)).status).toBe(404);
+    await expectGroups(b.estudianteToken, []);
+    expect(
+      await prisma.groupInfo.count({
+        where: { groupId: { in: [a.group.id, peer.id, other.id, b.group.id] } },
+      }),
+    ).toBe(4);
+    await expectGroups(admin, [a.group.id, peer.id]);
+  });
+
   it('rolls back summary, highlights, metrics and links when a child write fails', async () => {
     const a = tenantA;
     await prisma.group.update({

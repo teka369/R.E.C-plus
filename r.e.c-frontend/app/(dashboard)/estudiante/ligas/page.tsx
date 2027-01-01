@@ -168,14 +168,15 @@ export default function EstudianteLigasPage() {
                 ]}
               />
               <StatCard
-                title="Comparativo"
+                title="Últimos cambios"
+                description="Último cambio observado de cada indicador del período activo. Recargar no reinicia las variaciones. pp = puntos porcentuales."
                 icon={<FiTrendingUp className="w-5 h-5 text-rec-warning-text" />}
                 iconWrap="bg-rec-warning-bg"
                 items={[
-                  { label: "Variacion en Promedio", value: valueOrNA(stats?.variacionPromedio) },
-                  { label: "Variacion en Aprobacion", value: valueOrNA(stats?.variacionAprobacion, "%") },
-                  { label: "Reduccion de Ausencias", value: valueOrNA(stats?.reduccionAusencias, "%") },
-                  { label: "Tendencia General", value: valueOrNA(stats?.tendenciaGeneral) },
+                  { label: "Variación de promedio", value: valueOrNA(stats?.variacionPromedio) },
+                  { label: "Variación de aprobación", value: valueOrNA(stats?.variacionAprobacion, " pp") },
+                  { label: "Reducción de ausencias", value: valueOrNA(stats?.reduccionAusencias, "%") },
+                  { label: "Tendencia general", value: valueOrNA(stats?.tendenciaGeneral) },
                 ]}
               />
             </div>
@@ -302,11 +303,13 @@ function StatCard({
   icon,
   iconWrap,
   items,
+  description,
 }: {
   title: string;
   icon: React.ReactNode;
   iconWrap: string;
   items: { label: string; value: string }[];
+  description?: string;
 }) {
   return (
     <article className="bg-rec-bg-elevated border border-rec-border-default rounded-xl shadow-sm p-4">
@@ -314,6 +317,7 @@ function StatCard({
         <div className={`w-10 h-10 rounded-full ${iconWrap} flex items-center justify-center`}>{icon}</div>
         <h3 className="text-sm font-semibold text-rec-text-primary">{title}</h3>
       </div>
+      {description && <p className="mb-3 text-xs leading-relaxed text-rec-text-muted">{description}</p>}
       <div className="space-y-2">
         {items.map((item) => (
           <div key={item.label} className="flex items-center justify-between gap-2 border-b border-rec-border-subtle pb-2 last:border-b-0 last:pb-0">

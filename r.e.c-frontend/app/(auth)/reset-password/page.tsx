@@ -82,7 +82,7 @@ export default function ResetPasswordPage() {
             <div className="mt-6 flex flex-col gap-3 sm:flex-row">
               <Link
                 href="/login?reauth=1&passwordChanged=1"
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[color:var(--rec-primary)] px-5 py-3 text-sm font-semibold text-rec-text-on-media transition hover:bg-[color:var(--rec-primary-strong)]"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[color:var(--rec-primary)] px-5 py-3 text-sm font-semibold text-rec-text-on-primary transition hover:bg-[color:var(--rec-primary-strong)]"
               >
                 Estudiantes y Docentes
               </Link>
@@ -172,7 +172,7 @@ export default function ResetPasswordPage() {
 
             <button
               disabled={loading}
-              className="mt-1 rounded-xl bg-[color:var(--rec-primary)] px-4 py-3 text-sm font-semibold text-rec-text-on-media transition hover:bg-[color:var(--rec-primary-strong)] disabled:cursor-not-allowed disabled:opacity-70"
+              className="mt-1 rounded-xl bg-[color:var(--rec-primary)] px-4 py-3 text-sm font-semibold text-rec-text-on-primary transition hover:bg-[color:var(--rec-primary-strong)] disabled:cursor-not-allowed disabled:opacity-70"
             >
               {loading ? "Guardando..." : "Restablecer contraseña"}
             </button>

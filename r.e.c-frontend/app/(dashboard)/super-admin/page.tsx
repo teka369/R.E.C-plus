@@ -572,7 +572,7 @@ export default function SuperAdminDashboardPage() {
             <button
               type="submit"
               disabled={provisioning}
-              className="mt-4 rounded-lg bg-rec-primary-strong px-4 py-2 text-sm font-semibold text-rec-text-on-media disabled:opacity-60"
+              className="mt-4 rounded-lg bg-rec-primary-strong px-4 py-2 text-sm font-semibold text-rec-text-on-primary disabled:opacity-60"
             >
               {provisioning ? "Provisionando..." : "Provisionar"}
             </button>
@@ -730,7 +730,7 @@ export default function SuperAdminDashboardPage() {
                             />
                             <button
                               onClick={() => void handleSaveMaxUsers(inst)}
-                              className="rounded-md bg-rec-primary px-2 py-1 text-xs font-semibold text-rec-text-on-media hover:bg-rec-primary-strong"
+                              className="rounded-md bg-rec-primary px-2 py-1 text-xs font-semibold text-rec-text-on-primary hover:bg-rec-primary-strong"
                             >
                               ✓
                             </button>
@@ -771,7 +771,7 @@ export default function SuperAdminDashboardPage() {
                             <button
                               onClick={() => void handleSaveInstitution(inst)}
                               disabled={savingInstitutionId === inst.publicId}
-                              className="rounded-md bg-rec-primary px-3 py-1 text-xs font-semibold text-rec-text-on-media hover:bg-rec-primary-strong disabled:opacity-60"
+                              className="rounded-md bg-rec-primary px-3 py-1 text-xs font-semibold text-rec-text-on-primary hover:bg-rec-primary-strong disabled:opacity-60"
                             >
                               {savingInstitutionId === inst.publicId ? "Guardando..." : "Guardar"}
                             </button>

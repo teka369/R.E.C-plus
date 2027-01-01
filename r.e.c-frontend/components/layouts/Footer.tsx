@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { FiMail, FiPhone, FiMapPin } from "react-icons/fi";
 import { FaWhatsapp } from "react-icons/fa";
-import Image from "next/image";
+import RecMark from "@/components/brand/RecMark";
+import RecWordmark from "@/components/brand/RecWordmark";
 import {
   REC_CONTACT_MAILTO,
   REC_CONTACT_PHONE_DISPLAY,
@@ -53,16 +54,8 @@ export default function Footer() {
           {/* Columna de Marca */}
           <div className="col-span-1 flex flex-col gap-4 lg:col-span-1">
             <div className="flex items-center gap-2">
-              <Image
-                src="/logo.webp"
-                alt="Logo R.E.C"
-                width={96}
-                height={96}
-                className="rec-logo-on-dark h-10 w-10 object-contain"
-              />
-              <span className="text-xl font-bold bg-gradient-to-r from-[color:var(--rec-accent)] to-[color:var(--rec-leaf)] bg-clip-text text-transparent">
-                R.E.C
-              </span>
+              <RecMark className="h-11 w-11" />
+              <RecWordmark className="text-rec-footer-fg" />
             </div>
             <p className="text-sm text-rec-footer-fg-muted leading-relaxed">
               Refuerzo Educativo Complementario. Plataforma moderna para gestionar el aprendizaje de forma integrada.
@@ -72,14 +65,14 @@ export default function Footer() {
               <a
                 href={REC_CONTACT_MAILTO}
                 aria-label="Correo electrónico"
-                className="h-10 w-10 rounded-lg border border-rec-footer-icon-border bg-rec-footer-icon-bg hover:bg-[color:var(--rec-cta)] transition flex items-center justify-center text-rec-footer-fg"
+                className="h-10 w-10 rounded-lg border border-rec-footer-icon-border bg-rec-footer-icon-bg hover:bg-[color:var(--rec-brand-gold)] hover:text-[color:var(--rec-brand-forest)] transition flex items-center justify-center text-rec-footer-fg"
               >
                 <FiMail className="h-4 w-4" />
               </a>
               <a
                 href={REC_CONTACT_TEL_HREF}
                 aria-label={`Teléfono ${REC_CONTACT_PHONE_DISPLAY}`}
-                className="h-10 w-10 rounded-lg border border-rec-footer-icon-border bg-rec-footer-icon-bg hover:bg-[color:var(--rec-cta)] transition flex items-center justify-center text-rec-footer-fg"
+                className="h-10 w-10 rounded-lg border border-rec-footer-icon-border bg-rec-footer-icon-bg hover:bg-[color:var(--rec-brand-gold)] hover:text-[color:var(--rec-brand-forest)] transition flex items-center justify-center text-rec-footer-fg"
               >
                 <FiPhone className="h-4 w-4" />
               </a>
@@ -88,7 +81,7 @@ export default function Footer() {
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="WhatsApp"
-                className="h-10 w-10 rounded-lg border border-rec-footer-icon-border bg-rec-footer-icon-bg hover:bg-[color:var(--rec-cta)] transition flex items-center justify-center text-[#25D366]"
+                className="h-10 w-10 rounded-lg border border-rec-footer-icon-border bg-rec-footer-icon-bg hover:bg-[color:var(--rec-brand-gold)] hover:text-[color:var(--rec-brand-forest)] transition flex items-center justify-center text-[#25D366]"
               >
                 <FaWhatsapp className="h-4 w-4" />
               </a>
@@ -105,7 +98,7 @@ export default function Footer() {
                     <Link
                       href={link.href}
                       prefetch={false}
-                      className="text-sm text-rec-footer-link hover:text-[color:var(--rec-cta)] transition duration-200"
+                      className="text-sm text-rec-footer-link hover:text-[color:var(--rec-brand-gold)] transition duration-200"
                     >
                       {link.label}
                     </Link>
@@ -137,7 +130,7 @@ export default function Footer() {
             <Link
               href="/"
               prefetch={false}
-              className="text-rec-footer-link hover:text-[color:var(--rec-cta)] transition"
+              className="text-rec-footer-link hover:text-[color:var(--rec-brand-gold)] transition"
             >
               Inicio
             </Link>
@@ -145,7 +138,7 @@ export default function Footer() {
             <Link
               href="/tutorial"
               prefetch={false}
-              className="text-rec-footer-link hover:text-[color:var(--rec-cta)] transition"
+              className="text-rec-footer-link hover:text-[color:var(--rec-brand-gold)] transition"
             >
               Tutorial
             </Link>
@@ -153,7 +146,7 @@ export default function Footer() {
             <Link
               href="/Contacto"
               prefetch={false}
-              className="text-rec-footer-link hover:text-[color:var(--rec-cta)] transition"
+              className="text-rec-footer-link hover:text-[color:var(--rec-brand-gold)] transition"
             >
               Contacto
             </Link>

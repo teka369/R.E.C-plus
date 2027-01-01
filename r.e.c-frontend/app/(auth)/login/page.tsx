@@ -237,7 +237,7 @@ export default function LoginPage() {
                 className={
                   rateLimitSeconds > 0
                     ? "mt-1 rounded-xl bg-rec-bg-muted px-4 py-3 text-sm font-semibold text-rec-text-muted cursor-not-allowed opacity-70"
-                    : "mt-1 rounded-xl bg-[color:var(--rec-primary)] px-4 py-3 text-sm font-semibold text-rec-text-on-media transition hover:bg-[color:var(--rec-primary-strong)] disabled:cursor-not-allowed disabled:opacity-70"
+                    : "mt-1 rounded-xl bg-[color:var(--rec-primary)] px-4 py-3 text-sm font-semibold text-rec-text-on-primary transition hover:bg-[color:var(--rec-primary-strong)] disabled:cursor-not-allowed disabled:opacity-70"
                 }
               >
                 {loading

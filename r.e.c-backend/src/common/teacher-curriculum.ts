@@ -38,6 +38,7 @@ export function readTeacherCurriculum(
   teacherId: number,
   filter: {
     groupId?: number;
+    gradeId?: number;
     subjectId?: number;
     groupIds?: number[];
     includeInactive?: boolean;
@@ -51,6 +52,7 @@ export function readTeacherCurriculum(
     AND a."teacherId" = ${teacherId}
     ${filter.groupIds === undefined ? Prisma.empty : Prisma.sql`AND a."groupId" IN (${Prisma.join(filter.groupIds)})`}
     ${filter.groupId === undefined ? Prisma.empty : Prisma.sql`AND a."groupId" = ${filter.groupId}`}
+    ${filter.gradeId === undefined ? Prisma.empty : Prisma.sql`AND g."gradeId" = ${filter.gradeId}`}
     ${filter.subjectId === undefined ? Prisma.empty : Prisma.sql`AND a."subjectId" = ${filter.subjectId}`}
     ${filter.includeInactive ? Prisma.empty : Prisma.sql`AND gs.id IS NOT NULL`}
     ORDER BY a.id

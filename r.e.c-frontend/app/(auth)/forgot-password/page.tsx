@@ -83,7 +83,7 @@ export default function ForgotPasswordPage() {
 
                 <button
                   disabled={loading}
-                  className="mt-1 rounded-xl bg-[color:var(--rec-primary)] px-4 py-3 text-sm font-semibold text-rec-text-on-media transition hover:bg-[color:var(--rec-primary-strong)] disabled:cursor-not-allowed disabled:opacity-70"
+                  className="mt-1 rounded-xl bg-[color:var(--rec-primary)] px-4 py-3 text-sm font-semibold text-rec-text-on-primary transition hover:bg-[color:var(--rec-primary-strong)] disabled:cursor-not-allowed disabled:opacity-70"
                 >
                   {loading ? "Enviando..." : "Enviar instrucciones"}
                 </button>
