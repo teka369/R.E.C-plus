@@ -2,14 +2,13 @@
 
 ## Logo
 
-Manzana roja (`#de4d3f`), dos hojas verdes (`#32a656`) y anillo tierra (`#5b3a31`). Se conserva la órbita original y el carácter R.E.C. Desde el ciclo 54, el archivo maestro es `r.e.c-frontend/public/brand/rec-mark.svg`: un símbolo vectorial sin texto incrustado, con contraste de contorno cálido. La firma R.E.C se compone con texto real y el token `--rec-title` (tierra en claro, claro cálido en oscuro); en el footer se utiliza `--rec-footer-fg`.
+La identidad R.E.C Education conserva la manzana roja, las dos hojas verdes y la órbita tierra del logo original. La versión del ciclo 54 se revisó por feedback del propietario: silueta más refinada y dimensional, gradientes contenidos, hojas facetadas y banda orbital de bronce/tierra, sin contorno de dibujo. La firma completa vuelve a incluir **R·E·C / EDUCATION**; no sustituirla por sólo R.E.C.
 
-- Usar `components/brand/RecMark.tsx` en barras, firma y enlaces de inicio con nombre accesible. El símbolo es decorativo (`alt=""`, `aria-hidden`) porque el texto o enlace ya expresa la identidad. No aplicar inversión, hue-rotate ni filtros de tema.
-- Tamaños de uso: 24 px en sidebar colapsado, 32 px expandido, 44–48 px en navbar, 96–112 px en firma pública. No agregar wordmark raster dentro del símbolo.
-- Favicon: el mismo SVG. Apple touch icon: PNG opaco 180×180, derivado del SVG (marca de 150×150 centrada, margen 15 px, fondo `#fff5e9`). Si el vector cambia, regenerar este derivado; no retocar sus colores separadamente.
-- Se conservan los WebP originales como referencia histórica, no se usan en las vistas actuales. La escena conceptual de la portada no reemplaza el logo; el OG social mantiene su composición propia y puede alinearse en otra fase.
-
-No se inventa una paleta azul o morada. Los roles solo varían el verde, no el carácter de la marca.
+- Maestro vectorial del símbolo: `r.e.c-frontend/public/brand/rec-mark.svg`. No aplicar inversión, hue-rotate ni filtros de tema. Favicon y apple touch se derivan de este mismo símbolo.
+- `components/brand/RecMark.tsx` + `RecWordmark.tsx`: firma de texto real con proporción y espaciado coherentes. En la portada el nombre queda debajo de la manzana; en navbar, drawer y footer, composición horizontal y nombre en dos líneas. Usar los tokens `--rec-title` y `--rec-footer-fg` para contraste. El texto accesible es R.E.C Education; la imagen es decorativa junto al nombre o enlace Inicio.
+- Archivos completos autónomos en `public/brand/rec-education.svg` (fondos claros) y `rec-education-dark.svg` (fondos oscuros), fondo transparente y wordmark convertido a curvas de Inter Bold, sin dependencia de fuentes. Son exportaciones derivadas del maestro y deben actualizarse conjuntamente si éste cambia; no se descargan en las vistas normales.
+- Tamaños del símbolo: 24 px en sidebar colapsado, 32 px expandido (función Inicio), 44–48 px en navbar, 128–144 px en la firma pública. En iconos utilitarios pequeños, no comprimir el texto hasta hacerlo ilegible. Los originales WebP permanecen como referencia.
+- Validación visual del propietario pendiente antes de integrar esta identidad; no confundir QA técnico con aprobación de marca.
 
 ## Decisión
 

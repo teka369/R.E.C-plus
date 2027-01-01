@@ -4,6 +4,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { usePathname } from "next/navigation";
 import { useMemo, useRef, useState, useEffect } from "react";
 import RecMark from "@/components/brand/RecMark";
+import RecWordmark from "@/components/brand/RecWordmark";
 import ThemeToggle from "@/components/ui/ThemeToggle";
 import { REC_WHATSAPP_URL } from "@/lib/siteContact";
 import { FaWhatsapp } from "react-icons/fa";
@@ -87,9 +88,9 @@ export default function Navbar() {
         <div className="mx-auto flex min-h-16 max-w-6xl items-center justify-between px-4 py-2">
         {/* Brand */}
         <div className="flex items-center gap-2">
-          <Link href="/" prefetch={false} className="flex items-center gap-3" aria-label="Ir a inicio">
+          <Link href="/" prefetch={false} className="flex items-center gap-2" aria-label="Ir a inicio">
             <RecMark className="h-11 w-11 sm:h-12 sm:w-12" priority />
-            <span className="text-lg font-black tracking-tight text-rec-title">R.E.C</span>
+            <RecWordmark className="text-rec-title" />
           </Link>
         </div>
 
@@ -377,7 +378,7 @@ export default function Navbar() {
           >
             <Link href="/" prefetch={false} className="flex items-center gap-2 text-[color:var(--rec-primary)]" onClick={() => setMobileOpen(false)} aria-label="Ir a inicio">
               <RecMark className="h-11 w-11" />
-              <span className="text-lg font-black tracking-tight text-rec-title">R.E.C</span>
+              <RecWordmark className="text-rec-title" />
             </Link>
             <div className="flex items-center gap-2">
               <ThemeToggle />

@@ -14,8 +14,8 @@ export default function RecMark({ className = "", priority = false }: {
       alt=""
       aria-hidden="true"
       data-rec-mark=""
-      width={64}
-      height={64}
+      width={160}
+      height={160}
       unoptimized
       priority={priority}
       className={`shrink-0 object-contain ${className}`}

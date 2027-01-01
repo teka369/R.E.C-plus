@@ -1,16 +1,63 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
-  <!-- REC: apple, two leaves and an educational orbit. Original vector mark. -->
-  <g transform="rotate(-11 32 39)">
-    <ellipse cx="32" cy="39" rx="27" ry="8" stroke="#fff0df" stroke-width="5.5"/>
-    <ellipse cx="32" cy="39" rx="27" ry="8" stroke="#5b3a31" stroke-width="3.6"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160" fill="none">
+  <defs>
+    <linearGradient id="fruit" x1="42" y1="57" x2="118" y2="139" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f66e5e"/>
+      <stop offset=".32" stop-color="#e74a3e"/>
+      <stop offset=".71" stop-color="#be292c"/>
+      <stop offset="1" stop-color="#7d1725"/>
+    </linearGradient>
+    <radialGradient id="light" cx="0" cy="0" r="1" gradientTransform="matrix(47 40 -22 26 46 62)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#ffd8bf" stop-opacity=".46"/>
+      <stop offset="1" stop-color="#ffb29a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shade" x1="106" y1="87" x2="134" y2="113" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#751e29" stop-opacity="0"/>
+      <stop offset="1" stop-color="#751e29" stop-opacity=".45"/>
+    </linearGradient>
+    <linearGradient id="leaf" x1="76" y1="43" x2="112" y2="9" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#13533c"/>
+      <stop offset=".53" stop-color="#288455"/>
+      <stop offset="1" stop-color="#75c578"/>
+    </linearGradient>
+    <linearGradient id="small-leaf" x1="54" y1="22" x2="75" y2="45" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8bc785"/>
+      <stop offset=".46" stop-color="#41995d"/>
+      <stop offset="1" stop-color="#19523c"/>
+    </linearGradient>
+    <linearGradient id="ring-back" x1="10" y1="99" x2="151" y2="66" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9f745b"/>
+      <stop offset=".3" stop-color="#684132"/>
+      <stop offset=".62" stop-color="#442b29"/>
+      <stop offset="1" stop-color="#bc8f6c"/>
+    </linearGradient>
+    <linearGradient id="ring-front" x1="11" y1="92" x2="150" y2="108" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#5f3b2e"/>
+      <stop offset=".23" stop-color="#a27152"/>
+      <stop offset=".48" stop-color="#d0a07c"/>
+      <stop offset=".74" stop-color="#795040"/>
+      <stop offset="1" stop-color="#4a3029"/>
+    </linearGradient>
+  </defs>
+  <!-- The far face of the orbit. Its aperture remains transparent. -->
+  <g transform="rotate(-12 80 94)">
+    <path d="M7 94c0-17 32.7-29 73-29s73 12 73 29h-9c-9-10-34-17-64-17-32 0-56 7-64 17Z" fill="url(#ring-back)"/>
+    <path d="M8.5 91.5C15 76 44 66 80 66s65 10 71.5 25.5" stroke="#c6a27f" stroke-opacity=".8" stroke-width="1.4"/>
   </g>
-  <path d="M32 24c-6-5-14-6-19 1-7 10 0 27 9 31 4 2 7-1 10-1s6 3 10 1c9-4 16-21 9-31-5-7-13-6-19-1Z" fill="#de4d3f" stroke="#5b3a31" stroke-width="1.8" stroke-linejoin="round"/>
-  <path d="M21 27c-4 1-6 5-6 9" stroke="#ffd2bf" stroke-width="2.4" stroke-linecap="round"/>
-  <path d="M32 24c0-8 3-13 7-17" stroke="#5b3a31" stroke-width="2.6" stroke-linecap="round"/>
-  <path d="M30 19c-8 0-13-5-13-11 8 0 13 4 13 11Z" fill="#32a656" stroke="#5b3a31" stroke-width="1.4" stroke-linejoin="round"/>
-  <path d="M35 18c0-8 6-13 15-14-1 8-6 14-15 14Z" fill="#32a656" stroke="#5b3a31" stroke-width="1.4" stroke-linejoin="round"/>
-  <g transform="rotate(-11 32 39)">
-    <path d="M5 39a27 8 0 0 0 54 0" stroke="#fff0df" stroke-width="5.5" stroke-linecap="round"/>
-    <path d="M5 39a27 8 0 0 0 54 0" stroke="#5b3a31" stroke-width="3.6" stroke-linecap="round"/>
+  <!-- Two sculpted leaves, with their inner facets meeting above the fruit. -->
+  <path d="M78 46C79 24 93 10 119 9c-2 23-14 38-41 37Z" fill="url(#leaf)"/>
+  <path d="M78 46c7-12 21-23 41-37-13 17-27 33-41 37Z" fill="#134b39" fill-opacity=".62"/>
+  <path d="M75 45C61 47 49 38 46 23c17-1 27 7 29 22Z" fill="url(#small-leaf)"/>
+  <path d="M46 23c15 8 22 14 29 22-12-1-22-9-29-22Z" fill="#1b6947" fill-opacity=".58"/>
+  <path d="M76.5 55c-.5-7 1-12 4-19" stroke="#694234" stroke-width="4" stroke-linecap="round"/>
+  <!-- Sculptural apple, with the original silhouette, without cartoon outlines. -->
+  <path id="apple" d="M79 57C62 44 41 48 32 66c-10 20-.5 51 17.5 69 10 10 19 10 30 5 10.6 4 21 5.6 31-6 16-18 27.5-47 18-67.5C120 47 97 44 79 57Z" fill="url(#fruit)"/>
+  <path d="M79 57C62 44 41 48 32 66c-10 20-.5 51 17.5 69 10 10 19 10 30 5 10.6 4 21 5.6 31-6 16-18 27.5-47 18-67.5C120 47 97 44 79 57Z" fill="url(#light)"/>
+  <path d="M113 58c12 19 7 46-9 65-7.5 8.7-16 12.5-24.5 17 10.6 4 21 5.6 31-6 16-18 27.5-47 18-67.5-3-5.5-9-8-15.5-8.5Z" fill="url(#shade)"/>
+  <path d="M46 62c8-7 18-8 29-3" stroke="#ffc5af" stroke-opacity=".4" stroke-width="1.1" stroke-linecap="round"/>
+  <!-- Near face: tapered, continuous orbital ribbon, not a line drawn on the fruit. -->
+  <g transform="rotate(-12 80 94)">
+    <path d="M7 94c0 14.5 32.7 27 73 27s73-12.5 73-27c-5 11-36 19-73 19S12 105 7 94Z" fill="#4a3029"/>
+    <path d="M7 94c0 12 32.7 22 73 22s73-10 73-22h-9c-12 8-36 13-64 13s-52-5-64-13Z" fill="url(#ring-front)"/>
+    <path d="M9.5 96c13 10.2 38.7 15.7 70.5 15.7s57.5-5.5 70.5-15.7" stroke="#e1b78f" stroke-opacity=".8" stroke-width="1.2" stroke-linecap="round"/>
   </g>
 </svg>

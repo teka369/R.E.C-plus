@@ -17,7 +17,7 @@ for (const { width, colorScheme } of [
   { width: 390, colorScheme: 'dark' as const },
   { width: 1440, colorScheme: 'dark' as const },
 ]) {
-  test(`REC vector: marca pública ${width}px / ${colorScheme}`, async ({ page }) => {
+  test(`REC Education: marca pública ${width}px / ${colorScheme}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
     const legacyImages: string[] = [];
@@ -31,9 +31,26 @@ for (const { width, colorScheme } of [
     await expect(page.locator('html')).toHaveClass(new RegExp(colorScheme));
     await assertMark(home.locator('[data-rec-mark]'));
     await assertMark(page.locator('footer [data-rec-mark]'));
-    await assertMark(page.getByTestId('rec-brand-signature').locator('[data-rec-mark]'));
+    const signature = page.getByTestId('rec-brand-signature');
+    await assertMark(signature.locator('[data-rec-mark]'));
+    for (const container of [home, page.locator('footer'), signature]) {
+      const wordmark = container.locator('[data-rec-wordmark]');
+      await expect(wordmark.getByText('R·E·C', { exact: true })).toBeVisible();
+      await expect(wordmark.getByText('EDUCATION', { exact: true })).toBeVisible();
+      await expect(wordmark.getByText('R.E.C Education', { exact: true })).toHaveClass('sr-only');
+    }
+    const stacked = await signature.evaluate(node => {
+      const mark = node.querySelector('[data-rec-mark]')!.getBoundingClientRect();
+      const name = node.querySelector('[data-rec-wordmark]')!.getBoundingClientRect();
+      return mark.bottom <= name.top && Math.abs((mark.left + mark.right) - (name.left + name.right)) < 2;
+    });
+    expect(stacked).toBe(true);
     await expect(page.locator('link[rel="icon"][href="/brand/rec-mark.svg"]')).toHaveCount(1);
     await expect(page.locator('link[rel="apple-touch-icon"][href="/brand/rec-apple-touch.png"]')).toHaveAttribute('sizes', '180x180');
+    const variant = colorScheme === 'dark' ? 'rec-education-dark.svg' : 'rec-education.svg';
+    const lockup = await page.request.get(`/brand/${variant}`);
+    expect(lockup.ok()).toBe(true);
+    expect(await lockup.text()).toContain('<title id="title">R.E.C Education</title>');
     const icon = await page.request.get('/brand/rec-apple-touch.png');
     expect(icon.ok()).toBe(true);
     const bytes = await icon.body();
@@ -43,6 +60,7 @@ for (const { width, colorScheme } of [
       await nav.getByRole('button', { name: 'Abrir menú' }).click();
       const drawer = page.locator('aside').getByRole('link', { name: 'Ir a inicio' });
       await assertMark(drawer.locator('[data-rec-mark]'));
+      await expect(drawer.locator('[data-rec-wordmark]').getByText('EDUCATION', { exact: true })).toBeVisible();
       await page.getByRole('button', { name: 'Cerrar menú' }).click();
     }
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);

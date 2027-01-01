@@ -3,6 +3,7 @@ import Link from "next/link";
 import { FiMail, FiPhone, FiMapPin } from "react-icons/fi";
 import { FaWhatsapp } from "react-icons/fa";
 import RecMark from "@/components/brand/RecMark";
+import RecWordmark from "@/components/brand/RecWordmark";
 import {
   REC_CONTACT_MAILTO,
   REC_CONTACT_PHONE_DISPLAY,
@@ -54,9 +55,7 @@ export default function Footer() {
           <div className="col-span-1 flex flex-col gap-4 lg:col-span-1">
             <div className="flex items-center gap-2">
               <RecMark className="h-11 w-11" />
-              <span className="text-xl font-black tracking-tight text-rec-footer-fg">
-                R.E.C
-              </span>
+              <RecWordmark className="text-rec-footer-fg" />
             </div>
             <p className="text-sm text-rec-footer-fg-muted leading-relaxed">
               Refuerzo Educativo Complementario. Plataforma moderna para gestionar el aprendizaje de forma integrada.

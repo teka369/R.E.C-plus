@@ -5,6 +5,7 @@ import Footer from "@/components/layouts/Footer";
 import HeroActions from "@/components/ui/HeroActions";
 import Navbar from "@/components/layouts/Navbar";
 import RecMark from "@/components/brand/RecMark";
+import RecWordmark from "@/components/brand/RecWordmark";
 import Link from "next/link";
 import { type SVGProps } from "react";
 
@@ -142,9 +143,9 @@ export default function Home() {
               R.E.C es un ecosistema educativo para fortalecer el aprendizaje, simplificar la gestión
               institucional y conectar a toda la comunidad académica.
             </p>
-            <div data-testid="rec-brand-signature" className="mx-auto mt-7 flex w-fit max-w-full flex-col items-center gap-2 px-3 sm:mt-8">
-              <RecMark className="h-24 w-24 sm:h-28 sm:w-28" />
-              <p className="text-3xl font-black tracking-tight text-rec-title">R.E.C</p>
+            <div data-testid="rec-brand-signature" className="mx-auto mt-7 flex w-fit max-w-full flex-col items-center gap-3 px-3 sm:mt-8">
+              <RecMark className="h-32 w-32 sm:h-36 sm:w-36" />
+              <RecWordmark size="signature" className="text-rec-title" />
               <p className="text-xs font-semibold tracking-wide text-rec-text-secondary">Refuerzo Educativo Complementario</p>
             </div>
           </div>
