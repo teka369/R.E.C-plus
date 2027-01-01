@@ -2581,6 +2581,260 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
 
   // ─── PERFORMANCE ──────────────────────────────────────────────────
   describe('Performance: Profesor A no ve rendimiento de B', () => {
+    it('P0 league signals exclude incoherent and deleted rows while preserving coherent history', async () => {
+      const a = tenantA;
+      const b = tenantB;
+      const school = a.institution.id;
+      const groupId = a.group.id;
+      const base = {
+        groupId,
+        subjectId: a.subject.id,
+        teacherId: a.profesor.id,
+      };
+      const recovery = { ...base, studentId: a.estudiante.id };
+      const archived = await prisma.user.create({
+        data: {
+          institutionId: school,
+          nombres: 'Archived',
+          apellidos: 'Teacher',
+          email: `league-archived-${school}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'PROFESOR',
+          deletedAt: new Date(),
+        },
+      });
+      const transferredTeacher = await prisma.user.create({
+        data: {
+          institutionId: school,
+          nombres: 'Transferred',
+          apellidos: 'Teacher',
+          email: `league-teacher-${school}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'PROFESOR',
+        },
+      });
+      const transferredStudent = await prisma.user.create({
+        data: {
+          institutionId: school,
+          nombres: 'Transferred',
+          apellidos: 'Student',
+          email: `league-student-${school}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'ESTUDIANTE',
+        },
+      });
+      const retired = await prisma.subject.create({
+        data: {
+          institutionId: school,
+          nombre: 'Retired league subject',
+          deletedAt: new Date(),
+        },
+      });
+      const offering = await prisma.academicOffering.findFirstOrThrow({
+        where: { groupId, subjectId: a.subject.id },
+      });
+      const record = await prisma.studentAcademicRecord.create({
+        data: {
+          groupId,
+          subjectId: a.subject.id,
+          studentId: a.estudiante.id,
+          academicOfferingId: offering.id,
+          notaFinal: 4,
+        },
+      });
+      await prisma.studyMaterial.create({
+        data: {
+          ...base,
+          teacherId: archived.id,
+          title: 'Valid archived author',
+        },
+      });
+      await prisma.syllabus.create({
+        data: {
+          ...base,
+          teacherId: archived.id,
+          title: 'Valid active syllabus',
+          status: 'ACTIVO',
+        },
+      });
+      // A retired subject and archived author remain coherent recovery history.
+      await prisma.recoveryRequest.create({
+        data: {
+          ...recovery,
+          teacherId: archived.id,
+          subjectId: retired.id,
+          status: 'COMPLETED',
+          reason: 'Valid historical recovery',
+        },
+      });
+      const read = (id: number, token: string) =>
+        request(app!.getHttpServer())
+          .get(`/performance/groups/${id}`)
+          .set('Authorization', `Bearer ${token}`);
+      const before = await read(groupId, a.secretariaToken);
+      expect(before.status).toBe(200);
+      const signals = {
+        recoveryCompletionRate: 50,
+        resourcesPerSubject: 2,
+        activeSyllabusRate: 100,
+      };
+      expect(before.body.derivedSignals).toEqual(signals);
+      expect(before.body.promedioGeneral).toBe(4);
+
+      const materials = await Promise.all([
+        prisma.studyMaterial.create({
+          data: { ...base, subjectId: b.subject.id, title: 'Foreign subject' },
+        }),
+        prisma.studyMaterial.create({
+          data: { ...base, subjectId: retired.id, title: 'Retired subject' },
+        }),
+        prisma.studyMaterial.create({
+          data: {
+            ...base,
+            teacherId: transferredTeacher.id,
+            title: 'Transferred author',
+          },
+        }),
+        prisma.studyMaterial.create({
+          data: { ...base, title: 'Deleted material', deletedAt: new Date() },
+        }),
+      ]);
+      const syllabi = await Promise.all([
+        prisma.syllabus.create({
+          data: {
+            ...base,
+            subjectId: b.subject.id,
+            title: 'Foreign subject',
+            status: 'ACTIVO',
+          },
+        }),
+        prisma.syllabus.create({
+          data: {
+            ...base,
+            subjectId: retired.id,
+            title: 'Retired subject',
+            status: 'ACTIVO',
+          },
+        }),
+        prisma.syllabus.create({
+          data: {
+            ...base,
+            teacherId: transferredTeacher.id,
+            title: 'Transferred author',
+            status: 'ACTIVO',
+          },
+        }),
+        prisma.syllabus.create({
+          data: { ...base, title: 'Draft', status: 'BORRADOR' },
+        }),
+        prisma.syllabus.create({
+          data: { ...base, title: 'Archived', status: 'ARCHIVADO' },
+        }),
+      ]);
+      const requests = await Promise.all([
+        prisma.recoveryRequest.create({
+          data: {
+            ...recovery,
+            subjectId: b.subject.id,
+            reason: 'Foreign subject',
+            status: 'COMPLETED',
+          },
+        }),
+        prisma.recoveryRequest.create({
+          data: {
+            ...recovery,
+            teacherId: transferredTeacher.id,
+            reason: 'Transferred teacher',
+            status: 'COMPLETED',
+          },
+        }),
+        prisma.recoveryRequest.create({
+          data: {
+            ...recovery,
+            studentId: transferredStudent.id,
+            reason: 'Transferred student',
+            status: 'COMPLETED',
+          },
+        }),
+        prisma.recoveryRequest.create({
+          data: {
+            ...recovery,
+            reason: 'Deleted recovery',
+            status: 'COMPLETED',
+            deletedAt: new Date(),
+          },
+        }),
+      ]);
+      // Existing triggers reject directly mismatched participants. Model a
+      // subsequent transfer without disabling any database protections.
+      await prisma.user.updateMany({
+        where: { id: { in: [transferredTeacher.id, transferredStudent.id] } },
+        data: { institutionId: b.institution.id },
+      });
+      const after = await read(groupId, a.secretariaToken);
+      expect(after.status).toBe(200);
+      expect(after.body.derivedSignals).toEqual(signals);
+      expect(after.body).toMatchObject({
+        promedioGeneral: before.body.promedioGeneral,
+        leagueScore: before.body.leagueScore,
+        scoreBreakdown: before.body.scoreBreakdown,
+        tendenciaGeneral: before.body.tendenciaGeneral,
+      });
+      const rank = await request(app!.getHttpServer())
+        .get(`/performance/grades/${a.grade.id}/ranking`)
+        .set('Authorization', `Bearer ${a.secretariaToken}`);
+      expect(rank.status).toBe(200);
+      expect(rank.body).toEqual([
+        expect.objectContaining({
+          groupId,
+          score: before.body.leagueScore,
+          derivedSignals: signals,
+        }),
+      ]);
+
+      const empty = await prisma.group.create({
+        data: {
+          institutionId: school,
+          gradeId: a.grade.id,
+          nombre: 'Empty league group',
+        },
+      });
+      const emptyResult = await read(empty.id, a.secretariaToken);
+      expect(emptyResult.status).toBe(200);
+      expect(emptyResult.body.derivedSignals).toEqual({
+        recoveryCompletionRate: null,
+        resourcesPerSubject: 0,
+        activeSyllabusRate: 0,
+      });
+      const other = await read(b.group.id, b.secretariaToken);
+      expect(other.status).toBe(200);
+      expect(other.body.derivedSignals).toEqual({
+        recoveryCompletionRate: 0,
+        resourcesPerSubject: 1,
+        activeSyllabusRate: 0,
+      });
+      expect(
+        await prisma.studentAcademicRecord.findUnique({
+          where: { id: record.id },
+        }),
+      ).toEqual(record);
+      for (const row of materials) {
+        expect(
+          await prisma.studyMaterial.findUnique({ where: { id: row.id } }),
+        ).toEqual(row);
+      }
+      for (const row of syllabi) {
+        expect(
+          await prisma.syllabus.findUnique({ where: { id: row.id } }),
+        ).toEqual(row);
+      }
+      for (const row of requests) {
+        expect(
+          await prisma.recoveryRequest.findUnique({ where: { id: row.id } }),
+        ).toEqual(row);
+      }
+    });
+
     it('GET /performance/groups/:groupId de grupo B → 403/404', async () => {
       const res = await request(app.getHttpServer())
         .get(`/performance/groups/${tenantB.group.id}`)

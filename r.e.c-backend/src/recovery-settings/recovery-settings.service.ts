@@ -10,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { Prisma } from '@prisma/client';
 import { withInstitutionPeriodLock } from '../common/academic-period-activation';
 import { activeRecoveryWindow } from '../common/recovery-window';
+import { uniqueActivePeriod } from '../common/academic-offering-write';
 import { UserRole } from '../users/dto/user-role.enum';
 import {
   discardUnpublishedRecoveryFile,
@@ -58,12 +59,13 @@ export class RecoverySettingsService extends TenantScopedService {
     db: Pick<Prisma.TransactionClient, 'academicPeriod'> = this.prisma,
   ) {
     const institutionId = this.getActorInstitutionId(actor);
-    const period = await db.academicPeriod.findFirst({
+    const periods = await db.academicPeriod.findMany({
       where: { estado: 'ACTIVE', institutionId },
       select: { id: true },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: { id: 'asc' },
+      take: 2,
     });
-    return period?.id ?? null;
+    return uniqueActivePeriod(periods)?.id ?? null;
   }
 
   async getPeriod(actor: Actor): Promise<RecoveryPeriodView> {

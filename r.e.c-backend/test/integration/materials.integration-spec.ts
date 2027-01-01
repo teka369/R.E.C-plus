@@ -6,6 +6,9 @@ import { AppModule } from '../../src/app.module';
 import { SanitizeInputPipe } from '../../src/common/pipes/sanitize-input.pipe';
 import { prismaTestClient as prisma } from '../helpers/prisma-test-client';
 import * as bcrypt from 'bcryptjs';
+import { promises as fs } from 'node:fs';
+import * as path from 'node:path';
+import { lockInstitution } from '../../src/common/institution-lock';
 
 const TEST_PASSWORD = 'Test1234!';
 const HASHED_PASSWORD = bcrypt.hashSync(TEST_PASSWORD, 10);
@@ -169,6 +172,219 @@ describe('Materials integration', () => {
 
   afterAll(async () => {
     await app?.close();
+  });
+
+  function publicationRequests(f: TenantFixture, title = 'Recurso de prueba') {
+    const body = { groupId: f.group.id, subjectId: f.subject.id, title };
+    const post = (route: string, payload: object) =>
+      request(app!.getHttpServer())
+        .post(route)
+        .set('Authorization', 'Bearer ' + f.profesorToken)
+        .send(payload);
+    return {
+      material: () =>
+        post('/materials/study', {
+          ...body,
+          type: 'LINK',
+          visibility: 'GROUP',
+          resourceUrl: 'https://example.com/qa',
+        }),
+      syllabus: () => post('/materials/syllabi', { ...body, status: 'ACTIVO' }),
+    };
+  }
+
+  it('P0 material and syllabus reject an ambiguous period, preserving optional provenance', async () => {
+    const a = tenantA;
+    const b = tenantB;
+    const offering = await prisma.academicOffering.create({
+      data: {
+        groupId: a.group.id,
+        subjectId: a.subject.id,
+        academicPeriodId: a.period.id,
+      },
+    });
+    const second = await prisma.academicPeriod.create({
+      data: {
+        institutionId: a.institution.id,
+        nombre: 'Otro activo',
+        codigo: 'P-duplicate',
+        estado: 'ACTIVE',
+        fechaInicio: new Date('2026-02-01'),
+        fechaFin: new Date('2026-12-31'),
+      },
+    });
+    const other = await prisma.academicOffering.create({
+      data: {
+        groupId: a.group.id,
+        subjectId: a.subject.id,
+        academicPeriodId: second.id,
+      },
+    });
+    const own = publicationRequests(a);
+    const foreign = publicationRequests(b);
+    const who = { teacherId: a.profesor.id };
+    const notices = () =>
+      prisma.notification.count({
+        where: { userId: a.estudiante.id, type: 'MATERIAL' },
+      });
+    expect([
+      (await own.material()).status,
+      (await own.syllabus()).status,
+    ]).toEqual([409, 409]);
+    expect(await prisma.studyMaterial.count({ where: who })).toBe(0);
+    expect(await prisma.syllabus.count({ where: who })).toBe(0);
+    expect(await notices()).toBe(0);
+    expect([
+      (await foreign.material()).status,
+      (await foreign.syllabus()).status,
+    ]).toEqual([201, 201]);
+    // Explicitly repair only the fixture; current offering is unambiguous.
+    await prisma.academicPeriod.update({
+      where: { id: second.id },
+      data: { estado: 'CLOSED' },
+    });
+    const material = await own.material();
+    const syllabus = await own.syllabus();
+    expect(material.status).toBe(201);
+    expect(syllabus.status).toBe(201);
+    expect(material.body.academicOfferingId).toBe(offering.id);
+    expect(syllabus.body).toMatchObject({
+      academicPeriodId: a.period.id,
+      academicOfferingId: offering.id,
+    });
+    expect(await notices()).toBe(2);
+    expect(
+      await prisma.academicOffering.findUnique({ where: { id: other.id } }),
+    ).toEqual(other);
+    // Retired offering must not be linked to newly published content.
+    // Existing curriculum grant remains, so missing optional link is allowed.
+    await prisma.academicOffering.update({
+      where: { id: offering.id },
+      data: { isActive: false },
+    });
+    const retired = await own.material();
+    const retiredSyllabus = await own.syllabus();
+    expect(retired.status).toBe(201);
+    expect(retiredSyllabus.status).toBe(201);
+    expect(retired.body.academicOfferingId).toBeNull();
+    expect(retiredSyllabus.body).toMatchObject({
+      academicPeriodId: a.period.id,
+      academicOfferingId: null,
+    });
+    await prisma.academicPeriod.update({
+      where: { id: a.period.id },
+      data: { estado: 'CLOSED' },
+    });
+    const legacy = await own.material();
+    const legacySyllabus = await own.syllabus();
+    expect(legacy.status).toBe(201);
+    expect(legacySyllabus.status).toBe(201);
+    expect(legacy.body.academicOfferingId).toBeNull();
+    expect(legacySyllabus.body).toMatchObject({
+      academicPeriodId: null,
+      academicOfferingId: null,
+    });
+    expect(
+      await prisma.studyMaterial.findUnique({
+        where: { id: material.body.id },
+      }),
+    ).toMatchObject({ academicOfferingId: offering.id });
+  });
+
+  it('P0 material publication waits for concurrent curriculum retirement and rejects without side effects', async () => {
+    const a = tenantA;
+    // Retire the link inside the same exclusive institution lock that
+    // curriculum writers take. MVCC alone would let an unlocked reader
+    // observe the old active assignment.
+    const create = () =>
+      publicationRequests(a, 'No publicar')
+        .material()
+        .then((r) => r);
+    let pending: ReturnType<typeof create> | undefined;
+    let finished = false;
+    let waiting = false;
+    try {
+      await prisma.$transaction(
+        async (tx) => {
+          await lockInstitution(tx, a.institution.id);
+          await tx.groupSubject.updateMany({
+            where: { groupId: a.group.id, subjectId: a.subject.id },
+            data: { isActive: false },
+          });
+          pending = create().finally(() => {
+            finished = true;
+          });
+          for (let i = 0; i < 100; i++) {
+            const [state] = await prisma.$queryRaw<{ waiting: boolean }[]>`
+            SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+              WHERE datname=current_database() AND pid <> pg_backend_pid()
+              AND wait_event_type='Lock' AND query LIKE '%FROM "Institution"%FOR SHARE%') AS waiting`;
+            if (state.waiting) {
+              waiting = true;
+              break;
+            }
+            if (finished) break;
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+        },
+        { timeout: 15000 },
+      );
+      expect(waiting).toBe(true);
+      expect((await pending)?.status).toBe(403);
+    } finally {
+      await pending;
+    }
+    expect(
+      await prisma.studyMaterial.count({ where: { teacherId: a.profesor.id } }),
+    ).toBe(0);
+    expect(
+      await prisma.notification.count({
+        where: { userId: a.estudiante.id, type: 'MATERIAL' },
+      }),
+    ).toBe(0);
+  });
+
+  it('P0 failure to persist offering provenance never leaves an unlinked material or sends notices', async () => {
+    const a = tenantA;
+    await prisma.academicOffering.create({
+      data: {
+        groupId: a.group.id,
+        subjectId: a.subject.id,
+        academicPeriodId: a.period.id,
+      },
+    });
+    // Test-only, scoped failure when the material link is persisted.
+    // Old two-step creation commits an unlinked row and swallows the failure.
+    await prisma.$executeRaw`CREATE FUNCTION rec67_reject_material_link() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.title = 'REC67 fallo sintético' AND NEW."academicOfferingId" IS NOT NULL THEN
+          RAISE EXCEPTION 'REC67 synthetic provenance failure';
+        END IF;
+        RETURN NEW;
+      END; $$ LANGUAGE plpgsql`;
+    await prisma.$executeRaw`CREATE TRIGGER rec67_reject_material_link BEFORE INSERT OR UPDATE ON "StudyMaterial"
+      FOR EACH ROW EXECUTE FUNCTION rec67_reject_material_link()`;
+    try {
+      const result = await publicationRequests(
+        a,
+        'REC67 fallo sintético',
+      ).material();
+      expect(result.status).toBe(500);
+      expect(
+        await prisma.studyMaterial.count({
+          where: { teacherId: a.profesor.id },
+        }),
+      ).toBe(0);
+      expect(
+        await prisma.notification.count({
+          where: { userId: a.estudiante.id, type: 'MATERIAL' },
+        }),
+      ).toBe(0);
+    } finally {
+      await prisma.$executeRaw`DROP TRIGGER rec67_reject_material_link ON "StudyMaterial"`;
+      await prisma.$executeRaw`DROP FUNCTION rec67_reject_material_link()`;
+    }
+    expect((await publicationRequests(a).material()).status).toBe(201);
   });
 
   it('group information writes require the school’s current director', async () => {
@@ -1094,6 +1310,263 @@ describe('Materials integration', () => {
   // ─── Study Materials ─────────────────────────────────────────────────────
 
   describe('Study Materials', () => {
+    it('P0 materiales: list, detail, file and counters reject incoherent tenant references', async () => {
+      const a = tenantA;
+      const b = tenantB;
+      const secretary = await prisma.user.create({
+        data: {
+          institutionId: a.institution.id,
+          nombres: 'Secretaría',
+          apellidos: 'Prueba',
+          email: `material-secretary-${a.institution.id}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'SECRETARIA',
+        },
+      });
+      const secretaryToken = await loginUser(app!, secretary.email);
+      const archivedTeacher = await prisma.user.create({
+        data: {
+          institutionId: a.institution.id,
+          nombres: 'Autor',
+          apellidos: 'Archivado',
+          email: `material-archived-${a.institution.id}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'PROFESOR',
+          deletedAt: new Date(),
+        },
+      });
+      const transferredTeacher = await prisma.user.create({
+        data: {
+          institutionId: a.institution.id,
+          nombres: 'Autor',
+          apellidos: 'Trasladado',
+          email: `material-transferred-${a.institution.id}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'PROFESOR',
+        },
+      });
+      const retiredSubject = await prisma.subject.create({
+        data: {
+          institutionId: a.institution.id,
+          nombre: 'Materia retirada',
+          deletedAt: new Date(),
+        },
+      });
+      const wrongGrade = await prisma.group.create({
+        data: {
+          institutionId: a.institution.id,
+          gradeId: b.grade.id,
+          nombre: 'Grado ajeno',
+        },
+      });
+      const sameGrade = await prisma.group.create({
+        data: {
+          institutionId: a.institution.id,
+          gradeId: a.grade.id,
+          nombre: 'Mismo grado',
+        },
+      });
+      await prisma.groupSubject.create({
+        data: { groupId: sameGrade.id, subjectId: a.subject.id },
+      });
+      await prisma.teacherAssignment.create({
+        data: {
+          groupId: sameGrade.id,
+          subjectId: a.subject.id,
+          teacherId: a.profesor.id,
+        },
+      });
+      const root = path.join(process.cwd(), 'uploads', 'study-materials');
+      await fs.mkdir(root, { recursive: true });
+      const dir = await fs.mkdtemp(path.join(root, 'rec68-fixture-'));
+      const bytes = Buffer.from('%PDF-1.7 contenido sintético');
+      const diskPath = path.join(dir, 'fixture.pdf');
+      const filePath = path
+        .relative(path.join(process.cwd(), 'uploads'), diskPath)
+        .replaceAll('\\', '/');
+      try {
+        await fs.writeFile(diskPath, bytes);
+        const base = {
+          groupId: a.group.id,
+          subjectId: a.subject.id,
+          teacherId: a.profesor.id,
+          type: 'PDF' as const,
+          filePath,
+          title: 'Material de prueba',
+          visibility: 'GROUP' as const,
+        };
+        const own = await prisma.studyMaterial.create({ data: base });
+        const archived = await prisma.studyMaterial.create({
+          data: {
+            ...base,
+            teacherId: archivedTeacher.id,
+            title: 'Autor archivado del mismo colegio',
+          },
+        });
+        const grade = await prisma.studyMaterial.create({
+          data: {
+            ...base,
+            groupId: sameGrade.id,
+            visibility: 'GRADE',
+            title: 'Grado compartido',
+          },
+        });
+        const privateGroup = await prisma.studyMaterial.create({
+          data: { ...base, groupId: sameGrade.id, title: 'Solo otro grupo' },
+        });
+        // Existing DB trigger rejects a cross-school author at insert/update.
+        // A later teacher transfer can still invalidate an existing reference.
+        await expect(
+          prisma.studyMaterial.create({
+            data: {
+              ...base,
+              teacherId: b.profesor.id,
+              title: 'Autor ajeno directo',
+            },
+          }),
+        ).rejects.toThrow('Tenant violation');
+        const transferred = await prisma.studyMaterial.create({
+          data: {
+            ...base,
+            teacherId: transferredTeacher.id,
+            title: 'Autor ajeno',
+          },
+        });
+        await prisma.user.update({
+          where: { id: transferredTeacher.id },
+          data: { institutionId: b.institution.id },
+        });
+        // The existing trigger does not validate subject/grade provenance.
+        const inconsistent = await prisma.studyMaterial.createManyAndReturn({
+          data: [
+            { ...base, subjectId: b.subject.id, title: 'Materia ajena' },
+            { ...base, groupId: wrongGrade.id, title: 'Grado ajeno' },
+            {
+              ...base,
+              subjectId: retiredSubject.id,
+              title: 'Materia retirada',
+            },
+          ],
+        });
+        inconsistent.push(transferred);
+        const softDeleted = await prisma.studyMaterial.create({
+          data: { ...base, deletedAt: new Date(), title: 'Material retirado' },
+        });
+        const other = await prisma.studyMaterial.create({
+          data: {
+            ...base,
+            groupId: b.group.id,
+            subjectId: b.subject.id,
+            teacherId: b.profesor.id,
+          },
+        });
+        const get = (token: string, url: string) =>
+          request(app!.getHttpServer())
+            .get(url)
+            .set('Authorization', 'Bearer ' + token);
+        const post = (token: string, url: string) =>
+          request(app!.getHttpServer())
+            .post(url)
+            .set('Authorization', 'Bearer ' + token);
+        const list = (token: string, query = '') =>
+          get(token, '/materials/study' + query);
+        const ids = (r: { body: { data: { id: number }[] } }) =>
+          r.body.data.map((m) => m.id).sort((x, y) => x - y);
+        // Verify count filters before pagination and exact visibility, no later
+        // response filtering which could leave mismatched totals/pages.
+        const studentList = await list(a.estudianteToken);
+        const secretaryList = await list(secretaryToken);
+        const teacherList = await list(a.profesorToken);
+        expect([
+          studentList.status,
+          secretaryList.status,
+          teacherList.status,
+        ]).toEqual([200, 200, 200]);
+        expect(ids(studentList)).toEqual([own.id, archived.id, grade.id]);
+        expect(studentList.body.meta.total).toBe(3);
+        expect(ids(secretaryList)).toEqual([
+          own.id,
+          archived.id,
+          grade.id,
+          privateGroup.id,
+        ]);
+        expect(secretaryList.body.meta.total).toBe(4);
+        expect(ids(teacherList)).toEqual([
+          own.id,
+          archived.id,
+          grade.id,
+          privateGroup.id,
+        ]);
+        const page = await list(a.estudianteToken, '?limit=1&page=2');
+        expect(page.body.meta.total).toBe(3);
+        expect(ids(page)).toEqual([archived.id]);
+        expect(
+          (await list(secretaryToken, '?q=Autor%20ajeno')).body.meta.total,
+        ).toBe(0);
+        expect(
+          (await get(a.estudianteToken, '/materials/dashboard-summary')).body
+            .materialsTotal,
+        ).toBe(3);
+        expect(ids(await list(b.estudianteToken))).toEqual([other.id]);
+
+        for (const invalid of inconsistent) {
+          for (const token of [
+            secretaryToken,
+            a.estudianteToken,
+            a.profesorToken,
+          ]) {
+            const url = `/materials/study/${invalid.id}`;
+            const responses = [
+              await get(token, url),
+              await get(token, url + '/file'),
+              await post(token, url + '/view'),
+              await post(token, url + '/download'),
+            ];
+            expect(responses.map((r) => r.status)).toEqual([
+              403, 403, 403, 403,
+            ]);
+          }
+          expect(
+            await prisma.studyMaterial.findUnique({
+              where: { id: invalid.id },
+            }),
+          ).toEqual(invalid);
+        }
+        expect(
+          (await get(secretaryToken, `/materials/study/${softDeleted.id}`))
+            .status,
+        ).toBe(404);
+        expect(
+          (await get(a.estudianteToken, `/materials/study/${privateGroup.id}`))
+            .status,
+        ).toBe(403);
+        expect(
+          (await get(a.estudianteToken, `/materials/study/${other.id}`)).status,
+        ).toBe(403);
+        expect(
+          (await get(a.estudianteToken, `/materials/study/${archived.id}`))
+            .status,
+        ).toBe(200);
+        const visible = await get(
+          a.estudianteToken,
+          `/materials/study/${grade.id}/file`,
+        );
+        expect(visible.status).toBe(200);
+        expect(visible.body).toEqual(bytes);
+        expect(
+          (await post(a.estudianteToken, `/materials/study/${own.id}/view`))
+            .body.views,
+        ).toBe(1);
+        expect(
+          (await post(a.estudianteToken, `/materials/study/${own.id}/download`))
+            .body.downloads,
+        ).toBe(1);
+        expect(await fs.readFile(diskPath)).toEqual(bytes);
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true });
+      }
+    });
+
     it('P0 materiales: el autor trasladado no puede editar ni eliminar en su colegio anterior', async () => {
       const material = await prisma.studyMaterial.create({
         data: {

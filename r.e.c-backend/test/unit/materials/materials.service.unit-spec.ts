@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
   UnauthorizedException,
@@ -42,12 +43,13 @@ describe('MaterialsService (unit)', () => {
     studyMaterial: {
       create: jest.fn(),
       findUnique: jest.fn(),
+      findFirst: jest.fn(),
       findMany: jest.fn(),
       update: jest.fn(),
       delete: jest.fn(),
       count: jest.fn(),
     },
-    academicPeriod: { findFirst: jest.fn() },
+    academicPeriod: { findMany: jest.fn() },
     academicOffering: { findUnique: jest.fn() },
     syllabus: {
       create: jest.fn(),
@@ -96,6 +98,8 @@ describe('MaterialsService (unit)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prisma.studyMaterial.findFirst.mockReset().mockResolvedValue(null);
+    prisma.studyMaterial.findUnique.mockReset().mockResolvedValue(null);
     prisma.$queryRaw.mockReset().mockResolvedValue([]);
     prisma.$transaction.mockImplementation(
       (callback: (tx: typeof prisma) => Promise<unknown>) => callback(prisma),
@@ -187,10 +191,136 @@ describe('MaterialsService (unit)', () => {
     });
   });
 
+  describe('integridad de creación académica', () => {
+    const material = {
+      groupId: 5,
+      subjectId: 3,
+      title: 'Prueba',
+      type: 'LINK',
+      visibility: 'GROUP',
+    } as never;
+    const syllabus = { groupId: 5, subjectId: 3, title: 'Prueba' };
+    const assignment = [
+      { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
+    ];
+    const periods = [{ id: 10 }, { id: 11 }];
+
+    beforeEach(() => {
+      prisma.$queryRaw.mockImplementation((parts: TemplateStringsArray) => {
+        const sql = parts.join('');
+        if (sql.includes('FROM "Institution"') && sql.includes('"maxUsers"')) {
+          return [{ id: 1, activa: true, deletedAt: null, authVersion: 0 }];
+        }
+        if (sql.includes('FROM "User"') && sql.includes('FOR NO KEY UPDATE')) {
+          return [
+            {
+              id: 5,
+              institutionId: 1,
+              role: 'PROFESOR',
+              deletedAt: null,
+              authVersion: 0,
+            },
+          ];
+        }
+        return assignment;
+      });
+      prisma.academicPeriod.findMany.mockResolvedValue(periods);
+      prisma.academicOffering.findUnique.mockResolvedValue({ id: 20 });
+      prisma.studyMaterial.create.mockResolvedValue({ id: 1 });
+      prisma.studyMaterial.update.mockResolvedValue({
+        id: 1,
+        academicOfferingId: 20,
+      });
+      prisma.syllabus.create.mockResolvedValue({ id: 2, title: 'Prueba' });
+    });
+
+    it('no crea material si dos períodos están activos', async () => {
+      await expect(
+        service.createStudyMaterial(profesor, material),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.studyMaterial.create).not.toHaveBeenCalled();
+    });
+
+    it('no crea temario si dos períodos están activos', async () => {
+      // The real lock helper reads principal and school under transaction.
+      mockSyllabusWriter();
+      await expect(
+        service.createSyllabus(profesor, syllabus),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.syllabus.create).not.toHaveBeenCalled();
+    });
+
+    it('no publica material si falla la consulta de procedencia', async () => {
+      mockSyllabusWriter();
+      prisma.academicPeriod.findMany.mockResolvedValue([periods[0]]);
+      prisma.academicOffering.findUnique.mockRejectedValue(
+        new Error('Fallo de base de datos'),
+      );
+      await expect(
+        service.createStudyMaterial(profesor, material),
+      ).rejects.toThrow('Fallo de base de datos');
+      expect(prisma.studyMaterial.create).not.toHaveBeenCalled();
+    });
+
+    it('autoriza en transacción y escribe el enlace de material una sola vez', async () => {
+      // Return a different transaction client; the base client may not write.
+      const tx = {
+        ...prisma,
+        $queryRaw: jest
+          .fn()
+          .mockResolvedValueOnce([
+            {
+              id: 5,
+              institutionId: 1,
+              role: 'PROFESOR',
+              deletedAt: null,
+              authVersion: 0,
+            },
+          ])
+          .mockResolvedValueOnce([
+            { id: 1, activa: true, deletedAt: null, authVersion: 0 },
+          ])
+          .mockResolvedValue(assignment),
+        academicPeriod: { findMany: jest.fn().mockResolvedValue([periods[0]]) },
+        academicOffering: {
+          findUnique: jest.fn().mockResolvedValue({ id: 20 }),
+        },
+        studyMaterial: {
+          create: jest
+            .fn()
+            .mockResolvedValue({ id: 1, academicOfferingId: 20 }),
+        },
+      };
+      prisma.$transaction.mockImplementationOnce(
+        (work: (db: typeof tx) => unknown) => work(tx),
+      );
+      await expect(
+        service.createStudyMaterial(profesor, material),
+      ).resolves.toMatchObject({ academicOfferingId: 20 });
+      expect(tx.academicPeriod.findMany).toHaveBeenCalledWith({
+        where: { estado: 'ACTIVE', institutionId: 1 },
+        orderBy: { id: 'asc' },
+        take: 2,
+        select: { id: true },
+      });
+      expect(tx.studyMaterial.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ academicOfferingId: 20 }),
+      });
+      expect(tx.academicOffering.findUnique).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ isActive: true, deletedAt: null }),
+        }),
+      );
+      expect(prisma.studyMaterial.create).not.toHaveBeenCalled();
+      expect(prisma.studyMaterial.update).not.toHaveBeenCalled();
+    });
+  });
+
   // ======================================================
   // Study Materials CRUD
   // ======================================================
   describe('createStudyMaterial', () => {
+    beforeEach(mockSyllabusWriter);
     it('crea material de estudio', async () => {
       prisma.$queryRaw.mockResolvedValue([
         { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
@@ -199,7 +329,7 @@ describe('MaterialsService (unit)', () => {
         id: 1,
         title: 'Guía Cap 1',
       });
-      prisma.academicPeriod.findFirst.mockResolvedValue(null);
+      prisma.academicPeriod.findMany.mockResolvedValue([]);
 
       const result = await service.createStudyMaterial(profesor, {
         groupId: 5,
@@ -216,13 +346,12 @@ describe('MaterialsService (unit)', () => {
       prisma.$queryRaw.mockResolvedValue([
         { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
       ]);
-      prisma.studyMaterial.create.mockResolvedValue({ id: 1 });
-      prisma.academicPeriod.findFirst.mockResolvedValue({ id: 10 });
-      prisma.academicOffering.findUnique.mockResolvedValue({ id: 20 });
-      prisma.studyMaterial.update.mockResolvedValue({
+      prisma.studyMaterial.create.mockResolvedValue({
         id: 1,
         academicOfferingId: 20,
       });
+      prisma.academicPeriod.findMany.mockResolvedValue([{ id: 10 }]);
+      prisma.academicOffering.findUnique.mockResolvedValue({ id: 20 });
 
       const result = await service.createStudyMaterial(profesor, {
         groupId: 5,
@@ -233,9 +362,11 @@ describe('MaterialsService (unit)', () => {
       } as never);
 
       expect(result.academicOfferingId).toBe(20);
+      expect(prisma.studyMaterial.update).not.toHaveBeenCalled();
     });
 
     it('rechaza filePath enviado por el cliente sin token de upload', async () => {
+      prisma.academicPeriod.findMany.mockResolvedValue([]);
       prisma.$queryRaw.mockResolvedValue([
         { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
       ]);
@@ -256,7 +387,7 @@ describe('MaterialsService (unit)', () => {
 
   describe('updateStudyMaterial', () => {
     it('actualiza material propio', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue({
+      prisma.studyMaterial.findFirst.mockResolvedValue({
         id: 1,
         teacherId: profesor.userId,
         group: { institutionId: 1 },
@@ -279,7 +410,7 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('rechaza si no es el autor', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue({
+      prisma.studyMaterial.findFirst.mockResolvedValue({
         id: 1,
         teacherId: 999,
         group: { institutionId: 1 },
@@ -293,7 +424,7 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('lanza NotFoundException si no existe', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue(null);
+      prisma.studyMaterial.findFirst.mockResolvedValue(null);
 
       await expect(
         service.updateStudyMaterial(profesor, 999, { title: 'X' }),
@@ -303,7 +434,7 @@ describe('MaterialsService (unit)', () => {
 
   describe('deleteStudyMaterial', () => {
     it('elimina material propio', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue({
+      prisma.studyMaterial.findFirst.mockResolvedValue({
         id: 1,
         teacherId: profesor.userId,
         group: { institutionId: 1 },
@@ -322,7 +453,7 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('elimina archivo físico si existe', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue({
+      prisma.studyMaterial.findFirst.mockResolvedValue({
         id: 1,
         teacherId: profesor.userId,
         group: { institutionId: 1 },
@@ -341,7 +472,7 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('lanza NotFoundException si no existe', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue(null);
+      prisma.studyMaterial.findFirst.mockResolvedValue(null);
 
       await expect(service.deleteStudyMaterial(profesor, 999)).rejects.toThrow(
         NotFoundException,
@@ -349,7 +480,7 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('rechaza si no es el autor', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue({
+      prisma.studyMaterial.findFirst.mockResolvedValue({
         id: 1,
         teacherId: 999,
         group: { institutionId: 1 },
@@ -360,6 +491,79 @@ describe('MaterialsService (unit)', () => {
       await expect(service.deleteStudyMaterial(profesor, 1)).rejects.toThrow(
         ForbiddenException,
       );
+    });
+  });
+
+  describe('coherencia institucional de materiales', () => {
+    const coherence = {
+      group: { institutionId: 1, grade: { institutionId: 1 } },
+      subject: { institutionId: 1, deletedAt: null },
+      teacher: { institutionId: 1 },
+    };
+    const material = {
+      id: 11,
+      groupId: 5,
+      subjectId: 3,
+      teacherId: 99,
+      group: { institutionId: 1, gradeId: 2 },
+      filePath: 'study-materials/teacher-99/2026-01/file.pdf',
+    };
+    beforeEach(() => {
+      // A simple FK to the teacher does not guarantee same institution.
+      // Simulate the database rejecting the scoped query but finding the ID.
+      prisma.studyMaterial.findUnique.mockResolvedValue(material);
+      prisma.studyMaterial.findFirst.mockResolvedValue(null);
+      prisma.studyMaterial.update.mockResolvedValue({
+        id: 11,
+        views: 1,
+        downloads: 1,
+      });
+    });
+
+    it('verifica todas las relaciones en el detalle antes de leer contenido', async () => {
+      await expect(
+        service.getStudyMaterial(secretaria, 11),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.studyMaterial.findFirst).toHaveBeenCalledWith({
+        where: { id: 11, ...coherence, deletedAt: null },
+        include: { group: true },
+      });
+      expect(prisma.studyMaterial.findUnique).toHaveBeenCalledWith({
+        where: { id: 11 },
+        select: { id: true },
+      });
+    });
+
+    it('impide descargar el archivo de un registro incoherente', async () => {
+      await expect(service.getStudyFile(secretaria, 11)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    });
+
+    it.each(['view', 'download'])(
+      'impide incrementar %s de un registro incoherente',
+      async (metric) => {
+        const operation =
+          metric === 'view'
+            ? service.incrementStudyViews(secretaria, 11)
+            : service.incrementStudyDownloads(secretaria, 11);
+        await expect(operation).rejects.toBeInstanceOf(ForbiddenException);
+        expect(prisma.studyMaterial.update).not.toHaveBeenCalled();
+      },
+    );
+
+    it('aplica el mismo filtro institucional a filas y total de la lista', async () => {
+      prisma.studyMaterial.findMany.mockResolvedValue([]);
+      prisma.studyMaterial.count.mockResolvedValue(0);
+      await service.listStudyMaterials(secretaria);
+      expect(prisma.studyMaterial.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ ...coherence, deletedAt: null }),
+        }),
+      );
+      expect(prisma.studyMaterial.count).toHaveBeenCalledWith({
+        where: expect.objectContaining({ ...coherence, deletedAt: null }),
+      });
     });
   });
 
@@ -405,11 +609,12 @@ describe('MaterialsService (unit)', () => {
       await expect(service.getStudyMaterial(superAdmin, 1)).rejects.toThrow(
         ForbiddenException,
       );
+      expect(prisma.studyMaterial.findFirst).not.toHaveBeenCalled();
       expect(prisma.studyMaterial.findUnique).not.toHaveBeenCalled();
     });
 
     it('lanza NotFoundException si no existe', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue(null);
+      prisma.studyMaterial.findFirst.mockResolvedValue(null);
 
       await expect(service.getStudyMaterial(profesor, 999)).rejects.toThrow(
         NotFoundException,
@@ -417,10 +622,8 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('rechaza si está fuera de la institución', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue({
-        id: 1,
-        group: { institutionId: 99 },
-      });
+      prisma.studyMaterial.findFirst.mockResolvedValue(null);
+      prisma.studyMaterial.findUnique.mockResolvedValue({ id: 1 });
 
       await expect(service.getStudyMaterial(profesor, 1)).rejects.toThrow(
         ForbiddenException,
@@ -428,7 +631,7 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('permite acceso a secretaria de misma institución', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue({
+      prisma.studyMaterial.findFirst.mockResolvedValue({
         id: 1,
         group: { institutionId: 1 },
         groupId: 5,
@@ -441,7 +644,7 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('permite acceso a profesor asignado', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue({
+      prisma.studyMaterial.findFirst.mockResolvedValue({
         id: 1,
         group: { institutionId: 1 },
         groupId: 5,
@@ -457,7 +660,7 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('rechaza profesor no asignado', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue({
+      prisma.studyMaterial.findFirst.mockResolvedValue({
         id: 1,
         group: { institutionId: 1 },
         groupId: 5,
@@ -473,7 +676,7 @@ describe('MaterialsService (unit)', () => {
 
   describe('getStudyFile', () => {
     it('retorna contenido del archivo', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue({
+      prisma.studyMaterial.findFirst.mockResolvedValue({
         id: 1,
         group: { institutionId: 1 },
         groupId: 5,
@@ -488,7 +691,7 @@ describe('MaterialsService (unit)', () => {
     });
 
     it('lanza si material no tiene filePath', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue({
+      prisma.studyMaterial.findFirst.mockResolvedValue({
         id: 1,
         group: { institutionId: 1 },
         groupId: 5,
@@ -504,7 +707,7 @@ describe('MaterialsService (unit)', () => {
 
   describe('incrementStudyViews', () => {
     it('incrementa views', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue({
+      prisma.studyMaterial.findFirst.mockResolvedValue({
         id: 1,
         group: { institutionId: 1 },
         groupId: 5,
@@ -524,7 +727,7 @@ describe('MaterialsService (unit)', () => {
 
   describe('incrementStudyDownloads', () => {
     it('incrementa downloads', async () => {
-      prisma.studyMaterial.findUnique.mockResolvedValue({
+      prisma.studyMaterial.findFirst.mockResolvedValue({
         id: 1,
         group: { institutionId: 1 },
         groupId: 5,
@@ -577,7 +780,7 @@ describe('MaterialsService (unit)', () => {
         id: 1,
         title: 'Temario Mat',
       });
-      prisma.academicPeriod.findFirst.mockResolvedValue(null);
+      prisma.academicPeriod.findMany.mockResolvedValue([]);
 
       const result = await service.createSyllabus(profesor, {
         groupId: 5,

@@ -227,6 +227,47 @@ describe('PerformanceService (unit)', () => {
   // ─── recomputeGroupPerformance (indirectamente vía getByGroup) ─────
 
   describe('recomputeGroupPerformance', () => {
+    const publicationWhere = {
+      groupId: 10,
+      group: { institutionId: 100, grade: { institutionId: 100 } },
+      subject: { institutionId: 100, deletedAt: null },
+      teacher: { institutionId: 100 },
+    };
+
+    it.each(['material', 'syllabus', 'recovery'] as const)(
+      'scopes %s league counts to coherent institutional history',
+      async (kind) => {
+        prisma.group.findFirst.mockResolvedValue({ id: 10 });
+        setupRecompute();
+        const result = await service.getByGroup(secretariaActor, 10);
+        expect(result.derivedSignals).toEqual({
+          recoveryCompletionRate: null,
+          resourcesPerSubject: 0,
+          activeSyllabusRate: 0,
+        });
+        if (kind === 'material') {
+          expect(prisma.studyMaterial.count).toHaveBeenCalledWith({
+            where: { ...publicationWhere, deletedAt: null },
+          });
+        } else if (kind === 'syllabus') {
+          expect(prisma.syllabus.count).toHaveBeenCalledWith({
+            where: { ...publicationWhere, status: 'ACTIVO' },
+          });
+        } else {
+          expect(prisma.recoveryRequest.groupBy).toHaveBeenCalledWith({
+            by: ['status'],
+            where: {
+              ...publicationWhere,
+              subject: { institutionId: 100 },
+              student: { institutionId: 100 },
+              deletedAt: null,
+            },
+            _count: { _all: true },
+          });
+        }
+      },
+    );
+
     it.each([
       {
         max: 10,

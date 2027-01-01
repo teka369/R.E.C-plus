@@ -35,7 +35,11 @@ import {
   currentGroupRecipients,
 } from '../common/current-enrollment';
 import { readTeacherCurriculum } from '../common/teacher-curriculum';
-import { lockAcademicStaff } from '../common/academic-offering-write';
+import { publicationTenantScope } from '../common/publication-tenant-scope';
+import {
+  lockAcademicStaff,
+  uniqueActivePeriod,
+} from '../common/academic-offering-write';
 import { TenantScopedService } from '../common/tenant-scoped.service';
 import { FirebaseAdminService } from '../services/firebase-admin.service';
 import { validateMimeByMagic } from '../common/utils/mime-validator';
@@ -334,11 +338,7 @@ export class MaterialsService extends TenantScopedService {
     };
     return this.prisma.$transaction(
       async (tx) => {
-        const coherent = {
-          group: { institutionId: school, grade: { institutionId: school } },
-          subject: { institutionId: school, deletedAt: null },
-          teacher: { institutionId: school },
-        };
+        const coherent = publicationTenantScope(school);
         let study: Prisma.StudyMaterialWhereInput;
         let syllabus: Prisma.SyllabusWhereInput;
         let studentGroup: Awaited<
@@ -522,58 +522,82 @@ export class MaterialsService extends TenantScopedService {
     );
   }
 
+  /** Resolve optional publication provenance under the academic staff lock.
+   * Missing period/offering remains supported for legacy workflows; ambiguity
+   * and read failures must never be converted into an unlinked publication. */
+  private async publicationProvenance(
+    tx: Prisma.TransactionClient,
+    school: number,
+    groupId: number,
+    subjectId: number,
+  ) {
+    const periods = await tx.academicPeriod.findMany({
+      where: { estado: AcademicPeriodStatus.ACTIVE, institutionId: school },
+      orderBy: { id: 'asc' },
+      take: 2,
+      select: { id: true },
+    });
+    const period = uniqueActivePeriod(periods);
+    const offering = period
+      ? await tx.academicOffering.findUnique({
+          where: {
+            groupId_subjectId_academicPeriodId: {
+              groupId,
+              subjectId,
+              academicPeriodId: period.id,
+            },
+            isActive: true,
+            deletedAt: null,
+          },
+          select: { id: true },
+        })
+      : null;
+    return {
+      academicPeriodId: period?.id ?? null,
+      academicOfferingId: offering?.id ?? null,
+    };
+  }
+
   async createStudyMaterial(actor: Actor, dto: CreateStudyMaterialDto) {
     if (actor.role !== UserRole.PROFESOR)
       throw new ForbiddenException('Solo profesores');
-    await this.ensureTeacherAssignment(actor, dto.groupId, dto.subjectId);
-    let result = await this.prisma.studyMaterial.create({
-      data: {
-        subjectId: dto.subjectId,
-        groupId: dto.groupId,
-        teacherId: actor.userId,
-        title: dto.title,
-        description: dto.description,
-        type: dto.type,
-        resourceUrl: dto.resourceUrl,
-        imageUrl: dto.imageUrl,
-        filePath: this.acceptedStudyFilePath(
+    const result = await this.prisma.$transaction(
+      async (tx) => {
+        const { school } = await lockAcademicStaff(tx, actor);
+        await this.ensureTeacherAssignment(
           actor,
-          dto.filePath,
-          dto.uploadToken,
-        ),
-        visibility: dto.visibility,
-      },
-    });
-
-    // Enlace a AcademicOffering (best-effort)
-    try {
-      const activePeriod = await this.prisma.academicPeriod.findFirst({
-        where: {
-          estado: AcademicPeriodStatus.ACTIVE,
-          institutionId: this.getActorInstitutionId(actor),
-        },
-        orderBy: { createdAt: 'desc' },
-      });
-      if (activePeriod) {
-        const offering = await this.prisma.academicOffering.findUnique({
-          where: {
-            groupId_subjectId_academicPeriodId: {
-              groupId: dto.groupId,
-              subjectId: dto.subjectId,
-              academicPeriodId: activePeriod.id,
-            },
+          dto.groupId,
+          dto.subjectId,
+          tx,
+        );
+        const { academicOfferingId } = await this.publicationProvenance(
+          tx,
+          school,
+          dto.groupId,
+          dto.subjectId,
+        );
+        return tx.studyMaterial.create({
+          data: {
+            subjectId: dto.subjectId,
+            groupId: dto.groupId,
+            teacherId: actor.userId,
+            academicOfferingId,
+            title: dto.title,
+            description: dto.description,
+            type: dto.type,
+            resourceUrl: dto.resourceUrl,
+            imageUrl: dto.imageUrl,
+            filePath: this.acceptedStudyFilePath(
+              actor,
+              dto.filePath,
+              dto.uploadToken,
+            ),
+            visibility: dto.visibility,
           },
         });
-        if (offering) {
-          result = await this.prisma.studyMaterial.update({
-            where: { id: result.id },
-            data: { academicOfferingId: offering.id },
-          });
-        }
-      }
-    } catch {
-      // No critico
-    }
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
 
     await this.notifyGroup(
       dto.groupId,
@@ -701,10 +725,10 @@ export class MaterialsService extends TenantScopedService {
         'Solo profesores pueden consultar sus publicaciones',
       );
     }
-    const school = { institutionId: this.getActorInstitutionId(actor) };
+    const school = this.getActorInstitutionId(actor);
     const where: Prisma.StudyMaterialWhereInput = {
-      group: school,
-      subject: school,
+      ...publicationTenantScope(school),
+      deletedAt: null,
       ...(query.mine === 'true' ? { teacherId: actor.userId } : {}),
       ...(query.type ? { type: query.type } : {}),
       ...(query.visibility ? { visibility: query.visibility } : {}),
@@ -764,13 +788,23 @@ export class MaterialsService extends TenantScopedService {
 
   async getStudyMaterial(actor: Actor, id: number) {
     const school = this.getActorInstitutionId(actor);
-    const material = await this.prisma.studyMaterial.findUnique({
-      where: { id },
+    const material = await this.prisma.studyMaterial.findFirst({
+      where: {
+        id,
+        ...publicationTenantScope(school),
+        deletedAt: null,
+      },
       include: { group: true },
     });
-    if (!material) throw new NotFoundException('Material no encontrado');
-    if (material.group.institutionId !== school) {
-      throw new ForbiddenException('No autorizado');
+    if (!material) {
+      // Keep existing 403 vs 404 semantics without fetching unscoped
+      // titles, URLs, file pointers or associated objects.
+      const existing = await this.prisma.studyMaterial.findUnique({
+        where: { id },
+        select: { id: true },
+      });
+      if (existing) throw new ForbiddenException('No autorizado');
+      throw new NotFoundException('Material no encontrado');
     }
 
     if (actor.role === UserRole.SECRETARIA) {
@@ -871,46 +905,40 @@ export class MaterialsService extends TenantScopedService {
   async createSyllabus(actor: Actor, dto: CreateSyllabusDto) {
     if (actor.role !== UserRole.PROFESOR)
       throw new ForbiddenException('Solo profesores');
-    const created = await this.prisma.$transaction(async (tx) => {
-      const { school } = await lockAcademicStaff(tx, actor);
-      // An institutional director alone does not grant the right to publish a subject.
-      await this.ensureTeacherAssignment(actor, dto.groupId, dto.subjectId, tx);
-      const activePeriod = await tx.academicPeriod.findFirst({
-        where: { estado: AcademicPeriodStatus.ACTIVE, institutionId: school },
-        orderBy: { id: 'desc' },
-        select: { id: true },
-      });
-      const offering = activePeriod
-        ? await tx.academicOffering.findUnique({
-            where: {
-              groupId_subjectId_academicPeriodId: {
-                groupId: dto.groupId,
-                subjectId: dto.subjectId,
-                academicPeriodId: activePeriod.id,
-              },
-              isActive: true,
-              deletedAt: null,
-            },
-            select: { id: true },
-          })
-        : null;
-      // Save both provenance links in the same write; lack of an offering is
-      // not a reason to invent a period or silently backfill historical content.
-      return tx.syllabus.create({
-        data: {
-          subjectId: dto.subjectId,
-          groupId: dto.groupId,
-          teacherId: actor.userId,
-          title: dto.title,
-          status: dto.status ?? SyllabusStatus.BORRADOR,
-          duration: dto.duration,
-          content: dto.content,
-          academicPeriodId: activePeriod?.id ?? null,
-          academicOfferingId: offering?.id ?? null,
-        },
-        include: syllabusPeriodInclude,
-      });
-    });
+    const created = await this.prisma.$transaction(
+      async (tx) => {
+        const { school } = await lockAcademicStaff(tx, actor);
+        // An institutional director alone does not grant the right to publish a subject.
+        await this.ensureTeacherAssignment(
+          actor,
+          dto.groupId,
+          dto.subjectId,
+          tx,
+        );
+        const provenance = await this.publicationProvenance(
+          tx,
+          school,
+          dto.groupId,
+          dto.subjectId,
+        );
+        // Save both provenance links in the same write; lack of an offering is
+        // not a reason to invent a period or silently backfill historical content.
+        return tx.syllabus.create({
+          data: {
+            subjectId: dto.subjectId,
+            groupId: dto.groupId,
+            teacherId: actor.userId,
+            title: dto.title,
+            status: dto.status ?? SyllabusStatus.BORRADOR,
+            duration: dto.duration,
+            content: dto.content,
+            ...provenance,
+          },
+          include: syllabusPeriodInclude,
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
     if (created.status === SyllabusStatus.ACTIVO) {
       await this.notifyGroup(
         created.groupId,

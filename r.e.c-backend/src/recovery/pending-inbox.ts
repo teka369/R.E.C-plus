@@ -1,4 +1,5 @@
 import { Prisma, RecoveryRequestStatus } from '@prisma/client';
+import { uniqueActivePeriod } from '../common/academic-offering-write';
 import {
   buildPaginatedResult,
   paginateParams,
@@ -89,11 +90,14 @@ export async function readPendingInbox(
   school: number,
   query: PendingInboxQuery,
 ) {
-  const period = await tx.academicPeriod.findFirst({
+  const periods = await tx.academicPeriod.findMany({
     where: { institutionId: school, estado: 'ACTIVE' },
-    orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    orderBy: { id: 'asc' },
+    take: 2,
     select: { id: true, nombre: true, fechaInicio: true, fechaFin: true },
   });
+  // Dates and current assignment must refer to the same unique period.
+  const period = uniqueActivePeriod(periods) ?? null;
   const scope = Prisma.sql`
     ${schoolScope(school)}
     ${query.type ? Prisma.sql`AND r.type = ${query.type}::"RecoveryRequestType"` : Prisma.empty}

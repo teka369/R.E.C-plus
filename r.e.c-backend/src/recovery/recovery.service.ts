@@ -1229,11 +1229,11 @@ export class RecoveryService extends TenantScopedService {
     // Consistent snapshot across historical totals, window and current queue.
     return this.prisma.$transaction(
       async (tx) => {
+        const window = await activeRecoveryWindow(tx, school);
         const history = await this.summarizeRequests(
           { ...recoveryRequestTenantWhere(school), ...own },
           tx,
         );
-        const window = await activeRecoveryWindow(tx, school);
         const current = window
           ? await currentRecoveryPendingPreview(tx, school, actor, window.id)
           : { currentPending: 0, pendingPreview: [] };
