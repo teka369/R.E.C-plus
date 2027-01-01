@@ -1,4 +1,4 @@
-import type { AcademicEvaluationGrade, StudentAcademicRecord } from "./performanceApi";
+import type { AcademicEvaluationGrade, GroupStudentEntry, StudentAcademicRecord } from "./performanceApi";
 import { computeCompetencyFinal } from "./competencyConfig";
 
 export type Grade = { grade: number | null; weight: number | null };
@@ -84,6 +84,35 @@ export function displayAverage(
   }
   if (filter === "all") return record.promedioMateria ?? gradeSummary(selected).average;
   return gradeSummary(selected).average;
+}
+
+/** One displayed score per student, regardless of how many subjects have
+ * grades. Missing grades do not enter the average; a real zero does. */
+export function averageAcademicRecords(
+  records: StudentAcademicRecord[], filter: string, policy?: AcademicDisplayPolicy | null,
+) {
+  return computeAverage(records.map(record => displayAverage(record, filter, undefined, policy)));
+}
+
+/** The director's authorized API scope may exceed their teaching assignments.
+ * Every KPI in the editor uses the same visible subjects for every cut. */
+export function summarizeTeachingGroup(
+  students: GroupStudentEntry[], visibleSubjectIds: ReadonlySet<number>,
+  filter: string, passingThreshold: number, policy?: AcademicDisplayPolicy | null,
+) {
+  const averages = students.map(({ records }) =>
+    averageAcademicRecords(records.filter(record => visibleSubjectIds.has(record.subjectId)), filter, policy),
+  ).filter((average): average is number => average != null);
+  const total = students.length;
+  const aprobados = averages.filter(average => average >= passingThreshold).length;
+  const coverage = averages.length;
+  return {
+    total, aprobados, coverage,
+    promedio: computeAverage(averages),
+    pctAprobados: total ? Math.round(100 * aprobados / total) : 0,
+    pctCobertura: total ? Math.round(100 * coverage / total) : 0,
+    enRiesgo: averages.filter(average => average < passingThreshold).length,
+  };
 }
 
 export function gradeLabel(value: number | null, minimum: number) {

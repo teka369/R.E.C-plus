@@ -32,11 +32,11 @@ function evaluationIdFromEval(ev: unknown): number | undefined {
   return undefined;
 }
 
-const parseGrade = (s: string): number | null => {
+const parseGrade = (s: string, max = Number.POSITIVE_INFINITY): number | null => {
     const t=s.trim();
     if(t==="")return null;
     const n=Number(t);
-    return Number.isFinite(n)&&n>=0&&n<=5?n:null;
+    return Number.isFinite(n)&&n>=0&&n<=max?n:null;
   };
 
 export interface CompetencyGradeViewProps {
@@ -46,6 +46,7 @@ export interface CompetencyGradeViewProps {
   subjectName: string;
   students: Array<{ id: number; name: string }>;
   competencyWeights: Record<string, number>;
+  gradeInputMax: number;
   termSlotFilter: string;
   existingEvaluations: Array<{
     id: number;
@@ -77,6 +78,7 @@ export default function CompetencyGradeView({
   subjectName,
   students,
   competencyWeights,
+  gradeInputMax,
   termSlotFilter,
   existingEvaluations,
   initialGradesByStudent,
@@ -159,8 +161,8 @@ export default function CompetencyGradeView({
       return dirtyRef.current.has(key)?[{ev,key,raw:draftRef.current[key]??""}]:[];
     });
     if(!cells.length) return;
-    if(cells.some(cell=>cell.raw.trim()!==""&&parseGrade(cell.raw)==null)){
-      setEvaluationError("Ingresa una nota válida entre 0 y 5.");
+    if(cells.some(cell=>cell.raw.trim()!==""&&parseGrade(cell.raw,gradeInputMax)==null)){
+      setEvaluationError(`Ingresa una nota válida entre 0 y ${gradeInputMax}.`);
       setRowStatus(s=>({...s,[studentId]:"error"}));
       return;
     }
@@ -170,7 +172,7 @@ export default function CompetencyGradeView({
     const payload:UpsertStudentAcademicInput={
       expectedOfferingId:offeringId,
       evaluations:cells.map(({ev,raw})=>({
-        evaluationId:ev.id,title:ev.titulo,updateMetadata:false,grade:parseGrade(raw),
+        evaluationId:ev.id,title:ev.titulo,updateMetadata:false,grade:parseGrade(raw,gradeInputMax),
       })),
     };
     try {
@@ -637,7 +639,7 @@ export default function CompetencyGradeView({
                             <input
                               type="number"
                               min={0}
-                              max={5}
+                              max={gradeInputMax}
                               step={0.1}
                               value={getCell(s.id, ev.id)}
                               onChange={(e) => setCell(s.id, ev.id, e.target.value)}
@@ -681,7 +683,7 @@ export default function CompetencyGradeView({
           </table>
         </div>
         <p className="text-xs text-rec-text-muted mt-2">
-          Escala 0–5. Solo se guardan las celdas que modificas al salir de ellas.
+          Captura de 0–{gradeInputMax}. Solo se guardan las celdas que modificas al salir de ellas.
         </p>
       </div>
     </div>

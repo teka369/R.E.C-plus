@@ -49,6 +49,7 @@ import {
   lockAcademicAssignmentManager,
   lockAcademicGroupAccess,
   lockActiveAcademicOffering,
+  lockUniqueActiveAcademicPeriod,
 } from '../common/academic-offering-write';
 
 import {
@@ -2166,12 +2167,16 @@ export class AcademicService extends TenantScopedService {
           offering.groupId,
           offering.subjectId,
         );
-        const current = await lockActiveAcademicOffering(
+        const period = await lockUniqueActiveAcademicPeriod(
           tx,
           school,
+          offering.academicPeriodId,
+        );
+        const current = await lockActiveAcademicOffering(
+          tx,
+          period,
           offering.groupId,
           offering.subjectId,
-          offering.academicPeriodId,
         );
         if (current.id !== offeringId)
           throw new ConflictException('La oferta cambió.');

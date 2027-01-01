@@ -135,8 +135,10 @@ export async function lockAcademicGroupAccess(
   const [group] = await tx.$queryRaw<
     { id: number; directorId: number | null }[]
   >`
-    SELECT id, "directorId" FROM "Group"
-    WHERE id = ${groupId} AND "institutionId" = ${school} FOR SHARE`;
+    SELECT g.id, g."directorId" FROM "Group" g
+    WHERE g.id = ${groupId} AND g."institutionId" = ${school}
+      AND EXISTS (SELECT 1 FROM "Grade" gr WHERE gr.id = g."gradeId"
+        AND gr."institutionId" = ${school}) FOR SHARE OF g`;
   if (!group) throw new ForbiddenException('No autorizado para este grupo');
   if (actor.role === UserRole.PROFESOR && group.directorId !== actor.userId) {
     // TeacherAssignment is the current group/subject authorization source.
@@ -151,20 +153,54 @@ export async function lockAcademicGroupAccess(
   }
 }
 
-export async function lockActiveAcademicOffering(
+/** A tenant must not have two live periods: never use a first-row fallback
+ * for either a read snapshot or a write with a school lock. */
+export function uniqueActivePeriod<T>(periods: T[]): T | undefined {
+  if (periods.length > 1)
+    throw new ConflictException(
+      'Hay más de un período académico activo. Contacta a Secretaría.',
+    );
+  return periods[0];
+}
+
+const lockedActivePeriod = Symbol('lockedActivePeriod');
+type LockedActivePeriod = {
+  id: number;
+  school: number;
+  [lockedActivePeriod]: true;
+};
+
+/** Called after the existing shared school lock and group authorization.
+ * Activation/closure uses the exclusive school lock. Lock the unique active
+ * period before selecting enrollment, and reject inconsistent imported state
+ * even if a client explicitly names one of several active periods. */
+export async function lockUniqueActiveAcademicPeriod(
   tx: Prisma.TransactionClient,
   school: number,
-  groupId: number,
-  subjectId: number,
-  periodId: number,
-) {
-  const [period] = await tx.$queryRaw<{ id: number }[]>`
-    SELECT id FROM "AcademicPeriod" WHERE id = ${periodId}
-      AND "institutionId" = ${school} AND estado = 'ACTIVE' FOR SHARE`;
+  expectedPeriodId?: number | null,
+): Promise<LockedActivePeriod> {
+  const periods = await tx.$queryRaw<{ id: number }[]>`
+    SELECT id FROM "AcademicPeriod" WHERE "institutionId" = ${school}
+      AND estado = 'ACTIVE' ORDER BY id LIMIT 2 FOR SHARE`;
+  const period = uniqueActivePeriod(periods);
   if (!period)
     throw new ConflictException(
       'El período no está activo. Actualiza la gestión académica.',
     );
+  if (expectedPeriodId != null && expectedPeriodId !== period.id)
+    throw new ConflictException(
+      'El período cambió. Actualiza la gestión académica antes de guardar.',
+    );
+  return { id: period.id, school, [lockedActivePeriod]: true };
+}
+
+export async function lockActiveAcademicOffering(
+  tx: Prisma.TransactionClient,
+  period: LockedActivePeriod,
+  groupId: number,
+  subjectId: number,
+) {
+  const { school, id: periodId } = period;
   const groupSubject = await tx.$queryRaw<{ id: number }[]>`
     SELECT gs.id FROM "GroupSubject" gs JOIN "Subject" s ON s.id = gs."subjectId"
       WHERE gs."groupId" = ${groupId} AND gs."subjectId" = ${subjectId}

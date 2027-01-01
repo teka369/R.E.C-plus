@@ -17,6 +17,8 @@ import {
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 
+export const MAX_ACADEMIC_INPUT_GRADE = 5;
+
 export type GradeEntryJson = { label: string; value: number };
 
 export class UpsertStudentAcademicEvaluationDto {
@@ -60,7 +62,7 @@ export class UpsertStudentAcademicEvaluationDto {
   @IsOptional()
   @IsNumber()
   @Min(0)
-  @Max(5)
+  @Max(MAX_ACADEMIC_INPUT_GRADE)
   grade?: number | null;
 }
 
@@ -79,31 +81,31 @@ export class UpsertStudentAcademicDto {
   @IsOptional()
   @IsNumber()
   @Min(0)
-  @Max(5)
+  @Max(MAX_ACADEMIC_INPUT_GRADE)
   parcial1?: number;
 
   @IsOptional()
   @IsNumber()
   @Min(0)
-  @Max(5)
+  @Max(MAX_ACADEMIC_INPUT_GRADE)
   parcial2?: number;
 
   @IsOptional()
   @IsNumber()
   @Min(0)
-  @Max(5)
+  @Max(MAX_ACADEMIC_INPUT_GRADE)
   parcial3?: number;
 
   @IsOptional()
   @IsNumber()
   @Min(0)
-  @Max(5)
+  @Max(MAX_ACADEMIC_INPUT_GRADE)
   parcial4?: number;
 
   @IsOptional()
   @IsNumber()
   @Min(0)
-  @Max(5)
+  @Max(MAX_ACADEMIC_INPUT_GRADE)
   notaFinal?: number;
 
   @IsOptional()
@@ -139,6 +141,6 @@ export class UpsertStudentAcademicDto {
   @IsOptional()
   @IsNumber()
   @Min(0)
-  @Max(5)
+  @Max(MAX_ACADEMIC_INPUT_GRADE)
   finalOverride?: number | null;
 }

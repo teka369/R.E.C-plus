@@ -16,6 +16,7 @@ import { hasTeacherCurriculum } from '../common/teacher-curriculum';
 import { UserRole } from '../users/dto/user-role.enum';
 import { UpsertGradePerformanceDto } from './dto/performance.dto';
 import {
+  MAX_ACADEMIC_INPUT_GRADE,
   UpsertStudentAcademicDto,
   UpsertStudentAcademicEvaluationDto,
 } from './dto/student-academic.dto';
@@ -95,6 +96,35 @@ function isRegisteredProgress(value: number | null): value is number {
   );
 }
 
+// Academic overviews expose only these projected fields. Keep unrelated
+// columns and full catalog models out of large roster queries.
+const academicOverviewPeriodSelect = {
+  id: true,
+  nombre: true,
+  codigo: true,
+  tipo: true,
+  estado: true,
+  fechaInicio: true,
+  fechaFin: true,
+  fechaCierre: true,
+} satisfies Prisma.AcademicPeriodSelect;
+
+const academicOverviewRecordSelect = {
+  publicId: true,
+  studentId: true,
+  subjectId: true,
+  academicOfferingId: true,
+  notaFinal: true,
+  progresoMateria: true,
+  inasistenciasJustificadas: true,
+  inasistenciasInjustificadas: true,
+  observaciones: true,
+  updatedAt: true,
+  finalSource: true,
+  finalOverride: true,
+  subject: { select: { id: true, nombre: true } },
+} satisfies Prisma.StudentAcademicRecordSelect;
+
 type GradingCalculationInput = {
   nota: number;
   porcentaje: number | null;
@@ -128,6 +158,8 @@ import {
   lockAcademicStaff,
   lockAcademicGroupAccess,
   lockActiveAcademicOffering,
+  lockUniqueActiveAcademicPeriod,
+  uniqueActivePeriod,
 } from '../common/academic-offering-write';
 
 @Injectable()
@@ -313,6 +345,49 @@ export class PerformanceService extends TenantScopedService {
     return Math.min(max, Math.max(min, value));
   }
 
+  private assertValidGradeScale(policy: {
+    gradeScaleMax: number;
+    passingThreshold: number;
+  }) {
+    if (
+      !Number.isFinite(policy.gradeScaleMax) ||
+      policy.gradeScaleMax <= 0 ||
+      !Number.isFinite(policy.passingThreshold) ||
+      policy.passingThreshold < 0 ||
+      policy.passingThreshold > policy.gradeScaleMax
+    ) {
+      throw new ConflictException(
+        'La política de calificación institucional no es válida. Contacta a Secretaría.',
+      );
+    }
+  }
+
+  private isGradeInScale(value: number, max: number) {
+    return Number.isFinite(value) && value >= 0 && value <= max;
+  }
+
+  private validateAcademicGradeInput(
+    dto: UpsertStudentAcademicDto,
+    gradeScaleMax: number,
+  ) {
+    // Keep the established 0–5 entry contract (including mobile clients);
+    // a school with a smaller valid scale must have the stricter limit.
+    const max = Math.min(MAX_ACADEMIC_INPUT_GRADE, gradeScaleMax);
+    const submitted = Array.isArray(dto.evaluations)
+      ? dto.evaluations.map((entry) => entry.grade)
+      : [dto.parcial1, dto.parcial2, dto.parcial3, dto.parcial4];
+    if (
+      [...submitted, dto.finalOverride].some(
+        (value) => value != null && !this.isGradeInScale(value, max),
+      )
+    ) {
+      throw new BadRequestException(
+        `Las notas deben estar entre 0 y ${max} según la escala institucional y el límite de captura.`,
+      );
+    }
+    // Legacy notaFinal is intentionally not a grade write; finalOverride is.
+  }
+
   private async leagueGradingPolicy(
     db: Prisma.TransactionClient,
     institutionId: number,
@@ -331,17 +406,7 @@ export class PerformanceService extends TenantScopedService {
       gradingMode: GradingMode.SIMPLE,
       competencyWeights: DEFAULT_COMPETENCY_WEIGHTS,
     };
-    if (
-      !Number.isFinite(policy.gradeScaleMax) ||
-      policy.gradeScaleMax <= 0 ||
-      !Number.isFinite(policy.passingThreshold) ||
-      policy.passingThreshold < 0 ||
-      policy.passingThreshold > policy.gradeScaleMax
-    ) {
-      throw new ConflictException(
-        'La política de calificación institucional no es válida. Contacta a Secretaría.',
-      );
-    }
+    this.assertValidGradeScale(policy);
     return {
       gradeScaleMax: policy.gradeScaleMax,
       passingThreshold: policy.passingThreshold,
@@ -496,10 +561,14 @@ export class PerformanceService extends TenantScopedService {
     db: Prisma.TransactionClient,
     school: number,
   ) {
-    const period = await db.academicPeriod.findFirst({
-      where: { estado: 'ACTIVE', institutionId: school },
-      select: { id: true },
-    });
+    const period = uniqueActivePeriod(
+      await db.academicPeriod.findMany({
+        where: { estado: 'ACTIVE', institutionId: school },
+        orderBy: { id: 'asc' },
+        take: 2,
+        select: { id: true },
+      }),
+    );
     if (!period)
       throw new NotFoundException(
         'No hay período académico activo. Contacta a Secretaría.',
@@ -1095,6 +1164,7 @@ export class PerformanceService extends TenantScopedService {
       competencyWeights: DEFAULT_COMPETENCY_WEIGHTS,
     };
 
+    this.assertValidGradeScale(policy);
     const competencyWeightsRecord = usableCompetencyWeights(
       policy.competencyWeights,
       policy.gradingMode,
@@ -1106,11 +1176,12 @@ export class PerformanceService extends TenantScopedService {
   private async ensureCanViewStudentAcademic(
     actor: Actor,
     studentId: number,
+    db: Prisma.TransactionClient,
   ): Promise<
     { groupId: number; subjectIds: number[] | undefined } | undefined
   > {
     if (actor.role === UserRole.SECRETARIA) {
-      const belongs = await this.prisma.user.findFirst({
+      const belongs = await db.user.findFirst({
         where: {
           id: studentId,
           ...this.scopeToInstitution(actor),
@@ -1131,7 +1202,7 @@ export class PerformanceService extends TenantScopedService {
       throw new ForbiddenException(
         'No autorizado para consultar notas de estudiantes',
       );
-    const assignment = await this.prisma.studentGroup.findFirst({
+    const assignment = await db.studentGroup.findFirst({
       where: {
         studentId,
         ...currentEnrollment(this.getActorInstitutionId(actor)),
@@ -1142,11 +1213,7 @@ export class PerformanceService extends TenantScopedService {
       throw new NotFoundException('Estudiante sin grupo asignado');
     return {
       groupId: assignment.groupId,
-      subjectIds: await academicSubjectScope(
-        this.prisma,
-        actor,
-        assignment.groupId,
-      ),
+      subjectIds: await academicSubjectScope(db, actor, assignment.groupId),
     };
   }
 
@@ -1258,14 +1325,42 @@ export class PerformanceService extends TenantScopedService {
     return rows;
   }
 
+  private async readActiveOverviewPeriod(
+    db: Prisma.TransactionClient,
+    institutionId: number,
+  ) {
+    const periods = await db.academicPeriod.findMany({
+      where: { estado: 'ACTIVE', institutionId },
+      orderBy: { id: 'asc' },
+      take: 2,
+      select: academicOverviewPeriodSelect,
+    });
+    return uniqueActivePeriod(periods) ?? null;
+  }
+
+  /** A report must not pair a pre-commit final, new evaluation grades,
+   * or a different active period. The same read snapshot includes scope. */
   async getStudentAcademic(actor: Actor, studentId: number, version = 1) {
+    return this.prisma.$transaction(
+      (tx) => this.readStudentAcademic(tx, actor, studentId, version),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+
+  private async readStudentAcademic(
+    db: Prisma.TransactionClient,
+    actor: Actor,
+    studentId: number,
+    version: number,
+  ) {
     const teacherScope = await this.ensureCanViewStudentAcademic(
       actor,
       studentId,
+      db,
     );
 
-    const student = await this.prisma.user.findUnique({
-      where: { id: studentId },
+    const student = await db.user.findUnique({
+      where: { id: studentId, deletedAt: null, role: UserRole.ESTUDIANTE },
       select: {
         id: true,
         nombres: true,
@@ -1286,31 +1381,28 @@ export class PerformanceService extends TenantScopedService {
     if (!student.institutionId)
       throw new NotFoundException('Estudiante sin institución');
     const institutionIdStudent = student.institutionId;
-    const periodSelect = {
-      id: true,
-      nombre: true,
-      codigo: true,
-      tipo: true,
-      estado: true,
-      fechaInicio: true,
-      fechaFin: true,
-      fechaCierre: true,
-    } as const;
-    const activePeriod = await this.prisma.academicPeriod.findFirst({
-      where: { estado: 'ACTIVE', institutionId: institutionIdStudent },
-      select: periodSelect,
-    });
-    const studentGroup = await this.prisma.studentGroup.findFirst({
+    const activePeriod = await this.readActiveOverviewPeriod(
+      db,
+      institutionIdStudent,
+    );
+    const studentGroup = await db.studentGroup.findFirst({
       where: {
         studentId,
         ...(activePeriod
           ? {
               ...currentEnrollment(institutionIdStudent),
               academicPeriodId: activePeriod.id,
+              group: {
+                institutionId: institutionIdStudent,
+                grade: { institutionId: institutionIdStudent },
+              },
             }
           : {
               deletedAt: null,
-              group: { institutionId: institutionIdStudent },
+              group: {
+                institutionId: institutionIdStudent,
+                grade: { institutionId: institutionIdStudent },
+              },
               student: {
                 institutionId: institutionIdStudent,
                 role: 'ESTUDIANTE',
@@ -1322,7 +1414,18 @@ export class PerformanceService extends TenantScopedService {
               },
             }),
       },
-      include: { group: { include: { grade: true } } },
+      select: {
+        id: true,
+        groupId: true,
+        academicPeriodId: true,
+        group: {
+          select: {
+            id: true,
+            nombre: true,
+            grade: { select: { id: true, nombre: true } },
+          },
+        },
+      },
       orderBy: [{ academicPeriod: { fechaFin: 'desc' } }, { id: 'desc' }],
     });
     if (!studentGroup)
@@ -1334,13 +1437,13 @@ export class PerformanceService extends TenantScopedService {
     const activeAcademicPeriodV2 =
       version === 2
         ? (activePeriod ??
-          (await this.prisma.academicPeriod.findFirst({
+          (await db.academicPeriod.findFirst({
             where: {
               id: studentGroup.academicPeriodId,
               institutionId: institutionIdStudent,
               estado: 'CLOSED',
             },
-            select: periodSelect,
+            select: academicOverviewPeriodSelect,
           })))
         : null;
 
@@ -1348,10 +1451,11 @@ export class PerformanceService extends TenantScopedService {
       version === 2
         ? await this.getInstitutionGradingPolicyWithWeights(
             institutionIdStudent,
+            db,
           )
         : null;
 
-    const records = await this.prisma.studentAcademicRecord.findMany({
+    const records = await db.studentAcademicRecord.findMany({
       where: {
         studentId,
         groupId: studentGroup.groupId,
@@ -1369,9 +1473,7 @@ export class PerformanceService extends TenantScopedService {
           },
         ],
       },
-      include: {
-        subject: true,
-      },
+      select: academicOverviewRecordSelect,
       orderBy: { subject: { nombre: 'asc' } },
     });
 
@@ -1386,14 +1488,17 @@ export class PerformanceService extends TenantScopedService {
     );
     const studentEvalGrades =
       recordOfferingIds.length > 0
-        ? await this.prisma.evaluationGrade.findMany({
+        ? await db.evaluationGrade.findMany({
             where: {
               studentGroupId: studentSgId,
               academicEvaluation: {
                 academicOfferingId: { in: recordOfferingIds },
               },
             },
-            include: {
+            select: {
+              nota: true,
+              updatedAt: true,
+              updatedByTeacherId: true,
               academicEvaluation: {
                 select: {
                   id: true,
@@ -1508,25 +1613,12 @@ export class PerformanceService extends TenantScopedService {
 
     let termSlotsAvailableV2: number[] | undefined;
     if (version === 2) {
-      const offeringIdsInActivePeriod =
-        activeAcademicPeriodV2 != null
-          ? await this.prisma.academicOffering.findMany({
-              where: {
-                id: { in: recordOfferingIds },
-                academicPeriodId: activeAcademicPeriodV2.id,
-              },
-              select: { id: true },
-            })
-          : [];
-      const allowedOfferingIds = new Set(
-        offeringIdsInActivePeriod.map((o) => o.id),
-      );
+      // Records were already constrained to this exact enrollment period.
+      // The second offering lookup was redundant.
       const slots = new Set<number>();
       studentEvalGrades.forEach((g) => {
-        const oid = g.academicEvaluation.academicOfferingId;
-        if (!allowedOfferingIds.has(oid)) return;
         const slot = g.academicEvaluation.termSlot;
-        if (typeof slot === 'number') slots.add(slot);
+        if (typeof slot === 'number' && slot >= 1 && slot <= 4) slots.add(slot);
       });
       const derived = Array.from(slots).sort((a, b) => a - b);
       termSlotsAvailableV2 = derived.length > 0 ? derived : [1, 2, 3, 4];
@@ -1568,25 +1660,37 @@ export class PerformanceService extends TenantScopedService {
   }
 
   async getGroupAcademicOverview(actor: Actor, groupId: number, version = 1) {
-    const subjectScope = await academicSubjectScope(
-      this.prisma,
-      actor,
-      groupId,
+    return this.prisma.$transaction(
+      (tx) => this.readGroupAcademicOverview(tx, actor, groupId, version),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
+  }
 
-    const group = await this.prisma.group.findUnique({
+  private async readGroupAcademicOverview(
+    db: Prisma.TransactionClient,
+    actor: Actor,
+    groupId: number,
+    version: number,
+  ) {
+    const subjectScope = await academicSubjectScope(db, actor, groupId);
+
+    const group = await db.group.findUnique({
       where: { id: groupId },
-      include: {
-        grade: true,
+      select: {
+        id: true,
+        nombre: true,
+        institutionId: true,
+        grade: { select: { id: true, nombre: true } },
         subjects: {
           where: {
             isActive: true,
+            ...(subjectScope ? { subjectId: { in: subjectScope } } : {}),
             subject: {
               institutionId: this.getActorInstitutionId(actor),
               deletedAt: null,
             },
           },
-          include: { subject: true },
+          select: { subject: { select: { id: true, nombre: true } } },
         },
       },
     });
@@ -1598,37 +1702,49 @@ export class PerformanceService extends TenantScopedService {
       throw new ForbiddenException('No autorizado');
     }
 
-    const students = await this.prisma.studentGroup.findMany({
-      where: { groupId, ...currentEnrollment(group.institutionId) },
-      include: {
-        student: {
-          select: { id: true, nombres: true, apellidos: true, email: true },
-        },
-      },
-      orderBy: { student: { apellidos: 'asc' } },
-    });
-
-    const records = await this.prisma.studentAcademicRecord.findMany({
-      where: {
-        groupId,
-        studentId: { in: students.map((row) => row.studentId) },
-        subject: { institutionId: group.institutionId },
-        ...(subjectScope ? { subjectId: { in: subjectScope } } : {}),
-        OR: [
-          { academicOfferingId: null },
-          {
-            academicOffering: {
-              academicPeriod: {
-                estado: 'ACTIVE',
-                institutionId: group.institutionId,
-              },
-              deletedAt: null,
+    const activePeriod = await this.readActiveOverviewPeriod(
+      db,
+      group.institutionId,
+    );
+    const students = activePeriod
+      ? await db.studentGroup.findMany({
+          where: {
+            groupId,
+            ...currentEnrollment(group.institutionId),
+            academicPeriodId: activePeriod.id,
+          },
+          select: {
+            id: true,
+            studentId: true,
+            student: {
+              select: { id: true, nombres: true, apellidos: true, email: true },
             },
           },
-        ],
-      },
-      include: { subject: true },
-    });
+          orderBy: [{ student: { apellidos: 'asc' } }, { id: 'asc' }],
+        })
+      : [];
+
+    const records =
+      activePeriod && students.length
+        ? await db.studentAcademicRecord.findMany({
+            where: {
+              groupId,
+              studentId: { in: students.map((row) => row.studentId) },
+              subject: { institutionId: group.institutionId },
+              ...(subjectScope ? { subjectId: { in: subjectScope } } : {}),
+              OR: [
+                { academicOfferingId: null },
+                {
+                  academicOffering: {
+                    academicPeriodId: activePeriod.id,
+                    deletedAt: null,
+                  },
+                },
+              ],
+            },
+            select: academicOverviewRecordSelect,
+          })
+        : [];
 
     const byStudent = new Map<number, typeof records>();
     records.forEach((record) => {
@@ -1648,14 +1764,16 @@ export class PerformanceService extends TenantScopedService {
     );
     const groupEvalGrades =
       groupOfferingIds.length > 0 && allSgIds.length > 0
-        ? await this.prisma.evaluationGrade.findMany({
+        ? await db.evaluationGrade.findMany({
             where: {
               studentGroupId: { in: allSgIds },
               academicEvaluation: {
                 academicOfferingId: { in: groupOfferingIds },
               },
             },
-            include: {
+            select: {
+              studentGroupId: true,
+              nota: true,
               academicEvaluation: {
                 select: {
                   id: true,
@@ -1670,6 +1788,7 @@ export class PerformanceService extends TenantScopedService {
                 },
               },
             },
+            orderBy: [{ academicEvaluation: { orden: 'asc' } }, { id: 'asc' }],
           })
         : [];
     const groupEvalIndex = new Map<
@@ -1712,6 +1831,7 @@ export class PerformanceService extends TenantScopedService {
       version === 2
         ? await this.getInstitutionGradingPolicyWithWeights(
             institutionIdForPeriod,
+            db,
           )
         : null;
 
@@ -1788,38 +1908,11 @@ export class PerformanceService extends TenantScopedService {
 
     const academicPeriodV2 =
       version === 2
-        ? ((await this.prisma.academicPeriod.findFirst({
-            where: {
-              estado: 'ACTIVE',
-              institutionId: institutionIdForPeriod,
-            },
-            select: {
-              id: true,
-              nombre: true,
-              codigo: true,
-              tipo: true,
-              estado: true,
-              fechaInicio: true,
-              fechaFin: true,
-              fechaCierre: true,
-            },
-          })) ??
-          (await this.prisma.academicPeriod.findFirst({
-            where: {
-              estado: 'CLOSED',
-              institutionId: institutionIdForPeriod,
-            },
-            orderBy: { fechaCierre: 'desc' },
-            select: {
-              id: true,
-              nombre: true,
-              codigo: true,
-              tipo: true,
-              estado: true,
-              fechaInicio: true,
-              fechaFin: true,
-              fechaCierre: true,
-            },
+        ? (activePeriod ??
+          (await db.academicPeriod.findFirst({
+            where: { estado: 'CLOSED', institutionId: institutionIdForPeriod },
+            orderBy: [{ fechaCierre: 'desc' }, { id: 'desc' }],
+            select: academicOverviewPeriodSelect,
           })))
         : null;
 
@@ -1854,6 +1947,11 @@ export class PerformanceService extends TenantScopedService {
             academicPeriod: academicPeriodV2,
             termSlotsAvailable: termSlotsAvailableV2,
             gradingMode: gradingPolicyGroupV2.policy.gradingMode,
+            gradeScaleMax: gradingPolicyGroupV2.policy.gradeScaleMax,
+            gradeInputMax: Math.min(
+              MAX_ACADEMIC_INPUT_GRADE,
+              gradingPolicyGroupV2.policy.gradeScaleMax,
+            ),
             competencyWeights: gradingPolicyGroupV2.competencyWeightsRecord,
           }
         : {}),
@@ -1896,25 +1994,27 @@ export class PerformanceService extends TenantScopedService {
           groupId,
           subjectId,
         );
+        const period = await lockUniqueActiveAcademicPeriod(
+          tx,
+          institutionId,
+          dto.expectedAcademicPeriodId,
+        );
         const studentGroup = await tx.studentGroup.findFirst({
-          where: { studentId, groupId, ...currentEnrollment(institutionId) },
-          select: { id: true, academicPeriodId: true },
+          where: {
+            studentId,
+            groupId,
+            ...currentEnrollment(institutionId),
+            academicPeriodId: period.id,
+          },
+          select: { id: true },
         });
         if (!studentGroup)
           throw new NotFoundException('El estudiante no pertenece a ese grupo');
-        if (
-          dto.expectedAcademicPeriodId != null &&
-          dto.expectedAcademicPeriodId !== studentGroup.academicPeriodId
-        )
-          throw new ConflictException(
-            'El período cambió. Actualiza la gestión académica antes de guardar.',
-          );
         const offering = await lockActiveAcademicOffering(
           tx,
-          institutionId,
+          period,
           groupId,
           subjectId,
-          studentGroup.academicPeriodId,
         );
         if (
           dto.expectedOfferingId != null &&
@@ -1925,6 +2025,7 @@ export class PerformanceService extends TenantScopedService {
           );
         const { policy, competencyWeightsRecord } =
           await this.getInstitutionGradingPolicyWithWeights(institutionId, tx);
+        this.validateAcademicGradeInput(dto, policy.gradeScaleMax);
         const recordKey = {
           studentId_academicOfferingId: {
             studentId,
@@ -1955,6 +2056,16 @@ export class PerformanceService extends TenantScopedService {
           },
         });
         const isV2 = Array.isArray(dto.evaluations);
+        const changesGrade =
+          dto.finalOverride !== undefined ||
+          (Array.isArray(dto.evaluations)
+            ? dto.evaluations.some(
+                (entry) => entry.grade != null || entry.evaluationId != null,
+              )
+            : [dto.parcial1, dto.parcial2, dto.parcial3, dto.parcial4].some(
+                (grade) => grade != null,
+              ));
+        const preserveFinal = previousRecord != null && !changesGrade;
 
         // Templates belong to the offering, not an individual student.
         // Do not silently rewrite metadata already used by another enrollment.
@@ -2253,21 +2364,50 @@ export class PerformanceService extends TenantScopedService {
             : dto.finalOverride;
         const wantsOverride = requestedOverride != null;
         const canOverride = Boolean(policy.allowFinalOverride);
-        const finalValue =
-          wantsOverride && canOverride ? requestedOverride : computedFinal;
-        const finalSource =
-          wantsOverride && canOverride
+        const finalValue = preserveFinal
+          ? previousRecord.notaFinal
+          : wantsOverride && canOverride
+            ? requestedOverride
+            : computedFinal;
+        const finalSource = preserveFinal
+          ? previousRecord.finalSource
+          : wantsOverride && canOverride
             ? 'OVERRIDE'
             : finalValue != null
               ? 'COMPUTED'
               : 'NONE';
+        const finalOverride = preserveFinal
+          ? previousRecord.finalOverride
+          : wantsOverride && canOverride
+            ? requestedOverride
+            : null;
+
+        // An invalid historical grade cannot create a new invalid definitive.
+        // No unrelated attendance/observations edit rewrites the grade history.
+        if (
+          !preserveFinal &&
+          ((finalValue != null &&
+            !this.isGradeInScale(finalValue, policy.gradeScaleMax)) ||
+            (finalSource !== 'OVERRIDE' &&
+              evalGradesResult.some(
+                (grade) =>
+                  !this.isGradeInScale(grade.nota, policy.gradeScaleMax),
+              )))
+        ) {
+          throw new ConflictException(
+            'Hay notas históricas fuera de la escala institucional. Corrige esas notas o el ajuste manual antes de recalcular la definitiva.',
+          );
+        }
 
         const changes = {
-          notaFinal: finalValue,
-          finalSource,
-          finalOverride:
-            wantsOverride && canOverride ? requestedOverride : null,
-          finalUpdatedAt: new Date(),
+          ...(preserveFinal
+            ? {}
+            : {
+                notaFinal: finalValue,
+                finalSource,
+                finalOverride,
+                finalUpdatedAt: new Date(),
+              }),
           progresoMateria: dto.progresoMateria,
           inasistenciasJustificadas: dto.inasistenciasJustificadas,
           inasistenciasInjustificadas: dto.inasistenciasInjustificadas,
@@ -2405,7 +2545,7 @@ export class PerformanceService extends TenantScopedService {
           final: {
             value: finalValue,
             source: finalSource,
-            override: wantsOverride && canOverride ? requestedOverride : null,
+            override: finalOverride,
           },
         };
       },

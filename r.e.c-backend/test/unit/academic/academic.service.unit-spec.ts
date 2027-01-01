@@ -300,7 +300,7 @@ describe('AcademicService (unit)', () => {
     prisma.auditLog.create.mockResolvedValue({});
   }
 
-  function mockEvaluationTransaction() {
+  function mockEvaluationTransaction(periods = [{ id: 5 }]) {
     prisma.$transaction.mockImplementation((fn) => fn(prisma));
     prisma.$queryRaw.mockReset();
     prisma.$queryRaw.mockImplementation((strings: TemplateStringsArray) => {
@@ -321,7 +321,7 @@ describe('AcademicService (unit)', () => {
         ]);
       if (sql.includes('"Group"'))
         return Promise.resolve([{ id: 10, directorId: null }]);
-      if (sql.includes('"AcademicPeriod"')) return Promise.resolve([{ id: 5 }]);
+      if (sql.includes('"AcademicPeriod"')) return Promise.resolve(periods);
       if (sql.includes('"GroupSubject"')) return Promise.resolve([{ id: 50 }]);
       if (sql.includes('"AcademicOffering"'))
         return Promise.resolve([{ id: 100 }]);
@@ -1445,6 +1445,20 @@ describe('AcademicService (unit)', () => {
           competencyCategory: 'PROCEDURAL',
         }),
       });
+    });
+
+    it('rechaza creación aunque la oferta indique uno de dos períodos activos', async () => {
+      mockEvaluationTransaction([{ id: 5 }, { id: 6 }]);
+      prisma.academicEvaluation.create.mockResolvedValue({
+        id: 1,
+        titulo: 'Ambigua',
+        orden: 1,
+      });
+      await expect(
+        service.createEvaluation(secretariaActor, 100, { titulo: 'Ambigua' }),
+      ).rejects.toThrow(ConflictException);
+      expect(prisma.academicEvaluation.create).not.toHaveBeenCalled();
+      expect(prisma.auditLog.create).not.toHaveBeenCalled();
     });
 
     it('rechaza si la oferta no existe', async () => {

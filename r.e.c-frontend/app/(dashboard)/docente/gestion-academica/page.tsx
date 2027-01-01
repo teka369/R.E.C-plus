@@ -2,7 +2,7 @@
 
 import { getErrorMessage } from "@/lib/errors";
 import {
-  computeAverage, displayAverage, gradeLabel, gradeSummary, legacySlot, normalizeEvaluations, parseWeight, type AcademicDisplayPolicy,
+  averageAcademicRecords, displayAverage, gradeLabel, gradeSummary, legacySlot, normalizeEvaluations, parseWeight, summarizeTeachingGroup, type AcademicDisplayPolicy,
 } from "@/lib/academicGrades";
 import { LegacyAcademicRecords } from "@/components/LegacyAcademicRecords";
 import { Suspense, type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -38,7 +38,7 @@ import {
 } from "react-icons/fi";
 
 const COBERTURA_GRUPO_TOOLTIP =
-  "Porcentaje de estudiantes con al menos una nota registrada en el corte seleccionado.";
+  "Porcentaje de estudiantes con al menos una nota registrada en tus materias visibles para el corte seleccionado, sobre toda la matrícula del grupo.";
 
 const COBERTURA_ESTUDIANTE_TOOLTIP =
   "Porcentaje de materias con al menos una nota registrada en el corte seleccionado (respecto al total de materias asignadas al docente en este grupo).";
@@ -50,6 +50,7 @@ type EvaluationEditorRow = {
   evaluationId?: number;
   templateUpdatedAt?: string;
   metadataEdited?: boolean;
+  gradeEdited?: boolean;
   title: string;
   termSlot: number | null;
   weight: string;
@@ -83,7 +84,11 @@ function toNum(value: string): number | undefined {
   const t = value.trim();
   if (!t) return undefined;
   const n = Number(t);
-  return Number.isNaN(n) ? undefined : n;
+  return Number.isFinite(n) ? n : undefined;
+}
+
+function needsGradeSubmission(row: EvaluationEditorRow) {
+  return row.evaluationId == null || !!row.gradeEdited || !!row.metadataEdited;
 }
 
 function fromRecord(record: StudentAcademicRecord | undefined): SubjectFormState {
@@ -165,14 +170,6 @@ function getStudentAbsenceTotals(records: StudentAcademicRecord[]): {
 
 function getTermSlotFilterLabel(termSlotFilter: string): string {
   return termSlotFilter === "all" ? "Todos los cortes" : `Corte ${termSlotFilter}`;
-}
-
-function getStudentAverageForFilter(
-  records: StudentAcademicRecord[],
-  termSlotFilter: string,
-  policy?: AcademicDisplayPolicy | null,
-): number | null {
-  return computeAverage(records.map((r) => displayAverage(r, termSlotFilter, undefined, policy)));
 }
 
 function filterRecordsForTeacher(
@@ -299,6 +296,11 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
     [overviewSubjects, subjectIdsAssignedToTeacher],
   );
 
+  const visibleSubjectIds = useMemo(
+    () => new Set(subjectsForTeacher.map(subject => subject.id)),
+    [subjectsForTeacher],
+  );
+
   // Keep totals for the whole group. Only change the order of the editors.
   const preferred = subjectsForTeacher.find(subject => subject.id === preferredSubject);
   const orderedSubjects = preferred
@@ -308,14 +310,14 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
   const slotsWithData = useMemo(() => {
     const slots = new Set<number>();
     for (const student of overview?.students ?? []) {
-      for (const record of filterRecordsForTeacher(student.records, subjectIdsAssignedToTeacher)) {
+      for (const record of filterRecordsForTeacher(student.records, visibleSubjectIds)) {
         for (const ev of normalizeEvaluations(record)) {
           if (ev.termSlot != null) slots.add(ev.termSlot);
         }
       }
     }
     return slots;
-  }, [overview, subjectIdsAssignedToTeacher]);
+  }, [overview, visibleSubjectIds]);
 
   const cannotSaveGradesReason = useMemo(() => resolveCannotSaveGradesReason(overview), [overview]);
 
@@ -330,6 +332,7 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
   }, [groupOfferings]);
 
   const passingThreshold = overview?.stats?.passingThreshold ?? 3;
+  const gradeInputMax = overview?.gradeInputMax ?? 5;
 
   const selectedStudent = useMemo(() => {
     const id = Number(selectedStudentId);
@@ -339,29 +342,14 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
 
   const selectedStudentAverage = useMemo(() => {
     if (!selectedStudent) return null;
-    const recs = filterRecordsForTeacher(selectedStudent.records, subjectIdsAssignedToTeacher);
-    return getStudentAverageForFilter(recs, termSlotFilter, overview);
-  }, [selectedStudent, termSlotFilter, subjectIdsAssignedToTeacher, overview]);
+    const recs = filterRecordsForTeacher(selectedStudent.records, visibleSubjectIds);
+    return averageAcademicRecords(recs, termSlotFilter, overview);
+  }, [selectedStudent, termSlotFilter, visibleSubjectIds, overview]);
 
   const groupStats = useMemo(() => {
-    if (!overview?.stats) return null;
-    const stats = overview.stats;
-    const total = stats.totalStudents;
-    const averages = overview.students.map(({ records }) =>
-      getStudentAverageForFilter(filterRecordsForTeacher(records, subjectIdsAssignedToTeacher), termSlotFilter, overview),
-    ).filter((avg): avg is number => avg != null);
-    // Keep the same denominator (all enrolled students) as the server.
-    const all = termSlotFilter === "all";
-    const aprobados = all ? stats.approvedCount : averages.filter(avg => avg >= passingThreshold).length;
-    const coverage = all ? stats.coverageCount : averages.length;
-    return {
-      total, aprobados, coverage,
-      promedio: all ? stats.groupAverage : computeAverage(averages),
-      pctAprobados: total ? Math.round(100 * aprobados / total) : 0,
-      pctCobertura: total ? Math.round(100 * coverage / total) : 0,
-      enRiesgo: averages.filter(avg => avg < passingThreshold).length,
-    };
-  }, [overview, termSlotFilter, subjectIdsAssignedToTeacher, passingThreshold]);
+    if (!overview?.stats || overview.stats.totalStudents !== overview.students.length) return null;
+    return summarizeTeachingGroup(overview.students, visibleSubjectIds, termSlotFilter, passingThreshold, overview);
+  }, [overview, termSlotFilter, visibleSubjectIds, passingThreshold]);
 
   useEffect(() => {
     if (!teacherId) return;
@@ -439,7 +427,7 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
     const groupId = Number(selectedGroupId);
     const studentId = Number(selectedStudentId);
     if (!groupId || !studentId || overview?.group.id !== groupId ||
-        !subjectIdsAssignedToTeacher.has(subjectId) || !overview.academicPeriod ||
+        !visibleSubjectIds.has(subjectId) || !overview.academicPeriod ||
         !overview.students.some(entry => entry.student.id === studentId)) {
       setError("Actualiza la gestión académica del grupo antes de guardar.");
       return;
@@ -451,13 +439,24 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
       return;
     }
 
-    const invalidWeight = form.evaluations.find(ev => Number.isNaN(parseWeight(ev.weight)));
+    // Do not replay untouched historical notes when saving attendance or
+    // observations, including a grade outside a subsequently lowered scale.
+    const submitted = form.evaluations.filter(needsGradeSubmission);
+    const invalidGrade = submitted.find(ev => {
+      const grade = toNum(ev.grade);
+      return ev.grade.trim() !== "" && (grade == null || grade < 0 || grade > gradeInputMax);
+    });
+    if (invalidGrade) {
+      setError(`La nota de “${invalidGrade.title || "Evaluación"}” debe estar entre 0 y ${gradeInputMax}.`);
+      return;
+    }
+    const invalidWeight = submitted.find(ev => Number.isNaN(parseWeight(ev.weight)));
     if (invalidWeight) {
       setError('Revisa el peso de “' + (invalidWeight.title || "Evaluación") + '”. Usa un número de 0 a 100 o deja el campo vacío.');
       return;
     }
     const evaluationPayload = [
-      ...form.evaluations.map((ev) => ({
+      ...submitted.map((ev) => ({
         evaluationId: ev.evaluationId,
         title: ev.title.trim() || "Evaluación",
         type: ev.evaluationId == null ? "PARCIAL" : undefined,
@@ -634,10 +633,14 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
 
           {groupStats && !loadingOverview && (
             <p id="tour-ges-kpis" className="text-sm text-rec-text-secondary">
-          {getTermSlotFilterLabel(termSlotFilter)} · {groupStats.total} estudiantes · promedio {groupStats.promedio?.toFixed(2) ?? "—"} · aprobación {groupStats.coverage ? groupStats.pctAprobados + "%" : "—"} ({groupStats.aprobados} de {groupStats.total}) · cobertura {groupStats.pctCobertura}% ({groupStats.coverage}/{groupStats.total})
+          Mis materias · {getTermSlotFilterLabel(termSlotFilter)} · {groupStats.total} estudiantes · promedio {groupStats.promedio?.toFixed(2) ?? "—"} · aprobación {groupStats.coverage ? groupStats.pctAprobados + "%" : "—"} ({groupStats.aprobados} de {groupStats.total}) · cobertura {groupStats.pctCobertura}% ({groupStats.coverage}/{groupStats.total})
               <InfoTooltip text={COBERTURA_GRUPO_TOOLTIP} label="Información sobre cobertura del grupo" />
               {" "}· {groupStats.enRiesgo} en riesgo bajo {passingThreshold.toFixed(2)}
             </p>
+          )}
+
+          {!loadingOverview && overview?.stats && overview.stats.totalStudents !== overview.students.length && (
+            <p role="status" className="text-sm text-rec-warning-text">No pudimos verificar la matrícula completa para calcular los indicadores. Actualiza la gestión académica.</p>
           )}
 
           {loadingOverview && (
@@ -660,10 +663,10 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
                       const isSelected = String(item.student.id) === selectedStudentId;
                       const recordsDocente = filterRecordsForTeacher(
                         item.records,
-                        subjectIdsAssignedToTeacher,
+                        visibleSubjectIds,
                       );
                       const totalAbs = getStudentAbsenceTotals(recordsDocente).total;
-                      const studentAvg = getStudentAverageForFilter(recordsDocente, termSlotFilter, overview);
+                      const studentAvg = averageAcademicRecords(recordsDocente, termSlotFilter, overview);
                       const atRisk =
                         (studentAvg != null && studentAvg < passingThreshold) ||
                         (termSlotFilter === "all" && totalAbs >= 8);
@@ -724,7 +727,7 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
                       promedioGeneral={selectedStudentAverage}
                       records={filterRecordsForTeacher(
                         selectedStudent.records,
-                        subjectIdsAssignedToTeacher,
+                        visibleSubjectIds,
                       )}
                       subjectsTotal={subjectsForTeacher.length}
                       termSlotFilter={termSlotFilter}
@@ -752,7 +755,7 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
                       ) : (
                         orderedSubjects.map((subject) => {
                           const record = selectedStudent.records.find((r) => r.subjectId === subject.id);
-                          const editable = subjectIdsAssignedToTeacher.has(subject.id);
+                          const editable = visibleSubjectIds.has(subject.id);
                           const offering = offeringBySubjectId.get(subject.id);
                           const weights =
                             offering?.competencyWeights ?? overview.competencyWeights ?? {};
@@ -780,6 +783,7 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
                                   name: `${s.student.apellidos}, ${s.student.nombres}`,
                                 }))}
                                 competencyWeights={weights}
+                                gradeInputMax={gradeInputMax}
                                 termSlotFilter={termSlotFilter}
                                 existingEvaluations={offering.academicEvaluations.map((e) => ({
                                   id: e.id,
@@ -831,6 +835,7 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
                               retryRead={retryRead}
                               termSlotFilter={termSlotFilter}
                               passingThreshold={passingThreshold}
+                              gradeInputMax={gradeInputMax}
                               cannotSaveGradesReason={cannotSaveGradesReason}
                               recordFinal={{
                                 notaFinal: record?.notaFinal ?? null,
@@ -983,6 +988,7 @@ function SubjectEditor({
   retryRead,
   termSlotFilter,
   passingThreshold,
+  gradeInputMax,
   cannotSaveGradesReason,
   recordFinal,
   onSave,
@@ -999,6 +1005,7 @@ function SubjectEditor({
   retryRead: () => void;
   termSlotFilter: string;
   passingThreshold: number;
+  gradeInputMax: number;
   cannotSaveGradesReason: string | null;
   recordFinal: {
     notaFinal: number | null;
@@ -1058,6 +1065,7 @@ function SubjectEditor({
       ...prev,
       evaluations: prev.evaluations.map((e) => e.clientId === clientId ? {
         ...e, ...patch,
+        gradeEdited: Boolean(e.gradeEdited || patch.grade !== undefined),
         metadataEdited: Boolean(e.metadataEdited || patch.title !== undefined || patch.termSlot !== undefined || patch.weight !== undefined),
       } : e),
     }));
@@ -1185,7 +1193,7 @@ function SubjectEditor({
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <p className="text-xs font-semibold uppercase tracking-wide text-rec-text-subtle">
-                Evaluaciones (escala 0–5)
+                Evaluaciones (captura 0–{gradeInputMax})
               </p>
               {!disabled && (
                 <button
@@ -1208,7 +1216,11 @@ function SubjectEditor({
             )}
 
             <div className="space-y-2">
-              {visibleEvaluations.map((ev) => (
+              {visibleEvaluations.map((ev) => {
+                const untouched = !needsGradeSubmission(ev);
+                const value = toNum(ev.grade);
+                const historicalOutsideLimit = untouched && value != null && (value < 0 || value > gradeInputMax);
+                return (
                 <div key={ev.clientId} className="flex flex-wrap items-center gap-2">
                   <span className="text-[10px] font-bold uppercase tracking-wide px-2 py-1 rounded-lg bg-rec-bg-muted text-rec-text-muted whitespace-nowrap">
                     {ev.termSlot != null ? `Corte ${ev.termSlot}` : "Sin corte"}
@@ -1255,9 +1267,10 @@ function SubjectEditor({
                   />
                   <input
                     type="number"
-                    step="0.01"
-                    min={0}
-                    max={5}
+                    step={untouched ? "any" : "0.01"}
+                    min={historicalOutsideLimit && value < 0 ? undefined : 0}
+                    max={historicalOutsideLimit && value > gradeInputMax ? undefined : gradeInputMax}
+                    title={historicalOutsideLimit ? "Nota histórica fuera del límite actual; se conserva si no la editas." : `Nota de 0 a ${gradeInputMax}`}
                     className={`w-24 rounded-xl border px-3 py-2 text-sm text-center font-semibold focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)] disabled:opacity-60 transition-colors ${
                       toNum(ev.grade) == null
                         ? "border-rec-border-default bg-rec-bg-base"
@@ -1283,9 +1296,12 @@ function SubjectEditor({
                     </button>
                   )}
                 </div>
-              ))}
+              ); })}
             </div>
 
+            {form.evaluations.some(ev => !needsGradeSubmission(ev) && (toNum(ev.grade) ?? 0) > gradeInputMax) && (
+              <p className="mt-2 text-xs text-rec-text-muted">Las notas históricas fuera del límite de captura se conservan si no las editas.</p>
+            )}
             {invalidWeight && (
               <p role="alert" className="mt-2 text-sm text-rec-danger-text">
                 Usa un peso de 0 a 100 o deja el campo vacío.
