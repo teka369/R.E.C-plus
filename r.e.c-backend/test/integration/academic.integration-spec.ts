@@ -107,6 +107,138 @@ describe('Academic integration', () => {
   });
 
   describe('P0 league snapshots', () => {
+    it('uses each tenant grading policy consistently in league detail and ranking', async () => {
+      const fixtures = [
+        {
+          tenant: tenantA,
+          max: 10,
+          threshold: 7,
+          normalized: 40,
+          approval: 0,
+          score: 18,
+        },
+        {
+          tenant: tenantB,
+          max: 5,
+          threshold: 3.5,
+          normalized: 80,
+          approval: 100,
+          score: 61,
+        },
+      ];
+      for (const fixture of fixtures) {
+        const school = fixture.tenant.institution.id;
+        await prisma.institutionGradingPolicy.upsert({
+          where: { institutionId: school },
+          create: {
+            institutionId: school,
+            gradeScaleMax: fixture.max,
+            passingThreshold: fixture.threshold,
+          },
+          update: {
+            gradeScaleMax: fixture.max,
+            passingThreshold: fixture.threshold,
+          },
+        });
+        const grade = await prisma.grade.create({
+          data: { institutionId: school, nombre: 'Grado liga C57' },
+        });
+        const group = await prisma.group.create({
+          data: {
+            institutionId: school,
+            gradeId: grade.id,
+            nombre: 'Refuerzo C57',
+          },
+        });
+        const subject = await prisma.subject.create({
+          data: { institutionId: school, nombre: 'Materia C57' },
+        });
+        const period = await prisma.academicPeriod.create({
+          data: {
+            institutionId: school,
+            nombre: 'P1 C57',
+            codigo: 'LIGA-C57',
+            estado: 'ACTIVE',
+            fechaInicio: new Date('2027-01-01'),
+            fechaFin: new Date('2027-12-31'),
+          },
+        });
+        const link = await prisma.groupSubject.create({
+          data: {
+            groupId: group.id,
+            subjectId: subject.id,
+            academicPeriodId: period.id,
+          },
+        });
+        const offering = await prisma.academicOffering.create({
+          data: {
+            groupId: group.id,
+            subjectId: subject.id,
+            academicPeriodId: period.id,
+            groupSubjectId: link.id,
+          },
+        });
+        const student = await prisma.user.create({
+          data: {
+            institutionId: school,
+            nombres: 'Alumno',
+            apellidos: 'C57',
+            email: `ligas.c57.${school}@test.edu`,
+            password: HASHED_PASSWORD,
+            role: 'ESTUDIANTE',
+          },
+        });
+        await prisma.studentGroup.create({
+          data: {
+            studentId: student.id,
+            groupId: group.id,
+            academicPeriodId: period.id,
+          },
+        });
+        const record = await prisma.studentAcademicRecord.create({
+          data: {
+            studentId: student.id,
+            groupId: group.id,
+            subjectId: subject.id,
+            academicOfferingId: offering.id,
+            notaFinal: 4,
+          },
+        });
+        const token = fixture.tenant.secretariaToken;
+        const detail = await request(app.getHttpServer())
+          .get(`/performance/groups/${group.id}`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(detail.status).toBe(200);
+        expect(detail.body).toMatchObject({
+          promedioGeneral: 4,
+          aprobacion: fixture.approval,
+          leagueScore: fixture.score,
+          scoreBreakdown: { promedio: { normalized: fixture.normalized } },
+        });
+        const rank = await request(app.getHttpServer())
+          .get(`/performance/grades/${grade.id}/ranking`)
+          .set('Authorization', `Bearer ${token}`);
+        expect(rank.status).toBe(200);
+        expect(rank.body).toEqual([
+          expect.objectContaining({
+            groupId: group.id,
+            score: fixture.score,
+            aprobacion: fixture.approval,
+            scoreBreakdown: expect.objectContaining({
+              promedio: expect.objectContaining({
+                normalized: fixture.normalized,
+              }),
+            }),
+          }),
+        ]);
+        expect(
+          await prisma.studentAcademicRecord.findUnique({
+            where: { id: record.id },
+          }),
+        ).toEqual(record);
+      }
+    });
+
     it('keeps detail and ranking stable under concurrent reads and rolls back a failed top-student sync', async () => {
       const school = tenantA.institution.id;
       const grade = await prisma.grade.create({

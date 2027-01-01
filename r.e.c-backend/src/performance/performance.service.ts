@@ -274,9 +274,26 @@ export class PerformanceService extends TenantScopedService {
     return Math.min(max, Math.max(min, value));
   }
 
-  private getGradeScaleMax(value: number | null | undefined) {
-    if (value == null) return 10;
-    return value <= 5 ? 5 : 10;
+  private async leagueGradingPolicy(
+    db: Prisma.TransactionClient,
+    institutionId: number,
+  ) {
+    const policy = (await db.institutionGradingPolicy.findUnique({
+      where: { institutionId },
+      select: { gradeScaleMax: true, passingThreshold: true },
+    })) ?? { gradeScaleMax: 5, passingThreshold: 3 };
+    if (
+      !Number.isFinite(policy.gradeScaleMax) ||
+      policy.gradeScaleMax <= 0 ||
+      !Number.isFinite(policy.passingThreshold) ||
+      policy.passingThreshold < 0 ||
+      policy.passingThreshold > policy.gradeScaleMax
+    ) {
+      throw new ConflictException(
+        'La política de calificación institucional no es válida. Contacta a Secretaría.',
+      );
+    }
+    return policy;
   }
 
   private buildScoreBreakdown(input: {
@@ -284,6 +301,7 @@ export class PerformanceService extends TenantScopedService {
     asistenciaPromedio: number | null;
     aprobacion: number | null;
     reduccionAusencias: number | null;
+    gradeScaleMax: number;
   }): ScoreBreakdown {
     const weights = {
       promedio: 0.45,
@@ -292,9 +310,8 @@ export class PerformanceService extends TenantScopedService {
       recuperacionAusencias: 0.05,
     };
 
-    const scaleMax = this.getGradeScaleMax(input.promedioGeneral);
     const promedioNormalized = this.clamp(
-      ((input.promedioGeneral ?? 0) / scaleMax) * 100,
+      ((input.promedioGeneral ?? 0) / input.gradeScaleMax) * 100,
     );
     const asistenciaNormalized = this.clamp(input.asistenciaPromedio ?? 0);
     const aprobacionNormalized = this.clamp(input.aprobacion ?? 0);
@@ -358,6 +375,7 @@ export class PerformanceService extends TenantScopedService {
   private buildEmptyBreakdown(): ScoreBreakdown {
     return this.buildScoreBreakdown({
       promedioGeneral: 0,
+      gradeScaleMax: 5,
       asistenciaPromedio: 0,
       aprobacion: 0,
       reduccionAusencias: 0,
@@ -432,7 +450,11 @@ export class PerformanceService extends TenantScopedService {
     db: Prisma.TransactionClient,
     groupId: number,
     school: number,
-    expected?: { gradeId: number; periodId: number },
+    expected?: {
+      gradeId: number;
+      periodId: number;
+      policy: { gradeScaleMax: number; passingThreshold: number };
+    },
   ): Promise<RecomputedGradePerformance> {
     const group = await db.group.findUnique({
       where: {
@@ -463,6 +485,17 @@ export class PerformanceService extends TenantScopedService {
       throw new ConflictException(
         'El período académico cambió. Actualiza las ligas.',
       );
+
+    const policy = await this.leagueGradingPolicy(db, school);
+    if (
+      expected &&
+      (policy.gradeScaleMax !== expected.policy.gradeScaleMax ||
+        policy.passingThreshold !== expected.policy.passingThreshold)
+    ) {
+      throw new ConflictException(
+        'La política de calificación cambió. Actualiza las ligas.',
+      );
+    }
 
     const previousWithTop = await db.gradePerformance.findUnique({
       where: {
@@ -598,11 +631,7 @@ export class PerformanceService extends TenantScopedService {
     const gradeValues = normalized
       .map((item) => item.gradeValue)
       .filter((v): v is number => typeof v === 'number');
-    const maxObservedGrade =
-      gradeValues.length > 0
-        ? gradeValues.reduce((max, value) => Math.max(max, value), -Infinity)
-        : 10;
-    const passingThreshold = maxObservedGrade <= 5 ? 3 : 7;
+    const { gradeScaleMax, passingThreshold } = policy;
 
     const promedioGeneral = this.average(gradeValues);
 
@@ -844,6 +873,7 @@ export class PerformanceService extends TenantScopedService {
     }
     const scoreBreakdown = this.buildScoreBreakdown({
       promedioGeneral: row.promedioGeneral,
+      gradeScaleMax,
       asistenciaPromedio: row.asistenciaPromedio,
       aprobacion: row.aprobacion,
       reduccionAusencias: row.reduccionAusencias,
@@ -1059,31 +1089,36 @@ export class PerformanceService extends TenantScopedService {
 
   async getGradeRanking(actor: Actor, gradeId: number) {
     const school = this.getActorInstitutionId(actor);
-    const { groups, periodId } = await this.withLeagueSnapshot(async (tx) => {
-      await this.ensureCanViewGradePerformance(actor, gradeId, tx);
-      const groups = await tx.group.findMany({
-        where: {
-          gradeId,
-          institutionId: school,
-          grade: { institutionId: school },
-        },
-        select: {
-          id: true,
-          nombre: true,
-          gradeId: true,
-          grade: { select: { nombre: true } },
-        },
-        orderBy: [{ nombre: 'asc' }, { id: 'asc' }],
-      });
-      return {
-        groups,
-        periodId: groups.length
-          ? await this.activeLeaguePeriod(tx, school)
-          : null,
-      };
-    });
+    const { groups, periodId, policy } = await this.withLeagueSnapshot(
+      async (tx) => {
+        await this.ensureCanViewGradePerformance(actor, gradeId, tx);
+        const groups = await tx.group.findMany({
+          where: {
+            gradeId,
+            institutionId: school,
+            grade: { institutionId: school },
+          },
+          select: {
+            id: true,
+            nombre: true,
+            gradeId: true,
+            grade: { select: { nombre: true } },
+          },
+          orderBy: [{ nombre: 'asc' }, { id: 'asc' }],
+        });
+        return {
+          groups,
+          periodId: groups.length
+            ? await this.activeLeaguePeriod(tx, school)
+            : null,
+          policy: groups.length
+            ? await this.leagueGradingPolicy(tx, school)
+            : null,
+        };
+      },
+    );
 
-    if (periodId == null) return [];
+    if (periodId == null || policy == null) return [];
     const rows: GradeRankingRow[] = [];
     // Bound the per-request connection fan-out; an independent transaction for
     // each group avoids locking or rewriting the entire grade as one operation.
@@ -1098,6 +1133,7 @@ export class PerformanceService extends TenantScopedService {
             return this.recomputeGroupPerformance(tx, group.id, school, {
               gradeId,
               periodId,
+              policy,
             });
           });
           return {

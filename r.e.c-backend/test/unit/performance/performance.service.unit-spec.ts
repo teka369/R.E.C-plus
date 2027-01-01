@@ -32,6 +32,7 @@ describe('PerformanceService (unit)', () => {
       upsert: jest.fn(),
     },
     academicPeriod: { findFirst: jest.fn() },
+    institutionGradingPolicy: { findUnique: jest.fn() },
     studentAcademicRecord: {
       findMany: jest.fn(),
       findUnique: jest.fn().mockResolvedValue(null),
@@ -89,6 +90,9 @@ describe('PerformanceService (unit)', () => {
       .mockImplementation((callback: (tx: typeof prisma) => Promise<unknown>) =>
         callback(prisma),
       );
+    prisma.institutionGradingPolicy.findUnique
+      .mockReset()
+      .mockResolvedValue(null);
     service = new PerformanceService(prisma as never);
   });
 
@@ -222,6 +226,87 @@ describe('PerformanceService (unit)', () => {
   // ─── recomputeGroupPerformance (indirectamente vía getByGroup) ─────
 
   describe('recomputeGroupPerformance', () => {
+    it.each([
+      {
+        max: 10,
+        threshold: 7,
+        note: 4,
+        normalized: 40,
+        approval: 0,
+        score: 18,
+      },
+      {
+        max: 5,
+        threshold: 3.5,
+        note: 3.2,
+        normalized: 64,
+        approval: 0,
+        score: 28.8,
+      },
+      {
+        max: 5,
+        threshold: 3.5,
+        note: 3.5,
+        normalized: 70,
+        approval: 100,
+        score: 56.5,
+      },
+    ])(
+      'uses the institution policy ($max, $threshold) for grades of $note',
+      async ({ max, threshold, note, normalized, approval, score }) => {
+        prisma.group.findFirst.mockResolvedValue({ id: 10 });
+        setupRecompute({ records: [createRecord(20, 1, { notaFinal: note })] });
+        prisma.institutionGradingPolicy.findUnique.mockResolvedValue({
+          gradeScaleMax: max,
+          passingThreshold: threshold,
+        });
+        const result = await service.getByGroup(secretariaActor, 10);
+        expect(result.scoreBreakdown.promedio.normalized).toBe(normalized);
+        expect(result.aprobacion).toBe(approval);
+        expect(result.leagueScore).toBe(score);
+        expect(prisma.institutionGradingPolicy.findUnique).toHaveBeenCalledWith(
+          {
+            where: { institutionId: 100 },
+            select: { gradeScaleMax: true, passingThreshold: true },
+          },
+        );
+      },
+    );
+
+    it('uses the established default 0–5 scale and 3 passing threshold when there is no policy', async () => {
+      prisma.group.findFirst.mockResolvedValue({ id: 10 });
+      setupRecompute({
+        records: [
+          createRecord(20, 1, { notaFinal: 2 }),
+          createRecord(21, 1, { notaFinal: 4 }),
+        ],
+      });
+      const result = await service.getByGroup(secretariaActor, 10);
+      expect(result.promedioGeneral).toBe(3);
+      expect(result.aprobacion).toBe(50);
+      expect(result.scoreBreakdown.promedio.normalized).toBe(60);
+      expect(result.leagueScore).toBe(39.5);
+    });
+
+    it.each([
+      { gradeScaleMax: 0, passingThreshold: 0 },
+      { gradeScaleMax: 5, passingThreshold: 6 },
+      { gradeScaleMax: 5, passingThreshold: -1 },
+      { gradeScaleMax: Infinity, passingThreshold: 3 },
+    ])(
+      'refuses invalid grading policy without materializing a misleading result',
+      async (policy) => {
+        prisma.group.findFirst.mockResolvedValue({ id: 10 });
+        setupRecompute();
+        prisma.institutionGradingPolicy.findUnique.mockResolvedValue(policy);
+        await expect(service.getByGroup(secretariaActor, 10)).rejects.toThrow(
+          ConflictException,
+        );
+        expect(prisma.gradePerformance.upsert).not.toHaveBeenCalled();
+        expect(prisma.studentAcademicRecord.findMany).not.toHaveBeenCalled();
+      },
+    );
+
     it('repeated reads of unchanged facts keep the score, trend and variation without rewriting the snapshot', async () => {
       prisma.group.findFirst.mockResolvedValue({ id: 10 });
       const record = createRecord(20, 1, { notaFinal: 4, progresoMateria: 80 });
@@ -681,6 +766,26 @@ describe('PerformanceService (unit)', () => {
         .mockResolvedValueOnce({ id: 6 });
       await expect(service.getGradeRanking(secretariaActor, 1)).rejects.toThrow(
         ConflictException,
+      );
+      expect(prisma.gradePerformance.upsert).not.toHaveBeenCalled();
+    });
+
+    it('rejects ranking if the grading policy changes between snapshots', async () => {
+      prisma.group.findFirst.mockResolvedValue({ id: 10 });
+      prisma.group.findMany.mockResolvedValue([
+        {
+          id: 10,
+          nombre: 'Primero A',
+          gradeId: 1,
+          grade: { nombre: 'Primero' },
+        },
+      ]);
+      setupRecompute();
+      prisma.institutionGradingPolicy.findUnique
+        .mockResolvedValueOnce({ gradeScaleMax: 5, passingThreshold: 3 })
+        .mockResolvedValueOnce({ gradeScaleMax: 5, passingThreshold: 3.5 });
+      await expect(service.getGradeRanking(secretariaActor, 1)).rejects.toThrow(
+        'La política de calificación cambió. Actualiza las ligas.',
       );
       expect(prisma.gradePerformance.upsert).not.toHaveBeenCalled();
     });
