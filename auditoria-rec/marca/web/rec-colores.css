@@ -1,0 +1,81 @@
+/* Rec · Colibrí · Propuesta para styles/tokens.css. Conservar el resto de variables y temas por rol. */
+:root {
+  --rec-brand-petroleo: #073E42;
+  --rec-brand-jade: #02B59F;
+  --rec-brand-mango: #FFA429;
+  --rec-brand-marfil: #FFFBF1;
+  --rec-brand-jade-night: #23D3B8;
+  --rec-brand-mango-night: #FFB547;
+  --rec-primary: #006D62;
+  --rec-primary-strong: #00544D;
+  --rec-cta: #006D62;
+  --rec-text-on-cta: #FFFFFF;
+  --rec-text-on-primary: #FFFFFF;
+  --rec-ink: #073E42;
+  --rec-title: #073E42;
+  --rec-text-primary: #103739;
+  --rec-text-secondary: #375958;
+  --rec-text-muted: #476361;
+  --rec-text-subtle: #516664;
+  --rec-bg-base: #FFFBF1;
+  --rec-bg-elevated: #FFFFFF;
+  --rec-bg-muted: #E6F5F0;
+  --rec-bg-subtle: #D7EEE7;
+  --rec-surface: #FFFBF1;
+  --rec-soft: #E6F5F0;
+  --rec-accent: #944603;
+  --rec-highlight: #FFA429;
+  --rec-on-highlight: #073E42;
+  --rec-earth: #834A04;
+  --rec-leaf: #02B59F;
+  --rec-link: #00665D;
+  --rec-focus: #005E99;
+  --rec-border-control: #62817E;
+  --rec-border-default: #CFDFDA;
+  --rec-danger-text: #AC263D;
+  --rec-danger-bg: #FFF0F2;
+  --rec-success-text: #14623E;
+  --rec-success-bg: #E3F7E8;
+  --rec-warning-text: #724400;
+  --rec-warning-bg: #FFF0CA;
+  --rec-info-text: #154F98;
+  --rec-info-bg: #E8F1FF;
+}
+
+.dark {
+  --rec-primary: #61E4CB;
+  --rec-primary-strong: #95F2DF;
+  --rec-cta: #61E4CB;
+  --rec-text-on-cta: #062D30;
+  --rec-text-on-primary: #062D30;
+  --rec-ink: #FFFBF1;
+  --rec-title: #FFFBF1;
+  --rec-text-primary: #F0FAF7;
+  --rec-text-secondary: #CCE3DF;
+  --rec-text-muted: #ADCBC7;
+  --rec-text-subtle: #A4C5BF;
+  --rec-bg-base: #082629;
+  --rec-bg-elevated: #103639;
+  --rec-bg-muted: #194446;
+  --rec-bg-subtle: #215052;
+  --rec-surface: #082629;
+  --rec-soft: #194446;
+  --rec-accent: #FFB547;
+  --rec-highlight: #FFB547;
+  --rec-on-highlight: #073E42;
+  --rec-earth: #FFCC78;
+  --rec-leaf: #23D3B8;
+  --rec-link: #76F4D9;
+  --rec-focus: #FFCE83;
+  --rec-border-control: #7FAAAB;
+  --rec-border-default: #34585A;
+  --rec-danger-text: #FFB8C2;
+  --rec-danger-bg: #501C28;
+  --rec-success-text: #A1ECC5;
+  --rec-success-bg: #103F30;
+  --rec-warning-text: #FFCD81;
+  --rec-warning-bg: #4A3519;
+  --rec-info-text: #BBD7FF;
+  --rec-info-bg: #173455;
+}
+
