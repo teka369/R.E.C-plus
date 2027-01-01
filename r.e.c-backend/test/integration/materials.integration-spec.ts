@@ -1335,6 +1335,16 @@ describe('Materials integration', () => {
           deletedAt: new Date(),
         },
       });
+      const transferredTeacher = await prisma.user.create({
+        data: {
+          institutionId: a.institution.id,
+          nombres: 'Autor',
+          apellidos: 'Trasladado',
+          email: `material-transferred-${a.institution.id}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'PROFESOR',
+        },
+      });
       const retiredSubject = await prisma.subject.create({
         data: {
           institutionId: a.institution.id,
@@ -1404,11 +1414,32 @@ describe('Materials integration', () => {
         const privateGroup = await prisma.studyMaterial.create({
           data: { ...base, groupId: sameGrade.id, title: 'Solo otro grupo' },
         });
-        // Separate FKs allow these inconsistent imported records.
+        // Existing DB trigger rejects a cross-school author at insert/update.
+        // A later teacher transfer can still invalidate an existing reference.
+        await expect(
+          prisma.studyMaterial.create({
+            data: {
+              ...base,
+              teacherId: b.profesor.id,
+              title: 'Autor ajeno directo',
+            },
+          }),
+        ).rejects.toThrow('Tenant violation');
+        const transferred = await prisma.studyMaterial.create({
+          data: {
+            ...base,
+            teacherId: transferredTeacher.id,
+            title: 'Autor ajeno',
+          },
+        });
+        await prisma.user.update({
+          where: { id: transferredTeacher.id },
+          data: { institutionId: b.institution.id },
+        });
+        // The existing trigger does not validate subject/grade provenance.
         const inconsistent = await prisma.studyMaterial.createManyAndReturn({
           data: [
             { ...base, subjectId: b.subject.id, title: 'Materia ajena' },
-            { ...base, teacherId: b.profesor.id, title: 'Autor ajeno' },
             { ...base, groupId: wrongGrade.id, title: 'Grado ajeno' },
             {
               ...base,
@@ -1417,6 +1448,7 @@ describe('Materials integration', () => {
             },
           ],
         });
+        inconsistent.push(transferred);
         const softDeleted = await prisma.studyMaterial.create({
           data: { ...base, deletedAt: new Date(), title: 'Material retirado' },
         });
