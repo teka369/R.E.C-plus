@@ -316,9 +316,43 @@ test('P0: competencias guarda solo la celda modificada y conserva borradores de 
     await expect(retry).toBeHidden();
     await expect(second).toHaveValue('3.6');
     expect(repeated).toBe(0);
+
+    // The server commits, but the browser loses the POST response. A second
+    // blur cannot resend the row; verification reads the values first.
+    await page.route('**/api/rec/performance/groups/**/academic', async route => {
+      const result = await route.fetch();
+      expect(result.status()).toBe(201);
+      await route.abort('failed');
+    }, { times: 1 });
+    await first.fill('4.5');
+    await page.getByText('Resumen por categoría (grupo)').click();
+    const check = page.getByRole('button', { name: 'Comprobar notas', exact: true });
+    await expect(check).toBeVisible();
+    await expect(first).toBeDisabled();
+    expect(repeated).toBe(1);
+    await check.click();
+    await expect(page.getByText('Los valores consultados coinciden con tu borrador.')).toBeVisible();
+    await page.getByRole('button', { name: 'Usar valores del servidor' }).click();
+    await expect(first).toHaveValue('4.5');
+    await expect(first).toBeEnabled();
+    expect(repeated).toBe(1);
+
+    // A write that never reaches the server must also be checked rather than
+    // replayed on blur. The user can inspect the discrepancy and discard.
+    await page.route('**/api/rec/performance/groups/**/academic', route => route.abort('failed'), { times: 1 });
+    await first.fill('4.7');
+    await page.getByText('Resumen por categoría (grupo)').click();
+    await expect(check).toBeVisible();
+    await check.click();
+    await expect(page.getByText('Los valores del servidor son distintos. Revisa antes de decidir.')).toBeVisible();
+    await expect(page.getByText('Competencia QA A: borrador 4.7 · servidor 4.5')).toBeVisible();
+    await expect(first).toBeDisabled();
+    await page.getByRole('button', { name: 'Usar valores del servidor' }).click();
+    await expect(first).toHaveValue('4.5');
+    expect(repeated).toBe(2);
     await page.reload();
     await page.getByRole('button',{name:displayName(fixture.users.nota)}).click();
-    await expect(first).toHaveValue('4.2');
+    await expect(first).toHaveValue('4.5');
     await expect(second).toHaveValue('3.6');
   }finally{
     releaseFirst();

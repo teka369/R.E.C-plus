@@ -803,6 +803,7 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
                                   if(Number(selectedGroupRef.current)!==gid) return;
                                   setOverview(current=>current?.group.id===gid?data:current);
                                   if(rows) setGroupOfferings(rows);
+                                  return data;
                                 }}
                               />
                             );

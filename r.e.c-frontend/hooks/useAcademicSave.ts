@@ -24,7 +24,7 @@ type Events = {
   onRead: (data: GroupAcademicOverview, target: Target, confirmed: boolean) => void;
 };
 
-function rejected(cause: unknown) {
+export function academicWriteRejected(cause: unknown) {
   const status = (cause as { response?: { status?: number } } | null)?.response?.status;
   return status != null && status >= 400 && status < 500 && status !== 408;
 }
@@ -72,7 +72,7 @@ export function useAcademicSave({ onRead, onError }: Events) {
       );
       receipt = { id: record.id, updatedAt: record.updatedAt };
     } catch (cause) {
-      if (rejected(cause)) {
+      if (academicWriteRejected(cause)) {
         transition(null);
         onError(getErrorMessage(cause, "Revisa los datos antes de volver a guardar."));
       } else {
