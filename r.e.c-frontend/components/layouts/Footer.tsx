@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { PRIVACY_NOTICE } from "@/lib/privacyNotice";
 import { FiMail, FiPhone, FiMapPin } from "react-icons/fi";
 import { FaWhatsapp } from "react-icons/fa";
 import RecMark from "@/components/brand/RecMark";
@@ -29,6 +30,7 @@ export default function Footer() {
       links: [
         { label: "Portafolio", href: "/portafolio" },
         { label: "Login", href: "/login" },
+        { label: PRIVACY_NOTICE.label, href: PRIVACY_NOTICE.href },
       ],
     },
     {

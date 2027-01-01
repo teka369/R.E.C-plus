@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import PrivacyNoticeLink from "@/components/public/PrivacyNoticeLink";
 import { isAxiosError } from "axios";
 import Navbar from "@/components/layouts/Navbar";
 import PasswordChangedNotice from "@/components/auth/PasswordChangedNotice";
@@ -159,6 +160,7 @@ export default function AccesoSecretariaPage() {
             <p className="mt-1 text-sm text-rec-text-muted">Ingresa con credenciales autorizadas del area administrativa.</p>
 
             <PasswordChangedNotice />
+            <PrivacyNoticeLink />
             <form onSubmit={onSubmit} className="mt-6 flex flex-col gap-4" noValidate>
               <label className="text-sm font-semibold text-rec-text-secondary" htmlFor="secretaria-email">Correo</label>
               <input

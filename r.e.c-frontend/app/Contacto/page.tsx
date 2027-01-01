@@ -4,6 +4,7 @@ import Navbar from "@/components/layouts/Navbar";
 import Footer from "@/components/layouts/Footer";
 import { FaWhatsapp } from "react-icons/fa";
 import ContactMessage from "@/components/public/ContactMessage";
+import PrivacyNoticeLink from "@/components/public/PrivacyNoticeLink";
 import {
   REC_CONTACT_EMAIL,
   REC_CONTACT_MAILTO,
@@ -80,6 +81,8 @@ export default function ContactoPage() {
       <section className="mx-auto max-w-3xl px-6 py-12">
         <h2 className="text-2xl font-semibold text-rec-text-primary">Escribir</h2>
         <div className="mt-4">
+          <PrivacyNoticeLink />
+          <p className="my-3 text-sm text-rec-text-muted">Para una consulta general, evita enviar datos de estudiantes, contraseñas o capturas sin anonimizar.</p>
           <ContactMessage />
         </div>
       </section>
