@@ -933,6 +933,20 @@ describe('MaterialsService (unit)', () => {
   });
 
   describe('listSyllabi', () => {
+    it('scopes secretary history to coherent school references without hiding retired subjects', async () => {
+      prisma.syllabus.findMany.mockResolvedValue([]);
+      await service.listSyllabi(secretaria);
+      expect(prisma.syllabus.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            group: { institutionId: 1, grade: { institutionId: 1 } },
+            subject: { institutionId: 1 },
+            teacher: { institutionId: 1 },
+          },
+        }),
+      );
+    });
+
     it('retorna todos los temarios para secretaria', async () => {
       prisma.syllabus.findMany.mockResolvedValue([{ id: 1 }]);
 
@@ -978,6 +992,73 @@ describe('MaterialsService (unit)', () => {
   });
 
   describe('getSyllabus', () => {
+    it('rejects incoherent secretary detail without loading unscoped content', async () => {
+      prisma.syllabus.findFirst.mockResolvedValue(null);
+      prisma.syllabus.findUnique.mockResolvedValue({
+        id: 7,
+        group: { institutionId: 1 },
+        title: 'Incoherent foreign subject',
+      });
+      await expect(service.getSyllabus(secretaria, 7)).rejects.toThrow(
+        ForbiddenException,
+      );
+      expect(prisma.syllabus.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            id: 7,
+            group: { institutionId: 1, grade: { institutionId: 1 } },
+            subject: { institutionId: 1 },
+            teacher: { institutionId: 1 },
+          },
+        }),
+      );
+      expect(prisma.syllabus.findUnique).toHaveBeenCalledWith({
+        where: { id: 7 },
+        select: { id: true },
+      });
+    });
+
+    it('reads only syllabus identity before checking the teacher curriculum and scoped detail', async () => {
+      const row = {
+        id: 7,
+        groupId: 5,
+        subjectId: 3,
+        teacherId: profesor.userId,
+        group: { institutionId: 1 },
+        teacher: { institutionId: 1 },
+        status: 'ARCHIVADO',
+        title: 'Own archived syllabus',
+      };
+      prisma.syllabus.findUnique.mockResolvedValue(row);
+      prisma.syllabus.findFirst.mockResolvedValue(row);
+      prisma.$queryRaw.mockResolvedValue([
+        { id: 1, groupId: 5, subjectId: 3, curriculumActive: true },
+      ]);
+      expect(await service.getSyllabus(profesor, 7)).toMatchObject({
+        id: 7,
+        status: 'ARCHIVADO',
+      });
+      expect(prisma.syllabus.findUnique).toHaveBeenCalledWith({
+        where: { id: 7 },
+        select: {
+          groupId: true,
+          subjectId: true,
+          group: { select: { institutionId: true } },
+        },
+      });
+      expect(prisma.syllabus.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            id: 7,
+            group: { institutionId: 1, grade: { institutionId: 1 } },
+            subject: { institutionId: 1, deletedAt: null },
+            teacher: { institutionId: 1 },
+            OR: [{ teacherId: profesor.userId }, { status: 'ACTIVO' }],
+          },
+        }),
+      );
+    });
+
     it('denies platform syllabus detail before querying', async () => {
       await expect(service.getSyllabus(superAdmin, 1)).rejects.toThrow(
         ForbiddenException,

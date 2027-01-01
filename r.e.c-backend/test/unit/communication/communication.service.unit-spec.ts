@@ -8,6 +8,7 @@ describe('CommunicationService (unit)', () => {
     feedback: {
       create: jest.fn(),
       findUnique: jest.fn(),
+      findFirst: jest.fn(),
       findMany: jest.fn(),
       update: jest.fn(),
       delete: jest.fn(),
@@ -22,6 +23,7 @@ describe('CommunicationService (unit)', () => {
       createMany: jest.fn(),
     },
     $queryRaw: jest.fn(),
+    $transaction: jest.fn(),
     group: { findFirst: jest.fn() },
     user: { findFirst: jest.fn(), findUnique: jest.fn() },
     studentGroup: {
@@ -85,6 +87,15 @@ describe('CommunicationService (unit)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prisma.feedback.findFirst.mockReset().mockResolvedValue(null);
+    prisma.feedback.update.mockReset();
+    prisma.feedbackStrength.deleteMany.mockReset();
+    prisma.feedbackStrength.createMany.mockReset();
+    prisma.feedbackImprovement.deleteMany.mockReset();
+    prisma.feedbackImprovement.createMany.mockReset();
+    prisma.$transaction.mockImplementation(
+      (callback: (tx: typeof prisma) => Promise<unknown>) => callback(prisma),
+    );
     service = new CommunicationService(
       prisma as never,
       appGatewayService as never,
@@ -184,15 +195,125 @@ describe('CommunicationService (unit)', () => {
   });
 
   describe('updateFeedback', () => {
-    it('actualiza feedback del autor', async () => {
-      prisma.$queryRaw.mockResolvedValue([{ allowed: true }]);
-      prisma.feedback.findUnique.mockResolvedValue({
-        id: 1,
-        groupId: 10,
-        subjectId: 1,
-        teacherId: 5,
-        group: { institutionId: 100 },
+    const current = {
+      id: 1,
+      groupId: 10,
+      subjectId: 1,
+      studentId: 20,
+      teacherId: 5,
+      title: 'Before',
+      group: { institutionId: 100 },
+    };
+    const coherentWhere = {
+      group: { institutionId: 100, grade: { institutionId: 100 } },
+      student: { institutionId: 100 },
+      teacher: { institutionId: 100 },
+      OR: [{ subjectId: null }, { subject: { institutionId: 100 } }],
+    };
+    function mockAcademicLocks() {
+      prisma.$queryRaw.mockImplementation((parts: TemplateStringsArray) => {
+        const sql = parts.join('');
+        if (sql.includes('FROM "User"') && sql.includes('FOR NO KEY UPDATE'))
+          return [
+            {
+              id: 5,
+              role: 'PROFESOR',
+              institutionId: 100,
+              deletedAt: null,
+              authVersion: 0,
+            },
+            {
+              id: 20,
+              role: 'ESTUDIANTE',
+              institutionId: 100,
+              deletedAt: null,
+              authVersion: 0,
+            },
+          ];
+        if (sql.includes('FROM "Institution"'))
+          return [{ id: 100, activa: true, deletedAt: null, authVersion: 0 }];
+        return [{ allowed: true }];
       });
+    }
+
+    it.each(['child', 'root'] as const)(
+      'rolls both collections back on a %s write failure without notification',
+      async (failure) => {
+        mockAcademicLocks();
+        prisma.feedback.findUnique.mockResolvedValue(current);
+        prisma.feedback.findFirst.mockResolvedValue(current);
+        let strengths = ['Old strength'];
+        let improvements = ['Old improvement'];
+        prisma.$transaction.mockImplementation(async (callback) => {
+          const previousStrengths = [...strengths];
+          const previousImprovements = [...improvements];
+          try {
+            return await callback(prisma);
+          } catch (error) {
+            strengths = previousStrengths;
+            improvements = previousImprovements;
+            throw error;
+          }
+        });
+        prisma.feedbackStrength.deleteMany.mockImplementation(() => {
+          strengths = [];
+          return { count: 1 };
+        });
+        prisma.feedbackStrength.createMany.mockImplementation(() => {
+          strengths = ['New strength'];
+          return { count: 1 };
+        });
+        prisma.feedbackImprovement.deleteMany.mockImplementation(() => {
+          improvements = [];
+          return { count: 1 };
+        });
+        prisma.feedbackImprovement.createMany.mockImplementation(() => {
+          if (failure === 'child') throw new Error('Synthetic child failure');
+          improvements = ['New improvement'];
+          return { count: 1 };
+        });
+        prisma.feedback.update.mockRejectedValue(
+          new Error('Synthetic root failure'),
+        );
+        await expect(
+          service.updateFeedback(
+            1,
+            {
+              strengths: { items: ['New strength'] },
+              improvements: { items: ['New improvement'] },
+              title: 'New title',
+            },
+            profesorActor,
+          ),
+        ).rejects.toThrow(`Synthetic ${failure} failure`);
+        expect(strengths).toEqual(['Old strength']);
+        expect(improvements).toEqual(['Old improvement']);
+        expect(prisma.notification.create).not.toHaveBeenCalled();
+      },
+    );
+
+    it('rejects an incoherent observation before mutating child rows', async () => {
+      mockAcademicLocks();
+      prisma.feedback.findUnique.mockResolvedValue(current);
+      prisma.feedback.findFirst.mockResolvedValue(null);
+      prisma.feedback.update.mockResolvedValue(current);
+      await expect(
+        service.updateFeedback(1, { strengths: { items: [] } }, profesorActor),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.feedback.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { ...coherentWhere, id: 1, teacherId: 5 },
+          select: { studentId: true },
+        }),
+      );
+      expect(prisma.feedbackStrength.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.feedbackImprovement.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.feedback.update).not.toHaveBeenCalled();
+    });
+
+    it('actualiza feedback del autor', async () => {
+      mockAcademicLocks();
+      prisma.feedback.findFirst.mockResolvedValue(current);
       prisma.feedback.update.mockResolvedValue({
         id: 1,
         title: 'Actualizado',
@@ -276,6 +397,63 @@ describe('CommunicationService (unit)', () => {
         ForbiddenException,
       );
     });
+  });
+
+  describe('feedback tenant scope', () => {
+    const scope = {
+      group: { institutionId: 100, grade: { institutionId: 100 } },
+      student: { institutionId: 100 },
+      teacher: { institutionId: 100 },
+      OR: [{ subjectId: null }, { subject: { institutionId: 100 } }],
+    };
+
+    it.each([
+      ['group', secretariaActor],
+      ['group', profesorActor],
+      ['student', secretariaActor],
+      ['student', estudianteActor],
+      ['student', profesorActor],
+    ] as const)(
+      'uses the same coherent institutional scope for %s rows and totals (%j)',
+      async (kind, actor) => {
+        prisma.feedback.findMany.mockResolvedValue([]);
+        prisma.feedback.count.mockResolvedValue(0);
+        prisma.studentGroup.findMany.mockResolvedValue([{ groupId: 10 }]);
+        prisma.$queryRaw.mockResolvedValue([
+          { allowed: true, groupId: 10, subjectId: 3 },
+        ]);
+        const result =
+          kind === 'group'
+            ? await service.listFeedbackByGroup(10, actor, {
+                page: 2,
+                limit: 3,
+              })
+            : await service.listFeedbackByStudent(20, actor, {
+                page: 2,
+                limit: 3,
+              });
+        const where = {
+          ...scope,
+          ...(kind === 'group' ? { groupId: 10 } : { studentId: 20 }),
+          ...(kind === 'student' && actor.role === UserRole.PROFESOR
+            ? { groupId: { in: [10] } }
+            : {}),
+        };
+        expect(result.meta).toEqual({
+          total: 0,
+          page: 2,
+          limit: 3,
+          totalPages: 0,
+        });
+        expect(prisma.feedback.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({ where, skip: 3, take: 3 }),
+        );
+        expect(prisma.feedback.count).toHaveBeenCalledWith({ where });
+        expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+          isolationLevel: 'RepeatableRead',
+        });
+      },
+    );
   });
 
   describe('listFeedbackByGroup', () => {

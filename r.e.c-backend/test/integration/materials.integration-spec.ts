@@ -898,6 +898,222 @@ describe('Materials integration', () => {
   // ─── Syllabus ────────────────────────────────────────────────────────────
 
   describe('Syllabus', () => {
+    it('P0 syllabus list and detail protect institutional references while secretary retains coherent history', async () => {
+      const a = tenantA;
+      const b = tenantB;
+      const school = a.institution.id;
+      const secretary = await prisma.user.create({
+        data: {
+          institutionId: school,
+          nombres: 'Secretaria',
+          apellidos: 'Temarios',
+          email: `syllabus-secretary-${school}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'SECRETARIA',
+        },
+      });
+      const secretaryB = await prisma.user.create({
+        data: {
+          institutionId: b.institution.id,
+          nombres: 'Secretaria',
+          apellidos: 'Temarios B',
+          email: `syllabus-secretary-${b.institution.id}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'SECRETARIA',
+        },
+      });
+      const secretaryToken = await loginUser(app!, secretary.email);
+      const secretaryBToken = await loginUser(app!, secretaryB.email);
+      const peer = await prisma.user.create({
+        data: {
+          institutionId: school,
+          nombres: 'Autor',
+          apellidos: 'Archivado',
+          email: `syllabus-archived-${school}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'PROFESOR',
+          deletedAt: new Date(),
+        },
+      });
+      const transferred = await prisma.user.create({
+        data: {
+          institutionId: school,
+          nombres: 'Autor',
+          apellidos: 'Trasladado',
+          email: `syllabus-transferred-${school}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'PROFESOR',
+        },
+      });
+      const retired = await prisma.subject.create({
+        data: {
+          institutionId: school,
+          nombre: 'Materia retirada',
+          deletedAt: new Date(),
+        },
+      });
+      const badGroup = await prisma.group.create({
+        data: {
+          institutionId: school,
+          gradeId: b.grade.id,
+          nombre: 'Grado ajeno',
+        },
+      });
+      const base = {
+        groupId: a.group.id,
+        subjectId: a.subject.id,
+        teacherId: a.profesor.id,
+        status: 'ACTIVO' as const,
+      };
+      const active = await prisma.syllabus.create({
+        data: { ...base, title: 'Publicado', content: 'Contenido válido' },
+      });
+      const draft = await prisma.syllabus.create({
+        data: { ...base, title: 'Borrador propio', status: 'BORRADOR' },
+      });
+      const archived = await prisma.syllabus.create({
+        data: { ...base, title: 'Histórico propio', status: 'ARCHIVADO' },
+      });
+      const peerActive = await prisma.syllabus.create({
+        data: {
+          ...base,
+          teacherId: peer.id,
+          title: 'Publicado por autor archivado',
+        },
+      });
+      const peerDraft = await prisma.syllabus.create({
+        data: {
+          ...base,
+          teacherId: peer.id,
+          title: 'Borrador ajeno',
+          status: 'BORRADOR',
+        },
+      });
+      const historical = await prisma.syllabus.create({
+        data: {
+          ...base,
+          subjectId: retired.id,
+          teacherId: peer.id,
+          title: 'Temario histórico retirado',
+          status: 'ARCHIVADO',
+        },
+      });
+      const invalid = await Promise.all([
+        prisma.syllabus.create({
+          data: {
+            ...base,
+            subjectId: b.subject.id,
+            title: 'Materia ajena',
+            content: 'No exponer materia ajena',
+          },
+        }),
+        prisma.syllabus.create({
+          data: {
+            ...base,
+            groupId: badGroup.id,
+            title: 'Grado ajeno',
+            content: 'No exponer grado ajeno',
+          },
+        }),
+        prisma.syllabus.create({
+          data: {
+            ...base,
+            teacherId: transferred.id,
+            title: 'Autor trasladado',
+            content: 'No exponer autor trasladado',
+          },
+        }),
+      ]);
+      await prisma.user.update({
+        where: { id: transferred.id },
+        data: { institutionId: b.institution.id },
+      });
+      const foreign = await prisma.syllabus.create({
+        data: {
+          groupId: b.group.id,
+          subjectId: b.subject.id,
+          teacherId: b.profesor.id,
+          title: 'Temario de colegio B',
+          status: 'ACTIVO',
+        },
+      });
+      const api = (token: string, id?: number) =>
+        request(app!.getHttpServer())
+          .get(
+            id === undefined
+              ? '/materials/syllabi'
+              : `/materials/syllabi/${id}`,
+          )
+          .set('Authorization', `Bearer ${token}`);
+      const expected = [
+        {
+          token: secretaryToken,
+          rows: [active, draft, archived, peerActive, peerDraft, historical],
+        },
+        { token: a.profesorToken, rows: [active, draft, archived, peerActive] },
+        { token: a.estudianteToken, rows: [active, peerActive] },
+        { token: secretaryBToken, rows: [foreign] },
+        { token: b.estudianteToken, rows: [foreign] },
+      ];
+      for (const { token, rows } of expected) {
+        const list = await api(token);
+        expect(list.status).toBe(200);
+        expect(
+          list.body
+            .map((row: { id: number }) => row.id)
+            .sort((x: number, y: number) => x - y),
+        ).toEqual(rows.map((row) => row.id).sort((x, y) => x - y));
+        for (const row of rows) {
+          const detail = await api(token, row.id);
+          expect(detail.status).toBe(200);
+          expect(detail.body).toMatchObject({
+            id: row.id,
+            title: row.title,
+            status: row.status,
+            content: row.content,
+          });
+        }
+      }
+      for (const row of [...invalid, foreign]) {
+        const secretaryDetail = await api(secretaryToken, row.id);
+        expect(secretaryDetail.status).toBe(403);
+        expect(secretaryDetail.body).not.toHaveProperty('content');
+        expect([403, 404]).toContain(
+          (await api(a.profesorToken, row.id)).status,
+        );
+        expect((await api(a.estudianteToken, row.id)).status).toBe(404);
+      }
+      expect((await api(secretaryBToken, active.id)).status).toBe(403);
+      expect((await api(a.profesorToken, peerDraft.id)).status).toBe(404);
+      expect((await api(a.profesorToken, historical.id)).status).toBe(403);
+      expect((await api(a.estudianteToken, draft.id)).status).toBe(404);
+      expect((await api(a.estudianteToken, archived.id)).status).toBe(404);
+      expect((await api(secretaryToken, 2147483647)).status).toBe(404);
+      const overview = await request(app!.getHttpServer())
+        .get('/materials/syllabi/student-overview')
+        .set('Authorization', `Bearer ${a.estudianteToken}`);
+      expect(overview.status).toBe(200);
+      expect(
+        overview.body.syllabi
+          .map((row: { id: number }) => row.id)
+          .sort((x: number, y: number) => x - y),
+      ).toEqual([active.id, peerActive.id]);
+      for (const row of [
+        ...invalid,
+        active,
+        draft,
+        archived,
+        peerActive,
+        peerDraft,
+        historical,
+        foreign,
+      ]) {
+        expect(
+          await prisma.syllabus.findUnique({ where: { id: row.id } }),
+        ).toEqual(row);
+      }
+    });
+
     it('P0 publication is explicit: student API, detail and dashboard expose only published current group subjects; notices follow publication', async () => {
       const a = tenantA;
       const group = await prisma.group.create({
