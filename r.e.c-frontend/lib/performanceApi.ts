@@ -250,13 +250,13 @@ export const performanceApi = {
     return res.data;
   },
 
-  async getByGroup(groupId: number): Promise<GradePerformance | null> {
-    const res = await api.get<GradePerformance | null>(`/performance/groups/${groupId}`);
+  async getByGroup(groupId: number, signal?: AbortSignal): Promise<GradePerformance | null> {
+    const res = await api.get<GradePerformance | null>(`/performance/groups/${groupId}`, { signal });
     return res.data;
   },
 
-  async getGradeRanking(gradeId: number): Promise<GradeRankingRow[]> {
-    const res = await api.get<GradeRankingRow[]>(`/performance/grades/${gradeId}/ranking`);
+  async getGradeRanking(gradeId: number, signal?: AbortSignal): Promise<GradeRankingRow[]> {
+    const res = await api.get<GradeRankingRow[]>(`/performance/grades/${gradeId}/ranking`, { signal });
     return res.data;
   },
 
