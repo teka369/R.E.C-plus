@@ -362,7 +362,7 @@ export class PerformanceService extends TenantScopedService {
     });
     if (!activePeriod) {
       throw new NotFoundException(
-        'No hay período académico activo. Ejecute seed-active-period.js primero.',
+        'No hay período académico activo. Contacta a Secretaría.',
       );
     }
     const previous = await this.getPersistedGroupPerformance(
@@ -1115,13 +1115,23 @@ export class PerformanceService extends TenantScopedService {
         record.academicOfferingId != null
           ? (evalByOfferingForStudent.get(record.academicOfferingId) ?? [])
           : [];
-      const promedioMateria = this.computePromedioFromEvalGrades(
-        evaluaciones
-          .map((e: { grade?: number; nota?: number }) =>
-            version === 2 ? e.grade : e.nota,
-          )
-          .filter((x): x is number => typeof x === 'number'),
-      );
+      const promedioMateria =
+        gradingPolicyV2?.policy.gradingMode === GradingMode.SIMPLE
+          ? this.computeWeightedPromedio(
+              evaluaciones.map(
+                (e: { grade: number; weight: number | null }) => ({
+                  nota: e.grade,
+                  porcentaje: e.weight,
+                }),
+              ),
+            )
+          : this.computePromedioFromEvalGrades(
+              evaluaciones
+                .map((e: { grade?: number; nota?: number }) =>
+                  version === 2 ? e.grade : e.nota,
+                )
+                .filter((x): x is number => typeof x === 'number'),
+            );
       return {
         id: record.publicId,
         subjectId: record.subjectId,
@@ -1356,6 +1366,18 @@ export class PerformanceService extends TenantScopedService {
       groupEvalIndex.set(key, list);
     });
 
+    const institutionIdForPeriod =
+      actor.role === UserRole.SUPER_ADMIN
+        ? group.institutionId
+        : this.getActorInstitutionId(actor);
+
+    const gradingPolicyGroupV2 =
+      version === 2
+        ? await this.getInstitutionGradingPolicyWithWeights(
+            institutionIdForPeriod,
+          )
+        : null;
+
     const normalizedStudents = students.map((item) => {
       const studentRecords = byStudent.get(item.student.id) ?? [];
 
@@ -1365,9 +1387,12 @@ export class PerformanceService extends TenantScopedService {
             ? (groupEvalIndex.get(`${item.id}_${record.academicOfferingId}`) ??
               [])
             : [];
-        const promedioMateria = this.computePromedioFromEvalGrades(
-          evaluaciones.map((e) => e.nota),
-        );
+        const promedioMateria =
+          gradingPolicyGroupV2?.policy.gradingMode === GradingMode.SIMPLE
+            ? this.computeWeightedPromedio(evaluaciones)
+            : this.computePromedioFromEvalGrades(
+                evaluaciones.map((e) => e.nota),
+              );
         return {
           id: record.publicId,
           subjectId: record.subjectId,
@@ -1406,8 +1431,7 @@ export class PerformanceService extends TenantScopedService {
     });
 
     // Métricas canónicas de cabecera para UI (Fase A).
-    // TODO(Fase B): mover umbrales/escala a InstitutionGradingPolicy.
-    const passingThreshold = 3.0;
+    const passingThreshold = gradingPolicyGroupV2?.policy.passingThreshold ?? 3;
     const studentsWithGrade = normalizedStudents.filter(
       (s) => typeof s.promedioGeneral === 'number',
     );
@@ -1423,11 +1447,6 @@ export class PerformanceService extends TenantScopedService {
       totalStudents > 0
         ? Number(((approvedCount / totalStudents) * 100).toFixed(2))
         : 0;
-
-    const institutionIdForPeriod =
-      actor.role === UserRole.SUPER_ADMIN
-        ? group.institutionId
-        : this.getActorInstitutionId(actor);
 
     const academicPeriodV2 =
       version === 2
@@ -1476,13 +1495,6 @@ export class PerformanceService extends TenantScopedService {
       termSlotsDerived.size > 0
         ? Array.from(termSlotsDerived).sort((a, b) => a - b)
         : [1, 2, 3, 4];
-
-    const gradingPolicyGroupV2 =
-      version === 2
-        ? await this.getInstitutionGradingPolicyWithWeights(
-            institutionIdForPeriod,
-          )
-        : null;
 
     return {
       group: {

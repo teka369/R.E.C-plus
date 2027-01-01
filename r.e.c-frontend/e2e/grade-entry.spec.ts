@@ -143,7 +143,7 @@ test('P0: docente conserva borrador de nota al cambiar el filtro de período', a
     .last()
     .fill('Borrador local QA');
   await page.getByPlaceholder('Nota').last().fill('4.25');
-  const filter = page.getByLabel('Período (filtro)');
+  const filter = page.getByLabel('Corte (filtro)');
   await filter.selectOption('2');
   await filter.selectOption('all');
   await expect(
@@ -308,4 +308,29 @@ test('P0: competencias guarda solo la celda modificada y conserva borradores de 
     }
     await secretaria.close();
   }
+});
+
+test('Promedio docente ponderado, peso borrado y corte vacío sin arrastrar la definitiva', async ({ page }) => {
+  const fixture = loadE2eFixture();
+  await page.goto('/docente/gestion-academica');
+  await dismissWelcomeIfPresent(page);
+  await expect(page.getByLabel('Grupo activo')).toContainText(fixture.teacherGroupLabel, { timeout: 20_000 });
+  await page.getByRole('button', { name: displayName(fixture.users.asistencia) }).click();
+  const card = page.getByRole('button', { name: fixture.subject, exact: true });
+  await card.click();
+  const filter = page.getByLabel('Corte (filtro)');
+  await filter.selectOption('3');
+  for (const [title, weight, value] of [['Prueba A', '80', '2'], ['Prueba B', '20', '4']]) {
+    await page.getByRole('button', { name: 'Nueva evaluación' }).click();
+    await page.getByPlaceholder('Título de la evaluación').last().fill(title);
+    await page.getByLabel('Peso de ' + title).fill(weight);
+    await page.getByPlaceholder('Nota', { exact: true }).last().fill(value);
+  }
+  await expect(card).toHaveAccessibleDescription(/2\.40 · En riesgo/);
+  await filter.selectOption('4');
+  await expect(card).toHaveAccessibleDescription(/Sin notas en este corte/);
+  await filter.selectOption('3');
+  await page.getByLabel('Peso de Prueba B').clear();
+  await expect(card).toHaveAccessibleDescription(/2\.00 · En riesgo/);
+  await expect(page.getByText(/Notas sin peso positivo que no cuentan/)).toBeVisible();
 });

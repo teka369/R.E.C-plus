@@ -249,3 +249,34 @@ test.describe('P0 ayuda táctil', () => {
     await expect(card).toHaveAttribute('aria-expanded', 'true');
   });
 });
+
+test('Cortes sin notas, ajuste manual y máximo real con una actividad pendiente', async ({ page }) => {
+  const fixture = loadE2eFixture();
+  await page.route(/\/performance\/students\/\d+\/academic\?v=2$/, async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    const record = data.records.find((r: { subject: { nombre: string } }) => r.subject.nombre === fixture.subject);
+    record.evaluaciones = [{ title: 'Taller', grade: 2, weight: 80, termSlot: 1, orden: 1 }];
+    Object.assign(record, { notaFinal: 3.7, finalSource: 'OVERRIDE', finalOverride: 3.7 });
+    await route.fulfill({ response, json: { ...data, termSlotsAvailable: [1, 2] } });
+  });
+  await page.goto('/estudiante/gestion-academica');
+  await dismissWelcomeIfPresent(page);
+  const card = page.getByRole('button', { name: fixture.subject, exact: true });
+  const filter = page.getByLabel('Corte (filtro)');
+  await expect(card).toHaveAccessibleDescription(/3\.70/);
+  await card.click();
+  await filter.selectOption('2');
+  await expect(card).toHaveAccessibleDescription(/Sin nota/);
+  await filter.selectOption('1');
+  await expect(card).toHaveAccessibleDescription(/2\.00/);
+  await page.getByRole('button', { name: 'Simular', exact: true }).click();
+  await page.getByRole('button', { name: 'Agregar nota hipotética' }).click();
+  await page.getByLabel('Peso simulado de Hipotética 2').fill('20');
+  await expect(page.getByText(/el máximo posible es 2\.60/)).toBeVisible();
+  await page.getByLabel('Nota simulada de Hipotética 2').fill('4');
+  await expect(page.getByText('2.40', { exact: true })).toBeVisible();
+  await filter.selectOption('all');
+  await expect(card).toHaveAccessibleDescription(/3\.70/);
+  await expect(page.getByText('Promedio simulado')).toHaveCount(0);
+});
