@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useAuth } from "@/hooks/useAuth";
 import { usePathname } from "next/navigation";
 import { useMemo, useRef, useState, useEffect } from "react";
-import Image from "next/image";
+import RecMark from "@/components/brand/RecMark";
 import ThemeToggle from "@/components/ui/ThemeToggle";
 import { REC_WHATSAPP_URL } from "@/lib/siteContact";
 import { FaWhatsapp } from "react-icons/fa";
@@ -88,15 +88,8 @@ export default function Navbar() {
         {/* Brand */}
         <div className="flex items-center gap-2">
           <Link href="/" prefetch={false} className="flex items-center gap-3" aria-label="Ir a inicio">
-            <Image
-              src="/logo.webp"
-              alt="Logo R.E.C"
-              width={160}
-              height={160}
-              className="rec-logo-on-dark h-14 w-14 object-contain sm:h-16 sm:w-16"
-              priority
-            />
-            <span className="text-lg font-bold text-[color:var(--rec-primary)]">R.E.C</span>
+            <RecMark className="h-11 w-11 sm:h-12 sm:w-12" priority />
+            <span className="text-lg font-black tracking-tight text-rec-title">R.E.C</span>
           </Link>
         </div>
 
@@ -383,14 +376,8 @@ export default function Navbar() {
             style={{ backgroundColor: "var(--rec-bg-elevated)" }}
           >
             <Link href="/" prefetch={false} className="flex items-center gap-2 text-[color:var(--rec-primary)]" onClick={() => setMobileOpen(false)} aria-label="Ir a inicio">
-              <Image
-                src="/logo.webp"
-                alt="Logo R.E.C"
-                width={128}
-                height={128}
-                className="rec-logo-on-dark h-14 w-14 object-contain"
-              />
-              <span className="text-lg font-bold">R.E.C</span>
+              <RecMark className="h-11 w-11" />
+              <span className="text-lg font-black tracking-tight text-rec-title">R.E.C</span>
             </Link>
             <div className="flex items-center gap-2">
               <ThemeToggle />

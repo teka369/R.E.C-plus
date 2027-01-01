@@ -158,15 +158,6 @@ button {
 	border-color: var(--rec-nav-border);
 }
 
-/**
- * Logos raster pensados para fondo claro: en tema oscuro ajusta luminancia/matiz vía filter
- * (sin segunda imagen ni caja blanca). El footer usa fondo oscuro también en tema claro.
- */
-.dark .rec-logo-on-dark,
-.rec-footer-glass .rec-logo-on-dark {
-	filter: invert(1) hue-rotate(180deg) brightness(1.06) saturate(1.12);
-}
-
 .rec-footer-glass {
 	border-color: var(--rec-footer-border);
 	background:

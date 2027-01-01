@@ -51,8 +51,8 @@ export const metadata: Metadata = {
       "Plataforma integral de gestión académica para instituciones educativas en Colombia.",
   },
   icons: {
-    icon: "/logo2.webp",
-    apple: "/logo2.webp",
+    icon: { url: "/brand/rec-mark.svg", type: "image/svg+xml" },
+    apple: { url: "/brand/rec-apple-touch.png", sizes: "180x180", type: "image/png" },
   },
   robots: {
     index: true,

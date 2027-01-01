@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { FiMail, FiPhone, FiMapPin } from "react-icons/fi";
 import { FaWhatsapp } from "react-icons/fa";
-import Image from "next/image";
+import RecMark from "@/components/brand/RecMark";
 import {
   REC_CONTACT_MAILTO,
   REC_CONTACT_PHONE_DISPLAY,
@@ -53,14 +53,8 @@ export default function Footer() {
           {/* Columna de Marca */}
           <div className="col-span-1 flex flex-col gap-4 lg:col-span-1">
             <div className="flex items-center gap-2">
-              <Image
-                src="/logo.webp"
-                alt="Logo R.E.C"
-                width={96}
-                height={96}
-                className="rec-logo-on-dark h-10 w-10 object-contain"
-              />
-              <span className="text-xl font-bold bg-gradient-to-r from-[color:var(--rec-accent)] to-[color:var(--rec-leaf)] bg-clip-text text-transparent">
+              <RecMark className="h-11 w-11" />
+              <span className="text-xl font-black tracking-tight text-rec-footer-fg">
                 R.E.C
               </span>
             </div>
