@@ -1,0 +1,14 @@
+M	docs/ui-redesign/RELEASE-READINESS-2027.md
+M	r.e.c-backend/src/academic/academic.service.ts
+M	r.e.c-backend/src/common/academic-offering-write.ts
+M	r.e.c-backend/src/performance/dto/student-academic.dto.ts
+M	r.e.c-backend/src/performance/performance.service.ts
+M	r.e.c-backend/test/integration/cross-tenant-isolation.integration-spec.ts
+M	r.e.c-backend/test/unit/academic/academic.service.unit-spec.ts
+M	r.e.c-backend/test/unit/performance/performance.service.unit-spec.ts
+M	r.e.c-frontend/app/(dashboard)/docente/gestion-academica/page.tsx
+M	r.e.c-frontend/components/docente/CompetencyGradeView.tsx
+M	r.e.c-frontend/e2e/academic-calculations.spec.ts
+M	r.e.c-frontend/e2e/grade-entry.spec.ts
+M	r.e.c-frontend/lib/academicGrades.ts
+M	r.e.c-frontend/lib/performanceApi.ts

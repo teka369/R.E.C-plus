@@ -1,0 +1,60 @@
+orden,id,prioridad,tipo,esfuerzo,horas,impacto,probabilidad,puntaje,dependencias
+1,T-022,Máxima,arreglar,S,1.5,5,4,13.333,
+2,T-001,Máxima,implementar,M,4,5,5,6.250,
+3,T-012,Máxima,implementar,M,4,5,4,5.000,
+4,T-026,Máxima,investigar,M,4,5,4,5.000,
+5,T-041,Máxima,investigar,M,4,5,4,5.000,T-001
+6,T-042,Máxima,implementar,M,4,5,4,5.000,T-041
+7,T-025,Máxima,investigar,M,4,5,3,3.750,
+8,T-015,Máxima,arreglar,L,16,5,4,1.250,
+9,T-027,Máxima,investigar,L,16,5,4,1.250,T-026
+10,T-011,Alta,arreglar,S,1.5,4,4,10.667,
+11,T-024,Alta,arreglar,S,1.5,4,4,10.667,T-025
+12,T-048,Alta,arreglar,S,1.5,4,4,10.667,
+13,T-031,Alta,implementar,M,4,5,4,5.000,T-001
+14,T-032,Alta,implementar,M,4,5,4,5.000,T-001
+15,T-036,Alta,investigar,M,4,5,4,5.000,T-026
+16,T-040,Alta,implementar,M,4,5,4,5.000,
+17,T-018,Alta,arreglar,M,4,4,5,5.000,
+18,T-005,Alta,quitar,M,4,4,4,4.000,
+19,T-016,Alta,arreglar,M,4,4,4,4.000,
+20,T-020,Alta,arreglar,M,4,4,4,4.000,T-018
+21,T-023,Alta,arreglar,M,4,4,4,4.000,
+22,T-034,Alta,mejorar,M,4,4,4,4.000,
+23,T-037,Alta,mejorar,M,4,4,4,4.000,
+24,T-038,Alta,arreglar,M,4,4,4,4.000,
+25,T-008,Alta,quitar,M,4,4,3,3.000,
+26,T-033,Alta,implementar,M,4,4,3,3.000,T-012
+27,T-050,Alta,investigar,M,4,4,3,3.000,
+28,T-006,Alta,implementar,L,16,5,4,1.250,T-015
+29,T-013,Alta,implementar,L,16,5,4,1.250,
+30,T-028,Alta,actualizar,L,16,5,4,1.250,
+31,T-029,Alta,actualizar,L,16,5,4,1.250,
+32,T-047,Alta,investigar,L,16,5,4,1.250,
+33,T-051,Alta,implementar,L,16,5,4,1.250,T-012 T-041
+34,T-035,Alta,implementar,L,16,4,4,1.000,T-026
+35,T-052,Alta,actualizar,L,16,4,4,1.000,T-029
+36,T-053,Alta,investigar,M,4,4,4,4.000,T-024 T-052
+37,T-054,Alta,investigar,M,4,4,4,4.000,T-001 T-032 T-036 T-053
+38,T-009,Media-alta,arreglar,S,1.5,4,4,10.667,
+39,T-002,Media-alta,mejorar,S,1.5,4,3,8.000,
+40,T-004,Media-alta,investigar,S,1.5,4,3,8.000,T-050
+41,T-007,Media-alta,mejorar,S,1.5,4,3,8.000,T-006
+42,T-057,Media-alta,arreglar,S,1.5,3,4,8.000,
+43,T-010,Media-alta,mejorar,S,1.5,3,3,6.000,
+44,T-017,Media-alta,arreglar,S,1.5,3,3,6.000,
+45,T-003,Media-alta,implementar,M,4,4,4,4.000,
+46,T-046,Media-alta,arreglar,M,4,4,4,4.000,T-026
+47,T-019,Media-alta,arreglar,M,4,4,3,3.000,T-018
+48,T-030,Media-alta,arreglar,M,4,4,3,3.000,
+49,T-039,Media-alta,mejorar,M,4,4,3,3.000,
+50,T-043,Media-alta,mejorar,M,4,4,3,3.000,T-027 T-035
+51,T-044,Media-alta,investigar,M,4,4,3,3.000,T-036 T-052
+52,T-049,Media-alta,mejorar,M,4,4,3,3.000,T-003
+53,T-063,Media-alta,arreglar,M,4,4,3,3.000,
+54,T-062,Media-alta,arreglar,M,4,3,4,3.000,
+55,T-045,Media-alta,investigar,M,4,3,3,2.250,
+56,T-058,Media-alta,mejorar,M,4,3,3,2.250,
+57,T-021,Media-baja,investigar,S,1.5,2,2,2.667,
+58,T-055,Media-baja,quitar,S,1.5,2,2,2.667,T-052
+59,T-059,Media-baja,arreglar,S,1.5,2,2,2.667,

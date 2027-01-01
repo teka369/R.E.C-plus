@@ -1,0 +1,77 @@
+﻿corte,prueba,salida,segundos,comando en laboratorio,nota
+base,aud,1,37,pnpm audit --json,"29, 12 altas"
+base,seccheck,0,69,node scripts/check-tracked-secrets.mjs,secret/upload guard ok
+base,out,1,97,pnpm -r outdated --format json,Versiones desactualizadas
+C,inst61,0,277,pnpm install --frozen-lockfile --network-concurrency=16 --reporter=append-only,
+C,gen61,0,26,pnpm --filter r.e.c-backend exec prisma generate,
+M,movinst,0,341,npm ci --no-fund --no-audit --ignore-scripts,
+M,movtype,2,30,node_modules/.bin/tsc --noEmit,La copia auxiliar de historia contaminaba el árbol inicial. Se aisló y se repitió.
+base,inst,1,362,pnpm install --frozen-lockfile --network-concurrency=20 --reporter=append-only,Timeout de descarga
+base,inst2,0,17,pnpm install --frozen-lockfile --prefer-offline --reporter=append-only,
+M,movlint,0,89,npm run lint,
+base,generate,0,57,pnpm --filter r.e.c-backend exec prisma generate,
+base,prod,1,12,pnpm audit --prod --json,"23, 10 altas"
+M,movtype2,0,97,node_modules/.bin/tsc --noEmit,
+C,migc61,0,124,pnpm run test:integration:migrate,
+M,movlint2,0,51,npm run lint,6 advertencias
+C,build61,0,202,pnpm --filter r.e.c-backend run build,
+base,buildback,0,259,pnpm --filter r.e.c-backend run build,
+base,apitypes,2,313,pnpm exec tsc --noEmit,6224 diagnósticos
+base,webtypes,0,313,pnpm exec tsc --noEmit,
+base,migmain,0,95,pnpm run test:integration:migrate,
+base,nestmain,1,117,pnpm run test:e2e,Exceso del límite de 5 s en hook
+base,typerecheck,0,216,pnpm exec tsc -p tsconfig.build.json --noEmit,
+C,unit61,1,558,pnpm --filter r.e.c-backend run test:unit --runInBand,801/802
+base,seedmain,0,115,pnpm run seed:e2e,
+C,screen,1,16,node LAB/screen.cjs,Intento inicial sin completar
+base,redismain,0,40,pnpm exec node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config test/jest-redis.json --runInBand --detectOpenHandles,
+M,maud,1,1137,npm audit --json,"54, 3 críticas y 22 altas"
+C,retry61,1,58,pnpm run test:unit --runInBand --runTestsByPath test/unit/retired-diagnostics.unit-spec.ts,
+M,movexpo,0,749,node_modules/.bin/expo export --platform android --output-dir LAB/export --max-workers 2,"Exportación de JS para Android, no AAB"
+M,mout,1,39,npm outdated --json,Versiones desactualizadas
+base,unit,1,571,pnpm --filter r.e.c-backend run test:unit --runInBand,776/780
+base,weblint,0,576,pnpm run lint,
+base,typetest,2,384,"pnpm exec tsc --noEmit --types node,jest",353 diagnósticos
+base,apilint,0,825,pnpm run lint,
+C,screen2,0,397,node LAB/screen.cjs,30 combinaciones en C
+C,intc61,124,1201,pnpm run test:integration,"Se alcanzó el límite de 1200 s, no es una suite completa"
+C,redisc61,0,15,pnpm exec node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config test/jest-redis.json --runInBand --detectOpenHandles,
+base,webbuild,0,442,pnpm run build,
+R,finalinst,0,3,pnpm install --frozen-lockfile --offline --reporter=append-only,Código 0 con aviso de preinstall de Prisma. Versiones declaradas admiten Node 26. Dotenv y skills sin ejecutar sus scripts opcionales.
+R,finalgen,0,3,pnpm --filter r.e.c-backend exec prisma generate,
+R,mig65,0,10,pnpm run test:integration:migrate,
+R,finalunit,0,31,pnpm --filter r.e.c-backend run test:unit --runInBand,813/813 en 47 suites
+R,nest65,0,10,pnpm run test:e2e,4/4
+R,redis65,0,4,pnpm exec node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config test/jest-redis.json --runInBand --detectOpenHandles,2/2
+R,instcomp,0,4,pnpm install --offline --frozen-lockfile --reporter=append-only,
+R,api65,0,43,pnpm run build,
+R,tiposb65,0,19,pnpm exec tsc -p tsconfig.build.json --noEmit,
+R,web65,0,74,pnpm run build,
+R,lintb65,0,37,pnpm run lint,
+R,tiposw65,0,38,pnpm exec tsc --noEmit,
+R,ttipos65,2,39,"pnpm exec tsc --noEmit --types node,jest",366 diagnósticos
+R,lintw65,0,31,pnpm run lint,
+R,mgalfa,0,5,pnpm run test:integration:migrate,
+R,difalfa,0,1,node LAB/period.cjs,
+R,mgbeta,0,4,pnpm run test:integration:migrate,
+R,difbeta,0,1,node LAB/period.cjs,
+R,int65,0,448,pnpm run test:integration,356/356 en 18 suites
+R,visual65,1,1,node LAB/ui65.cjs,"No arrancó Chromium, se corrigió su ruta en el arnés"
+R,visual65,0,33,node LAB/ui65.cjs,48 combinaciones públicas de R en el segundo intento
+R,roles65,0,3,node LAB/roles.cjs,"El proceso no llegó al servidor de otra sesión, se descartó el CSV vacío"
+R,migui,0,4,pnpm exec prisma migrate deploy,
+R,seedui,0,7,pnpm run seed:e2e,
+R,authui,0,20,pnpm run test:e2e --project=auth-setup --workers=1 --reporter=list,
+R,mggamma,0,11,pnpm run test:integration:migrate,
+R,difgamma,0,3,node LAB/query.cjs,
+R,roles65b,0,75,node LAB/roles.cjs,114 combinaciones con cuentas de prueba y build local
+R,pw65,1,1056,bash scripts/run-disposable-e2e.sh,"4/4 de Nest repetidas. Chromium 148/152. Fallan 4 de reports.spec.ts, instantáneas en acceso."
+R,migretry,0,2,pnpm exec prisma migrate deploy,
+R,seedretry,0,8,pnpm run seed:e2e,
+R,replay65,0,48,pnpm run test:e2e --project=student e2e/reports.spec.ts --workers=1 --reporter=list,14/14 con tres preparaciones y once pruebas de boletín. Base nueva y next start.
+R,migpanel,0,3,pnpm exec prisma migrate deploy,
+R,seedpanel,0,9,pnpm run seed:e2e,
+R,authpanel,0,13,pnpm run test:e2e --project=auth-setup --workers=1 --reporter=list,
+R,panel,0,17,node LAB/checkpanel.cjs,
+R y PR 20,mgdot66,0,6,pnpm run test:integration:migrate,
+R y PR 20,difdot66,0,2,node LAB/ciclo66.cjs,

@@ -1,0 +1,15 @@
+M	docs/ui-redesign/RELEASE-READINESS-2027.md
+A	r.e.c-backend/src/common/publication-tenant-scope.ts
+M	r.e.c-backend/src/common/recovery-window.ts
+M	r.e.c-backend/src/materials/materials.service.ts
+M	r.e.c-backend/src/performance/performance.service.ts
+M	r.e.c-backend/src/recovery-settings/recovery-settings.service.ts
+M	r.e.c-backend/src/recovery/pending-inbox.ts
+M	r.e.c-backend/src/recovery/recovery.service.ts
+M	r.e.c-backend/test/integration/cross-tenant-isolation.integration-spec.ts
+M	r.e.c-backend/test/integration/materials.integration-spec.ts
+M	r.e.c-backend/test/integration/recovery-workflow.integration-spec.ts
+M	r.e.c-backend/test/unit/materials/materials.service.unit-spec.ts
+M	r.e.c-backend/test/unit/performance/performance.service.unit-spec.ts
+M	r.e.c-backend/test/unit/recovery-settings/recovery-settings.service.unit-spec.ts
+M	r.e.c-backend/test/unit/recovery/recovery.service.unit-spec.ts

@@ -1,0 +1,22 @@
+2027-01-01 COT · main dcef21e8e88633c79f6172169d922c80a7bf37fd
+Pruebas de conciliación, sin producción. Cada línea contiene etiqueta, código de salida, segundos y comando local. El patrón alternativo es un único argumento de Jest.
+install69	0	6	pnpm install --frozen-lockfile --offline --reporter=append-only
+gen69	0	5	pnpm --filter r.e.c-backend exec prisma generate
+build69	0	29	pnpm run build
+mgcierre69	0	6	pnpm run test:integration:migrate
+difcierre69	0	3	node LAB/repeat69.cjs
+mgpruebacierre69	0	6	pnpm run test:integration:migrate
+contraste69	0	30	pnpm run test:integration --runTestsByPath test/integration/materials.integration-spec.ts test/integration/recovery-workflow.integration-spec.ts --testNamePattern=ambiguous|concurrent curriculum retirement|failure to persist offering provenance
+
+Test Suites: 2 passed, 2 total
+Tests:       59 skipped, 5 passed, 64 total
+Time:        28.858 s
+El error de vínculo PostgreSQL se simuló deliberadamente en la prueba correspondiente.
+
+F-015 · cmp con evidencia/diferencial.txt, resultado idéntico.
+CLOSED | 30/30/30/5/5 | null | 3 | 3
+CLOSED | 60/10/20/5/5 | null | 4 | 4
+CLOSED | 30/30/30/5/5 | null | 3 | 3
+CLOSED | 30/30/30/5/5 | 4 | 3 | 4
+CLOSED | 60/10/20/5/5 | 4 | 4 | 4
+CLOSED | 30/30/30/5/5 | 4 | 3 | 4

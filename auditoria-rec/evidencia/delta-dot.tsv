@@ -1,0 +1,8 @@
+M	docs/ui-redesign/RELEASE-READINESS-2027.md
+M	r.e.c-backend/src/common/recovery-window.ts
+M	r.e.c-backend/src/recovery-settings/recovery-settings.service.ts
+M	r.e.c-backend/src/recovery/pending-inbox.ts
+M	r.e.c-backend/src/recovery/recovery.service.ts
+M	r.e.c-backend/test/integration/recovery-workflow.integration-spec.ts
+M	r.e.c-backend/test/unit/recovery-settings/recovery-settings.service.unit-spec.ts
+M	r.e.c-backend/test/unit/recovery/recovery.service.unit-spec.ts

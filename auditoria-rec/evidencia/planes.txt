@@ -1,0 +1,57 @@
+EXPLAIN (ANALYZE, BUFFERS), solo lectura. Base sintética. PostgreSQL 15.20 on x86_64-pc-linux-gnu
+Mensajes de fixture: 0
+Tablas RLS: 0
+
+Equivalente de B/src/communication/communication.service.ts:542-576, no captura del SQL emitido.
+SELECT m.* FROM "Message" m JOIN "User" u ON u.id=m."recipientId" WHERE m."recipientId"=%s AND u."institutionId"=%s ORDER BY m."createdAt" DESC LIMIT 20
+Limit  (cost=16.83..16.84 rows=5 width=60) (actual time=0.187..0.189 rows=0 loops=1)
+  Buffers: shared hit=9
+  ->  Sort  (cost=16.83..16.84 rows=5 width=60) (actual time=0.185..0.187 rows=0 loops=1)
+        Sort Key: m."createdAt" DESC
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=9
+        ->  Nested Loop  (cost=4.19..16.77 rows=5 width=60) (actual time=0.088..0.088 rows=0 loops=1)
+              Buffers: shared hit=6
+              ->  Seq Scan on "User" u  (cost=0.00..4.06 rows=1 width=4) (actual time=0.012..0.057 rows=1 loops=1)
+                    Filter: ((id = 1) AND ("institutionId" = 1))
+                    Rows Removed by Filter: 118
+                    Buffers: shared hit=4
+              ->  Bitmap Heap Scan on "Message" m  (cost=4.19..12.66 rows=5 width=60) (actual time=0.028..0.028 rows=0 loops=1)
+                    Recheck Cond: ("recipientId" = 1)
+                    Buffers: shared hit=2
+                    ->  Bitmap Index Scan on "Message_recipientId_createdAt_idx"  (cost=0.00..4.19 rows=5 width=0) (actual time=0.005..0.005 rows=0 loops=1)
+                          Index Cond: ("recipientId" = 1)
+                          Buffers: shared hit=2
+Planning:
+  Buffers: shared hit=62
+Planning Time: 0.613 ms
+Execution Time: 18.178 ms
+
+Equivalente de B/src/communication/communication.service.ts:542-576, no captura del SQL emitido.
+SELECT m.* FROM "Message" m JOIN "User" u ON u.id=m."senderId" WHERE m."senderId"=%s AND u."institutionId"=%s ORDER BY m."createdAt" DESC LIMIT 20
+Limit  (cost=16.83..16.84 rows=5 width=60) (actual time=0.052..0.053 rows=0 loops=1)
+  Buffers: shared hit=6
+  ->  Sort  (cost=16.83..16.84 rows=5 width=60) (actual time=0.051..0.052 rows=0 loops=1)
+        Sort Key: m."createdAt" DESC
+        Sort Method: quicksort  Memory: 25kB
+        Buffers: shared hit=6
+        ->  Nested Loop  (cost=4.19..16.77 rows=5 width=60) (actual time=0.047..0.048 rows=0 loops=1)
+              Buffers: shared hit=6
+              ->  Seq Scan on "User" u  (cost=0.00..4.06 rows=1 width=4) (actual time=0.009..0.039 rows=1 loops=1)
+                    Filter: ((id = 1) AND ("institutionId" = 1))
+                    Rows Removed by Filter: 118
+                    Buffers: shared hit=4
+              ->  Bitmap Heap Scan on "Message" m  (cost=4.19..12.66 rows=5 width=60) (actual time=0.005..0.005 rows=0 loops=1)
+                    Recheck Cond: ("senderId" = 1)
+                    Buffers: shared hit=2
+                    ->  Bitmap Index Scan on "Message_senderId_idx"  (cost=0.00..4.19 rows=5 width=0) (actual time=0.004..0.004 rows=0 loops=1)
+                          Index Cond: ("senderId" = 1)
+                          Buffers: shared hit=2
+Planning:
+  Buffers: shared hit=4
+Planning Time: 0.306 ms
+Execution Time: 0.107 ms
+
+Columnas temporalmente sin huso: 90
+
+Posibles índices en las mismas columnas, revisar UNIQUE por separado: [('PasswordResetToken', 'PasswordResetToken_token_idx', 'PasswordResetToken_token_key'), ('User', 'User_publicId_idx', 'User_publicId_key'), ('Institution', 'Institution_publicId_idx', 'Institution_publicId_key'), ('EvaluationGrade', 'EvaluationGrade_publicId_idx', 'EvaluationGrade_publicId_key'), ('StudentAcademicRecord', 'StudentAcademicRecord_publicId_idx', 'StudentAcademicRecord_publicId_key')]

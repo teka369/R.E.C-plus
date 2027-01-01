@@ -1,0 +1,3 @@
+2027-01-01 · pg_dump 16.2 -Fc local, PostgreSQL 15.20 · pg_restore a otra base inicialmente vacía sin propietarios ni ACL. Solo casos sintéticos.
+Tablas públicas 42 42 filas 85 85 huellas idénticas para todas las tablas True notas 5 migraciones 56
+Segundos desde inicio del dump a fin de comparación 2. Destino en el mismo proceso de laboratorio. No mide RTO de producción. Sin adjuntos reales ni respaldo externo.

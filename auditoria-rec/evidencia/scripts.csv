@@ -1,0 +1,55 @@
+﻿manifiesto,nombre,comando
+package.json,setup,node scripts/run-powershell.mjs scripts/setup.ps1
+package.json,dev,node scripts/run-powershell.mjs scripts/dev.ps1
+package.json,dev:db,docker compose -f r.e.c-backend/docker-compose.yml --env-file r.e.c-backend/.env.docker up -d postgres
+package.json,dev:db:down,docker compose -f r.e.c-backend/docker-compose.yml --env-file r.e.c-backend/.env.docker down
+package.json,dev:db:logs,docker compose -f r.e.c-backend/docker-compose.yml --env-file r.e.c-backend/.env.docker logs -f postgres
+package.json,dev:apps,node scripts/run-pnpm.mjs --parallel --filter r.e.c-backend --filter r.e.c-frontend run dev
+package.json,build,node scripts/run-pnpm.mjs --filter r.e.c-backend run build && node scripts/run-pnpm.mjs --filter r.e.c-frontend run build
+package.json,lint,node scripts/run-pnpm.mjs -r run lint
+package.json,test,node scripts/run-pnpm.mjs --filter r.e.c-backend run test:unit
+package.json,prisma:generate,node scripts/run-pnpm.mjs --filter r.e.c-backend run prisma:generate
+package.json,db:migrate,node scripts/run-pnpm.mjs --filter r.e.c-backend run db:deploy
+package.json,db:seed,node scripts/run-pnpm.mjs --filter r.e.c-backend run bootstrap:dev-access
+package.json,db:studio,node scripts/run-pnpm.mjs --filter r.e.c-backend run prisma:studio
+package.json,secrets:generate,node scripts/generate-secrets.mjs
+package.json,secrets:check,node scripts/check-tracked-secrets.mjs
+B/package.json,build,prisma generate && nest build
+B/package.json,format,"prettier --write ""src/**/*.ts"" ""test/**/*.ts"""
+B/package.json,start,nest start
+B/package.json,dev,nest start --watch
+B/package.json,start:dev,nest start --watch
+B/package.json,start:debug,nest start --debug --watch
+B/package.json,start:prod,node dist/main.js
+B/package.json,start:with-migrations,prisma migrate deploy && node dist/main.js
+B/package.json,lint,"eslint ""{src,apps,libs,test}/**/*.ts"" --max-warnings=0"
+B/package.json,test,node ../scripts/run-pnpm.mjs run test:unit
+B/package.json,test:unit,node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-unit.json
+B/package.json,test:unit:watch,node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-unit.json --watch
+B/package.json,test:integration,node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-integration.json --runInBand --detectOpenHandles
+B/package.json,test:integration:migrate,ts-node --project test/e2e/tsconfig.seed.json test/integration/run-integration-guard.ts && prisma migrate deploy
+B/package.json,test:e2e,node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-e2e.json --runInBand
+B/package.json,seed:e2e,ts-node --project test/e2e/tsconfig.seed.json test/e2e/seed-e2e.ts
+B/package.json,test:cov,node --experimental-vm-modules ./node_modules/jest/bin/jest.js --config ./test/jest-unit.json --coverage
+B/package.json,test:debug,node --experimental-vm-modules --inspect-brk ./node_modules/jest/bin/jest.js --runInBand
+B/package.json,test:all,node ../scripts/run-pnpm.mjs run test:unit && node ../scripts/run-pnpm.mjs run test:integration && node ../scripts/run-pnpm.mjs run test:e2e
+B/package.json,load:test,k6 run ./test/load/critical-endpoints.k6.js
+B/package.json,prisma:generate,prisma generate
+B/package.json,prisma:migrate,prisma migrate dev --name init
+B/package.json,db:deploy,prisma migrate deploy
+B/package.json,prisma:studio,prisma studio
+B/package.json,seed:json,node scripts/seed-from-json.js
+B/package.json,saas:superadmin,node scripts/bootstrap-super-admin.js
+B/package.json,bootstrap:dev-access,node scripts/bootstrap-dev-access.js
+W/package.json,dev,next dev
+W/package.json,build,next build
+W/package.json,start,next start
+W/package.json,lint,eslint
+W/package.json,test:e2e,playwright test
+W/package.json,test:e2e:headed,playwright test --headed
+M/package.json,start,expo start
+M/package.json,reset-project,node ./scripts/reset-project.js
+M/package.json,android,expo start --android
+M/package.json,ios,expo start --ios
+M/package.json,web,expo start --web
+M/package.json,lint,expo lint

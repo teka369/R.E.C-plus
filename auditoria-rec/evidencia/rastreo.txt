@@ -1,0 +1,34 @@
+git rev-list --objects --all + git cat-file --batch, móvil por árboles de GitHub. Patrones de proveedor, PEM, URI y asignaciones. Exclusión de ejemplos obvios en coincidencias. No se imprime contenido. Un candidato no equivale a una credencial activa.
+{'texto': 3568, 'binario': 78, 'env sin leer': 11} · 32 candidatos antes de clasificar.
+r.e.c-backend/prisma/migrations/20261111180000_security_audit_fixes/migration.sql:7 · asignacion · objeto o revisión 7e32ae1b6456e1fe285bf5cb49782dccb8970cd3
+r.e.c-backend/test/ensure-jwt-env-for-tests.ts:15 · asignacion · objeto o revisión fbc0d47da36d61e0eaad9955d87e4f35938ee846
+r.e.c-backend/test/migrations/teacher-assignment-pair-index.ts:138 · asignacion · objeto o revisión 4449dde680d8c5faea1120069f224a7ebb52780e
+r.e.c-backend/test/unit/auth/jwt-strategy.unit-spec.ts:9 · asignacion · objeto o revisión 6944d5a008f66d3e114c66e2c5a91736da443fb1
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:25 · conexion · objeto o revisión abf98c2934ae508842ca945490f1d9eeb32016a7
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:33 · conexion · objeto o revisión abf98c2934ae508842ca945490f1d9eeb32016a7
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:49 · conexion · objeto o revisión abf98c2934ae508842ca945490f1d9eeb32016a7
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:25 · conexion · objeto o revisión c1ebf450ce96a6984764cb965844ef826083655d
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:33 · conexion · objeto o revisión c1ebf450ce96a6984764cb965844ef826083655d
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:49 · conexion · objeto o revisión c1ebf450ce96a6984764cb965844ef826083655d
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:25 · conexion · objeto o revisión 3a33939ac52c2051f27b69f3ced662e0af96f4c0
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:31 · conexion · objeto o revisión 3a33939ac52c2051f27b69f3ced662e0af96f4c0
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:47 · conexion · objeto o revisión 3a33939ac52c2051f27b69f3ced662e0af96f4c0
+scripts/setup.ps1:78 · conexion · objeto o revisión d89be55f477daa5bf8a50eb8fabf52be50ae9003
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:24 · conexion · objeto o revisión 6a65b3cd53ed118e33a18c8282d384104ff3d77e
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:30 · conexion · objeto o revisión 6a65b3cd53ed118e33a18c8282d384104ff3d77e
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:46 · conexion · objeto o revisión 6a65b3cd53ed118e33a18c8282d384104ff3d77e
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:18 · conexion · objeto o revisión 757d68de22fc977fd4536732fa158f20d0212822
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:27 · conexion · objeto o revisión 757d68de22fc977fd4536732fa158f20d0212822
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:18 · conexion · objeto o revisión 415b885560e16f205220ad5bf085ef69cfe7bf5b
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:26 · conexion · objeto o revisión 415b885560e16f205220ad5bf085ef69cfe7bf5b
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:18 · conexion · objeto o revisión 511348296434d67a6216556094a9ef75561f27c2
+r.e.c-backend/test/unit/e2e-database-guard.unit-spec.ts:26 · conexion · objeto o revisión 511348296434d67a6216556094a9ef75561f27c2
+docker-compose.coolify.yml:28 · conexion · objeto o revisión 5760be0e3b8ae1cd2412dd2528a04b5efe3c9f36
+docker-compose.coolify.yml:29 · conexion · objeto o revisión 5760be0e3b8ae1cd2412dd2528a04b5efe3c9f36
+r.e.c-backend/.env.example:9 · conexion · objeto o revisión ab60304997e41c9d5229305c16973d0b035a5a41
+r.e.c-backend/.env.example:12 · conexion · objeto o revisión ab60304997e41c9d5229305c16973d0b035a5a41
+r.e.c-backend/.env.example:15 · proveedor · objeto o revisión 0969e792e955af850a0fad1055681e78049a2feb
+r.e.c-backend/.env.example:15 · asignacion · objeto o revisión 0969e792e955af850a0fad1055681e78049a2feb
+docker-compose.coolify.yml:28 · conexion · objeto o revisión 01d02afb3196c511e93b86d202b0c3d28cedfe58
+r.e.c-frontend/.env.example:6 · asignacion · objeto o revisión d5f7166fb69c8f33ac6f9aad52c0f949c0a8804d
+docker-compose.coolify.yml:28 · conexion · objeto o revisión bbd8865b300a952ac70996542e4e38b561a55417

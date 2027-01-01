@@ -1,0 +1,6 @@
+Muestra 1 activos 0 main ninguno c66 ninguno
+Muestra 1 activos 1 main selecciona P1 c66 selecciona P1
+Muestra 1 activos 2 main selecciona P2 c66 excepción 409
+Muestra 2 activos 0 main ninguno c66 ninguno
+Muestra 2 activos 1 main selecciona P1 c66 selecciona P1
+Muestra 2 activos 2 main selecciona P2 c66 excepción 409

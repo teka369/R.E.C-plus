@@ -1,0 +1,5 @@
+﻿origen,evento
+B/src/gateway/app.gateway.ts:89,'joinRecovery'
+B/src/gateway/app.gateway.ts:100,'leaveRecovery'
+B/src/gateway/app.gateway.ts:110,'sendRecoveryMessage'
+B/src/recovery/recovery.gateway.ts:99,'sendMessage'

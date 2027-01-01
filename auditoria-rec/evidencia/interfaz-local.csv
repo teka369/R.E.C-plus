@@ -1,0 +1,31 @@
+ruta,tema,ancho,estado,exceso_px,controles,tab_con_foco,ejemplos_posible_contraste
+/login,light,390,200,0,29,true,
+/login,light,768,200,0,29,true,
+/login,light,1366,200,0,29,true,
+/login,dark,390,200,0,29,true,P BIENVENIDO A REC 4.19
+/login,dark,768,200,0,29,true,P BIENVENIDO A REC 4.19
+/login,dark,1366,200,0,29,true,P BIENVENIDO A REC 4.19
+/Contacto,light,390,200,0,51,true,
+/Contacto,light,768,200,0,51,true,
+/Contacto,light,1366,200,0,51,true,
+/Contacto,dark,390,200,0,51,true,SPAN  2.17 / SPAN  2.17 / SPAN  2.17 / SPAN  2.17
+/Contacto,dark,768,200,0,51,true,A Contacto 4.19 / SPAN  2.17 / SPAN  2.17 / SPAN  2.17
+/Contacto,dark,1366,200,0,51,true,A Contacto 4.19 / SPAN  2.17 / SPAN  2.17 / SPAN  2.17
+/acceso-secretaria,light,390,200,0,29,true,
+/acceso-secretaria,light,768,200,0,29,true,
+/acceso-secretaria,light,1366,200,0,29,true,
+/acceso-secretaria,dark,390,200,0,29,true,
+/acceso-secretaria,dark,768,200,0,29,true,
+/acceso-secretaria,dark,1366,200,0,29,true,
+/,light,390,200,0,50,true,
+/,light,768,200,0,50,true,
+/,light,1366,200,0,50,true,
+/,dark,390,200,0,50,true,A Inicio 4.19
+/,dark,768,200,0,50,true,A Inicio 4.19
+/,dark,1366,200,0,50,true,A Inicio 4.19
+/tutorial,light,390,200,0,76,true,
+/tutorial,light,768,200,0,76,true,
+/tutorial,light,1366,200,0,76,true,
+/tutorial,dark,390,200,0,76,true,
+/tutorial,dark,768,200,0,76,true,A Tutorial 4.19
+/tutorial,dark,1366,200,0,76,true,A Tutorial 4.19

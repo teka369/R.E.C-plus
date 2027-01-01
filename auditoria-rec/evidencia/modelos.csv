@@ -1,0 +1,42 @@
+﻿modelo,origen,institución,unique,indices,relaciones,cascade,declaraciones
+User,B/prisma/schema.prisma:132,directa,3,3,16,0,@@index([institutionId]); @@index([publicId]); @@index([deletedAt])
+AuthSession,B/prisma/schema.prisma:182,sin columna directa,1,2,3,1,"@@index([userId, revokedAt, expiresAt]); @@index([familyId, userId, revokedAt, expiresAt])"
+Institution,B/prisma/schema.prisma:201,sin columna directa,3,2,0,0,@@index([publicId]); @@index([deletedAt])
+InstitutionGradingPolicy,B/prisma/schema.prisma:225,directa,1,0,1,0,
+AcademicPeriod,B/prisma/schema.prisma:242,directa,1,2,3,0,"@@unique([institutionId, codigo]); @@index([institutionId]); @@index([institutionId, estado])"
+Grade,B/prisma/schema.prisma:270,directa,1,1,1,0,"@@unique([institutionId, nombre]); @@index([institutionId])"
+Group,B/prisma/schema.prisma:283,directa,1,2,3,0,"@@unique([nombre, gradeId]); @@index([gradeId]); @@index([institutionId])"
+GradePerformance,B/prisma/schema.prisma:316,sin columna directa,1,0,2,1,"@@unique([groupId, academicPeriodId])"
+Subject,B/prisma/schema.prisma:341,directa,1,2,1,0,"@@unique([institutionId, nombre]); @@index([institutionId]); @@index([deletedAt])"
+StudentAcademicRecord,B/prisma/schema.prisma:366,sin columna directa,2,5,5,2,"@@unique([studentId, academicOfferingId]); @@index([studentId]); @@index([groupId]); @@index([subjectId]); @@index([academicOfferingId]); @@index([publicId])"
+StudentGroup,B/prisma/schema.prisma:401,sin columna directa,1,3,3,2,"@@unique([studentId, groupId, academicPeriodId]); @@index([studentId, academicPeriodId, status]); @@index([groupId, academicPeriodId, status]); @@index([deletedAt])"
+GroupSubject,B/prisma/schema.prisma:422,sin columna directa,1,1,3,1,"@@unique([groupId, subjectId]); @@index([academicPeriodId])"
+AcademicOffering,B/prisma/schema.prisma:439,sin columna directa,2,3,4,2,"@@unique([groupId, subjectId, academicPeriodId]); @@unique([id, groupId, subjectId]); @@index([groupSubjectId]); @@index([groupId, academicPeriodId, isActive]); @@index([deletedAt])"
+TeacherAssignment,B/prisma/schema.prisma:471,sin columna directa,1,2,4,2,"@@unique([teacherId, groupId, subjectId]); @@index([academicOfferingId]); @@index([groupId, subjectId, teacherId])"
+TeacherOfferingAssignment,B/prisma/schema.prisma:490,sin columna directa,1,1,2,2,"@@unique([teacherId, academicOfferingId]); @@index([academicOfferingId])"
+StudyMaterial,B/prisma/schema.prisma:504,sin columna directa,0,6,4,2,"@@index([groupId]); @@index([subjectId]); @@index([teacherId]); @@index([academicOfferingId]); @@index([groupId, subjectId]); @@index([deletedAt])"
+Syllabus,B/prisma/schema.prisma:537,sin columna directa,0,5,5,2,@@index([groupId]); @@index([subjectId]); @@index([teacherId]); @@index([academicOfferingId]); @@index([academicPeriodId])
+GroupInfo,B/prisma/schema.prisma:565,sin columna directa,0,0,1,0,
+Feedback,B/prisma/schema.prisma:577,sin columna directa,0,5,4,2,"@@index([studentId]); @@index([teacherId]); @@index([groupId]); @@index([groupId, createdAt(sort: Desc)]); @@index([studentId, createdAt(sort: Desc)])"
+Message,B/prisma/schema.prisma:605,sin columna directa,0,3,2,2,"@@index([recipientId]); @@index([senderId]); @@index([recipientId, createdAt(sort: Desc)])"
+Notification,B/prisma/schema.prisma:622,sin columna directa,0,4,1,1,"@@index([userId]); @@index([type]); @@index([userId, readAt]); @@index([deletedAt])"
+WeeklyScheduleEntry,B/prisma/schema.prisma:643,sin columna directa,0,2,3,1,"@@index([groupId, dayOfWeek]); @@index([deletedAt])"
+ScheduleNote,B/prisma/schema.prisma:665,sin columna directa,0,2,2,1,@@index([groupId]); @@index([deletedAt])
+ScheduleEvent,B/prisma/schema.prisma:682,sin columna directa,0,3,2,1,@@index([groupId]); @@index([startAt]); @@index([deletedAt])
+RecoveryRequest,B/prisma/schema.prisma:703,sin columna directa,0,7,4,3,"@@index([studentId]); @@index([teacherId]); @@index([groupId]); @@index([subjectId]); @@index([status]); @@index([groupId, status]); @@index([deletedAt])"
+RecoveryActivity,B/prisma/schema.prisma:735,sin columna directa,0,4,2,2,@@index([requestId]); @@index([teacherId]); @@index([status]); @@index([dueAt])
+RecoveryActivityAttachment,B/prisma/schema.prisma:761,sin columna directa,1,1,1,1,@@index([uploadedAt])
+RecoveryMessage,B/prisma/schema.prisma:776,sin columna directa,0,3,2,2,@@index([requestId]); @@index([authorId]); @@index([createdAt])
+RecoveryConfig,B/prisma/schema.prisma:792,sin columna directa,1,0,1,1,
+RecoverySchedule,B/prisma/schema.prisma:805,sin columna directa,1,0,1,1,
+AcademicEvaluation,B/prisma/schema.prisma:823,sin columna directa,1,1,1,1,"@@unique([academicOfferingId, orden]); @@index([academicOfferingId, termSlot, orden])"
+EvaluationGrade,B/prisma/schema.prisma:843,sin columna directa,2,2,3,2,"@@unique([academicEvaluationId, studentGroupId]); @@index([studentGroupId]); @@index([publicId])"
+PerformanceTopStudent,B/prisma/schema.prisma:866,sin columna directa,0,1,1,1,@@index([gradePerformanceId])
+GroupInfoHighlight,B/prisma/schema.prisma:883,sin columna directa,0,1,1,1,@@index([groupId])
+GroupInfoMetric,B/prisma/schema.prisma:895,sin columna directa,0,1,1,1,@@index([groupId])
+GroupInfoLink,B/prisma/schema.prisma:908,sin columna directa,0,1,1,1,@@index([groupId])
+FeedbackStrength,B/prisma/schema.prisma:925,sin columna directa,0,1,1,1,@@index([feedbackId])
+FeedbackImprovement,B/prisma/schema.prisma:937,sin columna directa,0,1,1,1,@@index([feedbackId])
+PasswordResetToken,B/prisma/schema.prisma:949,sin columna directa,1,2,1,1,@@index([userId]); @@index([token])
+PushToken,B/prisma/schema.prisma:967,sin columna directa,1,1,1,1,"@@unique([userId, token]); @@index([userId])"
+AuditLog,B/prisma/schema.prisma:985,directa,0,4,0,0,@@index([userId]); @@index([institutionId]); @@index([tableName]); @@index([createdAt])
