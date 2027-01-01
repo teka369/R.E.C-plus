@@ -51,6 +51,7 @@ type GradeRankingRow = {
   hasStats: boolean;
   scoreBreakdown: ScoreBreakdown;
   derivedSignals: DerivedSignals;
+  metricEvidence: LeagueMetricEvidence;
 };
 
 type ScoreComponent = {
@@ -74,15 +75,53 @@ type DerivedSignals = {
   activeSyllabusRate: number;
 };
 
+/** The legacy attendance aliases are derived from subject progress,
+ * not from attendance events. Do not infer an attendance rate from them. */
+type LeagueMetricEvidence = {
+  progressSource: 'SUBJECT_PROGRESS';
+  progressAverage: number | null;
+  highestSubjectProgressAverage: number | null;
+  progressRecordCount: number;
+  academicRecordCount: number;
+  attendanceRate: null;
+};
+
+function isRegisteredProgress(value: number | null): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 100
+  );
+}
+
+type GradingCalculationInput = {
+  nota: number;
+  porcentaje: number | null;
+  competencyCategory: string | null;
+};
+type LeagueGradingPolicy = {
+  gradeScaleMax: number;
+  passingThreshold: number;
+  gradingMode: GradingMode;
+  competencyWeightsRecord: Record<string, number>;
+};
+
 type RecomputedGradePerformance = GradePerformanceRow & {
   leagueScore: number;
   scoreBreakdown: ScoreBreakdown;
   derivedSignals: DerivedSignals;
+  metricEvidence: LeagueMetricEvidence;
 };
 
 import { Actor } from '../common/tenant';
 import { TenantScopedService } from '../common/tenant-scoped.service';
 import { currentEnrollment } from '../common/current-enrollment';
+import {
+  COMPETENCY_CATEGORIES,
+  DEFAULT_COMPETENCY_WEIGHTS,
+  usableCompetencyWeights,
+} from '../common/competency-weights';
 import { academicSubjectScope } from '../common/academic-subject-scope';
 import { auditAcademicEvaluation } from '../common/academic-evaluation-audit';
 import {
@@ -277,11 +316,21 @@ export class PerformanceService extends TenantScopedService {
   private async leagueGradingPolicy(
     db: Prisma.TransactionClient,
     institutionId: number,
-  ) {
+  ): Promise<LeagueGradingPolicy> {
     const policy = (await db.institutionGradingPolicy.findUnique({
       where: { institutionId },
-      select: { gradeScaleMax: true, passingThreshold: true },
-    })) ?? { gradeScaleMax: 5, passingThreshold: 3 };
+      select: {
+        gradeScaleMax: true,
+        passingThreshold: true,
+        gradingMode: true,
+        competencyWeights: true,
+      },
+    })) ?? {
+      gradeScaleMax: 5,
+      passingThreshold: 3,
+      gradingMode: GradingMode.SIMPLE,
+      competencyWeights: DEFAULT_COMPETENCY_WEIGHTS,
+    };
     if (
       !Number.isFinite(policy.gradeScaleMax) ||
       policy.gradeScaleMax <= 0 ||
@@ -293,7 +342,32 @@ export class PerformanceService extends TenantScopedService {
         'La política de calificación institucional no es válida. Contacta a Secretaría.',
       );
     }
-    return policy;
+    return {
+      gradeScaleMax: policy.gradeScaleMax,
+      passingThreshold: policy.passingThreshold,
+      gradingMode: policy.gradingMode,
+      competencyWeightsRecord: usableCompetencyWeights(
+        policy.competencyWeights,
+        policy.gradingMode,
+      ),
+    };
+  }
+
+  private sameLeagueGradingPolicy(
+    left: LeagueGradingPolicy,
+    right: LeagueGradingPolicy,
+  ) {
+    return (
+      left.gradeScaleMax === right.gradeScaleMax &&
+      left.passingThreshold === right.passingThreshold &&
+      left.gradingMode === right.gradingMode &&
+      (left.gradingMode !== GradingMode.COMPETENCY ||
+        COMPETENCY_CATEGORIES.every(
+          (category) =>
+            (left.competencyWeightsRecord[category] ?? 0) ===
+            (right.competencyWeightsRecord[category] ?? 0),
+        ))
+    );
   }
 
   private buildScoreBreakdown(input: {
@@ -453,7 +527,7 @@ export class PerformanceService extends TenantScopedService {
     expected?: {
       gradeId: number;
       periodId: number;
-      policy: { gradeScaleMax: number; passingThreshold: number };
+      policy: LeagueGradingPolicy;
     },
   ): Promise<RecomputedGradePerformance> {
     const group = await db.group.findUnique({
@@ -487,11 +561,7 @@ export class PerformanceService extends TenantScopedService {
       );
 
     const policy = await this.leagueGradingPolicy(db, school);
-    if (
-      expected &&
-      (policy.gradeScaleMax !== expected.policy.gradeScaleMax ||
-        policy.passingThreshold !== expected.policy.passingThreshold)
-    ) {
+    if (expected && !this.sameLeagueGradingPolicy(policy, expected.policy)) {
       throw new ConflictException(
         'La política de calificación cambió. Actualiza las ligas.',
       );
@@ -589,15 +659,25 @@ export class PerformanceService extends TenantScopedService {
             select: {
               studentGroupId: true,
               nota: true,
-              academicEvaluation: { select: { academicOfferingId: true } },
+              academicEvaluation: {
+                select: {
+                  academicOfferingId: true,
+                  porcentaje: true,
+                  competencyCategory: true,
+                },
+              },
             },
           })
         : [];
-    const evalGradesIndex = new Map<string, number[]>();
+    const evalGradesIndex = new Map<string, GradingCalculationInput[]>();
     allEvalGrades.forEach((g) => {
       const key = `${g.studentGroupId}_${g.academicEvaluation.academicOfferingId}`;
       const list = evalGradesIndex.get(key) ?? [];
-      list.push(g.nota);
+      list.push({
+        nota: g.nota,
+        porcentaje: g.academicEvaluation.porcentaje ?? null,
+        competencyCategory: g.academicEvaluation.competencyCategory ?? null,
+      });
       evalGradesIndex.set(key, list);
     });
 
@@ -624,7 +704,11 @@ export class PerformanceService extends TenantScopedService {
           : [];
       return {
         record,
-        gradeValue: this.computePromedioFromEvalGrades(evalGrades),
+        gradeValue: this.computeGradeForPolicy(
+          evalGrades,
+          policy.gradingMode,
+          policy.competencyWeightsRecord,
+        ),
       };
     });
 
@@ -648,19 +732,29 @@ export class PerformanceService extends TenantScopedService {
 
     const progressValues = normalized
       .map((item) => item.record.progresoMateria)
-      .filter((v): v is number => typeof v === 'number');
+      .filter(isRegisteredProgress);
+    // Keep the persisted and response aliases for compatibility. The actual
+    // source is progress, not an attendance rate; return explicit provenance.
     const asistenciaPromedio = this.average(progressValues);
 
-    const inasistenciasJustificadas = normalized.reduce(
-      (acc, item) => acc + item.record.inasistenciasJustificadas,
-      0,
-    );
-    const inasistenciasInjustificadas = normalized.reduce(
-      (acc, item) => acc + item.record.inasistenciasInjustificadas,
-      0,
-    );
+    // An empty data set is not a verified zero-absence group and cannot
+    // earn a reduction merely because its records disappeared.
+    const inasistenciasJustificadas = normalized.length
+      ? normalized.reduce(
+          (acc, item) => acc + item.record.inasistenciasJustificadas,
+          0,
+        )
+      : null;
+    const inasistenciasInjustificadas = normalized.length
+      ? normalized.reduce(
+          (acc, item) => acc + item.record.inasistenciasInjustificadas,
+          0,
+        )
+      : null;
     const totalAusencias =
-      inasistenciasJustificadas + inasistenciasInjustificadas;
+      inasistenciasJustificadas == null || inasistenciasInjustificadas == null
+        ? null
+        : inasistenciasJustificadas + inasistenciasInjustificadas;
 
     const bySubject = new Map<
       number,
@@ -675,7 +769,7 @@ export class PerformanceService extends TenantScopedService {
       };
       if (typeof item.gradeValue === 'number')
         current.grades.push(item.gradeValue);
-      if (typeof item.record.progresoMateria === 'number') {
+      if (isRegisteredProgress(item.record.progresoMateria)) {
         current.progress.push(item.record.progresoMateria);
       }
       bySubject.set(subjectId, current);
@@ -756,6 +850,7 @@ export class PerformanceService extends TenantScopedService {
       (previousRow?.inasistenciasJustificadas ?? 0) +
       (previousRow?.inasistenciasInjustificadas ?? 0);
     const reduccionAusencias =
+      totalAusencias == null ||
       previousRow == null ||
       (previousRow.inasistenciasJustificadas == null &&
         previousRow.inasistenciasInjustificadas == null)
@@ -889,6 +984,14 @@ export class PerformanceService extends TenantScopedService {
       leagueScore: scoreBreakdown.total,
       scoreBreakdown,
       derivedSignals,
+      metricEvidence: {
+        progressSource: 'SUBJECT_PROGRESS',
+        progressAverage: asistenciaPromedio,
+        highestSubjectProgressAverage: porcentajeCursoMayorAsistencia,
+        progressRecordCount: progressValues.length,
+        academicRecordCount: normalized.length,
+        attendanceRate: null,
+      },
     };
   }
 
@@ -930,13 +1033,7 @@ export class PerformanceService extends TenantScopedService {
     grades: Array<{ nota: number; competencyCategory: string | null }>,
     weights: Record<string, number>,
   ): number | null {
-    const categories = [
-      'COGNITIVE',
-      'PROCEDURAL',
-      'ATTITUDINAL',
-      'SELF_EVAL',
-      'CO_EVAL',
-    ];
+    const categories = COMPETENCY_CATEGORIES;
 
     const categoryAverages: Record<string, number | null> = {};
     for (const cat of categories) {
@@ -970,6 +1067,18 @@ export class PerformanceService extends TenantScopedService {
     return Number(weighted.toFixed(2));
   }
 
+  /** Use precisely the same policy calculator for persisted final grades and
+   * provisional v2/league reads. Never overwrite a stored final from a read. */
+  private computeGradeForPolicy(
+    input: GradingCalculationInput[],
+    mode: GradingMode,
+    weights: Record<string, number>,
+  ) {
+    return mode === GradingMode.COMPETENCY
+      ? this.computeCompetencyFinal(input, weights)
+      : this.computeWeightedPromedio(input);
+  }
+
   /** Misma lógica de fallback que en upsertStudentAcademic (findUnique + defaults). */
   private async getInstitutionGradingPolicyWithWeights(
     institutionId: number,
@@ -983,28 +1092,13 @@ export class PerformanceService extends TenantScopedService {
       gradeScaleMax: 5,
       passingThreshold: 3.0,
       gradingMode: GradingMode.SIMPLE,
-      competencyWeights: {
-        COGNITIVE: 30,
-        PROCEDURAL: 30,
-        ATTITUDINAL: 30,
-        SELF_EVAL: 5,
-        CO_EVAL: 5,
-      },
+      competencyWeights: DEFAULT_COMPETENCY_WEIGHTS,
     };
 
-    const rawCompetencyWeights = policy.competencyWeights;
-    const competencyWeightsRecord: Record<string, number> =
-      rawCompetencyWeights &&
-      typeof rawCompetencyWeights === 'object' &&
-      !Array.isArray(rawCompetencyWeights)
-        ? (rawCompetencyWeights as Record<string, number>)
-        : {
-            COGNITIVE: 30,
-            PROCEDURAL: 30,
-            ATTITUDINAL: 30,
-            SELF_EVAL: 5,
-            CO_EVAL: 5,
-          };
+    const competencyWeightsRecord = usableCompetencyWeights(
+      policy.competencyWeights,
+      policy.gradingMode,
+    );
 
     return { policy, competencyWeightsRecord };
   }
@@ -1148,6 +1242,7 @@ export class PerformanceService extends TenantScopedService {
             hasStats: perf.promedioGeneral != null || perf.aprobacion != null,
             scoreBreakdown: perf.scoreBreakdown ?? this.buildEmptyBreakdown(),
             derivedSignals: perf.derivedSignals ?? this.buildDefaultSignals(),
+            metricEvidence: perf.metricEvidence,
           };
         }),
       );
@@ -1350,23 +1445,27 @@ export class PerformanceService extends TenantScopedService {
         record.academicOfferingId != null
           ? (evalByOfferingForStudent.get(record.academicOfferingId) ?? [])
           : [];
-      const promedioMateria =
-        gradingPolicyV2?.policy.gradingMode === GradingMode.SIMPLE
-          ? this.computeWeightedPromedio(
-              evaluaciones.map(
-                (e: { grade: number; weight: number | null }) => ({
-                  nota: e.grade,
-                  porcentaje: e.weight,
-                }),
-              ),
-            )
-          : this.computePromedioFromEvalGrades(
-              evaluaciones
-                .map((e: { grade?: number; nota?: number }) =>
-                  version === 2 ? e.grade : e.nota,
-                )
-                .filter((x): x is number => typeof x === 'number'),
-            );
+      const promedioMateria = gradingPolicyV2
+        ? this.computeGradeForPolicy(
+            evaluaciones.map(
+              (e: {
+                grade: number;
+                weight: number | null;
+                competencyCategory: string | null;
+              }) => ({
+                nota: e.grade,
+                porcentaje: e.weight ?? null,
+                competencyCategory: e.competencyCategory ?? null,
+              }),
+            ),
+            gradingPolicyV2.policy.gradingMode,
+            gradingPolicyV2.competencyWeightsRecord,
+          )
+        : this.computePromedioFromEvalGrades(
+            evaluaciones
+              .map((e: { nota?: number }) => e.nota)
+              .filter((x): x is number => typeof x === 'number'),
+          );
       return {
         id: record.publicId,
         subjectId: record.subjectId,
@@ -1565,6 +1664,7 @@ export class PerformanceService extends TenantScopedService {
                   orden: true,
                   termSlot: true,
                   porcentaje: true,
+                  competencyCategory: true,
                   academicOfferingId: true,
                   updatedAt: true,
                 },
@@ -1582,6 +1682,7 @@ export class PerformanceService extends TenantScopedService {
         orden: number;
         termSlot: number | null;
         porcentaje: number | null;
+        competencyCategory: string | null;
         nota: number;
       }>
     >();
@@ -1596,6 +1697,7 @@ export class PerformanceService extends TenantScopedService {
         orden: g.academicEvaluation.orden,
         termSlot: g.academicEvaluation.termSlot,
         porcentaje: g.academicEvaluation.porcentaje,
+        competencyCategory: g.academicEvaluation.competencyCategory ?? null,
         nota: g.nota,
       });
       groupEvalIndex.set(key, list);
@@ -1622,12 +1724,13 @@ export class PerformanceService extends TenantScopedService {
             ? (groupEvalIndex.get(`${item.id}_${record.academicOfferingId}`) ??
               [])
             : [];
-        const promedioMateria =
-          gradingPolicyGroupV2?.policy.gradingMode === GradingMode.SIMPLE
-            ? this.computeWeightedPromedio(evaluaciones)
-            : this.computePromedioFromEvalGrades(
-                evaluaciones.map((e) => e.nota),
-              );
+        const promedioMateria = gradingPolicyGroupV2
+          ? this.computeGradeForPolicy(
+              evaluaciones,
+              gradingPolicyGroupV2.policy.gradingMode,
+              gradingPolicyGroupV2.competencyWeightsRecord,
+            )
+          : this.computePromedioFromEvalGrades(evaluaciones.map((e) => e.nota));
         return {
           id: record.publicId,
           subjectId: record.subjectId,
@@ -2132,24 +2235,15 @@ export class PerformanceService extends TenantScopedService {
           updatedByTeacherId: g.updatedByTeacherId,
         }));
 
-        let computedFinal: number | null;
-        if (policy.gradingMode === GradingMode.COMPETENCY) {
-          computedFinal = this.computeCompetencyFinal(
-            evalGradesResult.map((g) => ({
-              nota: g.nota,
-              competencyCategory:
-                g.academicEvaluation.competencyCategory ?? null,
-            })),
-            competencyWeightsRecord,
-          );
-        } else {
-          computedFinal = this.computeWeightedPromedio(
-            evalGradesResult.map((g) => ({
-              nota: g.nota,
-              porcentaje: g.academicEvaluation.porcentaje,
-            })),
-          );
-        }
+        const computedFinal = this.computeGradeForPolicy(
+          evalGradesResult.map((g) => ({
+            nota: g.nota,
+            porcentaje: g.academicEvaluation.porcentaje,
+            competencyCategory: g.academicEvaluation.competencyCategory ?? null,
+          })),
+          policy.gradingMode,
+          competencyWeightsRecord,
+        );
 
         // An omitted override is not an instruction to clear an existing
         // manual final grade (e.g. attendance or one competency cell edit).

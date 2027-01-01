@@ -111,3 +111,34 @@ test('P0 grading configuration never presents guessed defaults after a failed re
   expect(writes).toBe(0);
   expect(await (await context.request.get('/api/rec/academic/grading-policy')).json()).toEqual(prior);
 });
+
+test('P0 grading configuration requires an explicit repair proposal for malformed saved weights', async ({ page, context }) => {
+  await login(context, 'secretaria');
+  let writes = 0;
+  await page.route('**/api/rec/academic/grading-policy', async route => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({ json: { gradingMode: 'COMPETENCY', competencyWeights: { COGNITIVE: -10, PROCEDURAL: 110 } } });
+    writes++;
+    expect(route.request().postDataJSON()).toEqual({
+      gradingMode: 'COMPETENCY',
+      competencyWeights: { COGNITIVE: 30, PROCEDURAL: 30, ATTITUDINAL: 30, SELF_EVAL: 5, CO_EVAL: 5 },
+    });
+    return route.fulfill({ json: { id: 1 } });
+  });
+  await page.goto('/secretaria/academico?tab=estructura');
+  await dismissWelcomeIfPresent(page);
+  const config = page.locator('#sec-modelo-calificacion');
+  const save = config.getByRole('button', { name: 'Guardar configuración' });
+  await expect(config.getByRole('alert')).toContainText('Los pesos guardados no son válidos');
+  await expect(save).toBeDisabled();
+  await expect(config.getByRole('slider')).toHaveCount(0);
+  await config.getByRole('button', { name: 'Preparar pesos predeterminados' }).click();
+  await expect(config.getByRole('alert')).toContainText('pesos de propuesta');
+  await expect(config.getByRole('slider')).toHaveCount(5);
+  await expect(save).toBeEnabled();
+  expect(writes).toBe(0);
+  await save.click();
+  await expect(config.getByRole('status')).toContainText('Configuración guardada correctamente');
+  await expect(config.getByRole('alert')).toHaveCount(0);
+  expect(writes).toBe(1);
+});

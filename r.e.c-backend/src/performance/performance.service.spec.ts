@@ -119,6 +119,14 @@ describe('PerformanceService', () => {
         createdAt: new Date('2026-02-28T10:00:00.000Z'),
         updatedAt: new Date('2026-02-28T10:10:00.000Z'),
         leagueScore: 87,
+        metricEvidence: {
+          progressSource: 'SUBJECT_PROGRESS',
+          progressAverage: 94,
+          highestSubjectProgressAverage: 96,
+          progressRecordCount: 3,
+          academicRecordCount: 3,
+          attendanceRate: null,
+        },
         scoreBreakdown: {
           promedio: {
             raw: 4.2,

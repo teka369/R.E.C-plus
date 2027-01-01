@@ -260,14 +260,22 @@ test('P0: competencias guarda solo la celda modificada y conserva borradores de 
     offeringId=rows.find((o:{subjectId:number})=>o.subjectId===subjectId).id;
     await page.getByRole('button',{name:displayName(fixture.users.nota)}).click();
     await expect(page.getByText(/Modo competencias/).first()).toBeVisible({timeout:20000});
+    await page.getByLabel('Corte (filtro)').selectOption('2');
+    await expect(page.getByText('La tabla y sus promedios incluyen todos los cortes.', {exact:false})).toBeVisible();
     for(const title of ['Competencia QA A','Competencia QA B']){
+      const cut = title.endsWith('A') ? 2 : 3;
+      const select = page.getByLabel('Corte de la evaluación');
+      await expect(select).toHaveValue('2');
+      if (cut === 3) await select.selectOption('3');
       await page.getByPlaceholder('Título',{exact:true}).fill(title);
       const result=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes(`/offerings/${offeringId}/evaluations`));
       await page.getByRole('button',{name:'Agregar evaluación'}).click();
       const response=await result;
       expect(response.status()).toBe(201);
       const ev=await response.json();
+      expect(ev.termSlot).toBe(cut);
       created.push({id:ev.id,title});
+      await expect(page.getByRole("columnheader").filter({hasText:title})).toContainText(`Corte ${cut}`);
       await expect(page.getByLabel(`Nota de ${displayName(fixture.users.nota)} · ${title}`,{exact:true})).toBeVisible();
     }
     const first=page.getByLabel(`Nota de ${displayName(fixture.users.nota)} · Competencia QA A`,{exact:true});
@@ -316,6 +324,13 @@ test('P0: competencias guarda solo la celda modificada y conserva borradores de 
     await expect(retry).toBeHidden();
     await expect(second).toHaveValue('3.6');
     expect(repeated).toBe(0);
+    const persisted = await (await page.request.get(`/api/rec/performance/groups/${groupId}/students-academic?v=2`)).json();
+    for (const [id, evaluation, cut] of [[firstId, created[0].id, 2], [secondId, created[1].id, 3]]) {
+      const entry = persisted.students.find((s: {student:{id:number}}) => s.student.id === id);
+      const record = entry.records.find((r: {subjectId:number}) => r.subjectId === subjectId);
+      expect(record.evaluaciones.find((ev: {evaluationId:number}) => ev.evaluationId === evaluation).termSlot).toBe(cut);
+    }
+
 
     // The server commits, but the browser loses the POST response. A second
     // blur cannot resend the row; verification reads the values first.

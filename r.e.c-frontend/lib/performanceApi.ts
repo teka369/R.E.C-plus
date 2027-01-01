@@ -43,12 +43,14 @@ export type GradePerformance = {
   id: number;
   groupId: number;
   promedioGeneral: number | null;
+  /** Legacy name: mean registered subject progress, not attendance. */
   asistenciaPromedio: number | null;
   aprobacion: number | null;
   mejorAsignatura: string | null;
   estudiantesDestacados: string | null;
   inasistenciasJustificadas: number | null;
   inasistenciasInjustificadas: number | null;
+  /** Legacy name: highest subject progress average. */
   porcentajeCursoMayorAsistencia: number | null;
   variacionPromedio: number | null;
   variacionAprobacion: number | null;
@@ -57,6 +59,7 @@ export type GradePerformance = {
   leagueScore?: number;
   scoreBreakdown?: ScoreBreakdown;
   derivedSignals?: DerivedSignals;
+  metricEvidence?: LeagueMetricEvidence;
   createdAt: string;
   updatedAt: string;
 };
@@ -82,6 +85,17 @@ export type DerivedSignals = {
   activeSyllabusRate: number;
 };
 
+/** Evidence from the exact scoped academic records used in this calculation.
+ * Record counts are not the number of planned or attended classes. */
+export type LeagueMetricEvidence = {
+  progressSource: "SUBJECT_PROGRESS";
+  progressAverage: number | null;
+  highestSubjectProgressAverage: number | null;
+  progressRecordCount: number;
+  academicRecordCount: number;
+  attendanceRate: null;
+};
+
 export type GradeRankingRow = {
   groupId: number;
   groupName: string;
@@ -89,11 +103,13 @@ export type GradeRankingRow = {
   gradeName: string;
   score: number;
   promedioGeneral: number | null;
+  /** Legacy name: mean registered subject progress, not attendance. */
   asistenciaPromedio: number | null;
   aprobacion: number | null;
   hasStats: boolean;
   scoreBreakdown: ScoreBreakdown;
   derivedSignals: DerivedSignals;
+  metricEvidence?: LeagueMetricEvidence;
 };
 
 export type UpsertGradePerformanceInput = {

@@ -1,10 +1,12 @@
 import type { AcademicEvaluationGrade, StudentAcademicRecord } from "./performanceApi";
+import { computeCompetencyFinal } from "./competencyConfig";
 
 export type Grade = { grade: number | null; weight: number | null };
 export type NormalizedEval = Grade & {
   title: string;
   grade: number;
   termSlot: number | null;
+  competencyCategory: string | null;
   updatedAt?: string;
 };
 
@@ -22,12 +24,12 @@ export function normalizeEvaluations(record: StudentAcademicRecord): NormalizedE
     if ("grade" in e && Number.isFinite(e.grade)) {
       out.push({
         title: e.title, grade: e.grade, weight: e.weight ?? null,
-        termSlot: e.termSlot ?? null, updatedAt: e.updatedAt,
+        termSlot: e.termSlot ?? null, competencyCategory: e.competencyCategory ?? null, updatedAt: e.updatedAt,
       });
     } else if ("nota" in e && Number.isFinite(e.nota)) {
       out.push({
         title: e.titulo, grade: e.nota, weight: e.porcentaje ?? null,
-        termSlot: legacySlot(e),
+        termSlot: legacySlot(e), competencyCategory: e.competencyCategory ?? null,
       });
     }
   }
@@ -57,15 +59,31 @@ export function gradeSummary(rows: Grade[]) {
   };
 }
 
+export type AcademicDisplayPolicy = {
+  gradingMode?: string;
+  competencyWeights?: Record<string, number>;
+};
+
 export function displayAverage(
   record: StudentAcademicRecord,
   filter: string,
   evaluations = normalizeEvaluations(record),
+  policy?: AcademicDisplayPolicy | null,
 ) {
-  if (filter === "all") {
-    return record.notaFinal ?? record.promedioMateria ?? gradeSummary(evaluations).average;
+  if (filter === "all" && record.notaFinal != null) return record.notaFinal;
+  const selected = filter === "all"
+    ? evaluations
+    : evaluations.filter(e => e.termSlot === Number(filter));
+  if (policy?.gradingMode === "COMPETENCY") {
+    // The bulletin, summary and coverage all use the same category calculator.
+    // A zero or missing category weight cannot manufacture a provisional grade.
+    return computeCompetencyFinal(
+      selected.map(e => ({ nota: e.grade, competencyCategory: e.competencyCategory })),
+      policy.competencyWeights ?? {},
+    );
   }
-  return gradeSummary(evaluations.filter(e => e.termSlot === Number(filter))).average;
+  if (filter === "all") return record.promedioMateria ?? gradeSummary(selected).average;
+  return gradeSummary(selected).average;
 }
 
 export function gradeLabel(value: number | null, minimum: number) {

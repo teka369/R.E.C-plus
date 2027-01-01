@@ -7,13 +7,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useKeyedQuery } from "@/hooks/useKeyedQuery";
 import { academicApi } from "@/lib/academicApi";
 
-const CAT_KEYS = [
-  "COGNITIVE",
-  "PROCEDURAL",
-  "ATTITUDINAL",
-  "SELF_EVAL",
-  "CO_EVAL",
-] as const;
+import { COMPETENCY_ORDER as CAT_KEYS, DEFAULT_COMPETENCY_WEIGHTS as DEFAULT_WEIGHTS, parseCompetencyWeights, type CompetencyWeights } from "@/lib/competencyConfig";
 
 const CAT_LABELS: Record<(typeof CAT_KEYS)[number], string> = {
   COGNITIVE: "Cognitivo",
@@ -21,14 +15,6 @@ const CAT_LABELS: Record<(typeof CAT_KEYS)[number], string> = {
   ATTITUDINAL: "Actitudinal",
   SELF_EVAL: "Autoevaluación",
   CO_EVAL: "Coevaluación",
-};
-
-const DEFAULT_WEIGHTS: Record<(typeof CAT_KEYS)[number], number> = {
-  COGNITIVE: 30,
-  PROCEDURAL: 30,
-  ATTITUDINAL: 30,
-  SELF_EVAL: 5,
-  CO_EVAL: 5,
 };
 
 export default function GradingPolicyConfig() {
@@ -60,13 +46,12 @@ function GradingPolicyEditor({policy}: {policy: Awaited<ReturnType<typeof academ
   const [saving, setSaving] = useState(false);
   const [gradingMode, setGradingMode] = useState<"SIMPLE" | "COMPETENCY">(initialMode);
   const [persistedMode, setPersistedMode] = useState<"SIMPLE" | "COMPETENCY">(initialMode);
-  const [weights, setWeights] = useState<Record<(typeof CAT_KEYS)[number], number>>(() => {
-    const w = { ...DEFAULT_WEIGHTS };
-    for (const k of CAT_KEYS) {
-      if (typeof policy.competencyWeights?.[k] === "number") w[k] = policy.competencyWeights[k];
-    }
-    return w;
-  });
+  const [storedWeightsInvalid, setStoredWeightsInvalid] = useState(() => !parseCompetencyWeights(policy.competencyWeights));
+  const [repairDraft, setRepairDraft] = useState(false);
+  const [weights, setWeights] = useState<CompetencyWeights>(() =>
+    parseCompetencyWeights(policy.competencyWeights) ??
+      Object.fromEntries(CAT_KEYS.map(key => [key, 0])) as CompetencyWeights
+  );
   const [flash, setFlash] = useState<{ tone: "ok" | "error"; message: string } | null>(null);
 
   const total = useMemo(
@@ -74,7 +59,8 @@ function GradingPolicyEditor({policy}: {policy: Awaited<ReturnType<typeof academ
     [weights],
   );
 
-  const sumOk = Math.round(total) === 100;
+  const sumOk = parseCompetencyWeights(weights) != null;
+  const canEditWeights = !storedWeightsInvalid || repairDraft;
 
   const setWeight = (key: (typeof CAT_KEYS)[number], raw: number) => {
     setWeights((prev) => {
@@ -90,7 +76,7 @@ function GradingPolicyEditor({policy}: {policy: Awaited<ReturnType<typeof academ
     setSaving(true);
     setFlash(null);
     try {
-      if (gradingMode === "COMPETENCY" && !sumOk) {
+      if (gradingMode === "COMPETENCY" && (!canEditWeights || !sumOk)) {
         setFlash({ tone: "error", message: "La suma de pesos debe ser exactamente 100%." });
         return;
       }
@@ -109,6 +95,10 @@ function GradingPolicyEditor({policy}: {policy: Awaited<ReturnType<typeof academ
           : {}),
       });
       setPersistedMode(gradingMode);
+      if (gradingMode === "COMPETENCY") {
+        setStoredWeightsInvalid(false);
+        setRepairDraft(false);
+      }
       setFlash({ tone: "ok", message: "Configuración guardada correctamente." });
     } catch (e: unknown) {
       const msg =
@@ -125,12 +115,13 @@ function GradingPolicyEditor({policy}: {policy: Awaited<ReturnType<typeof academ
   }
 
   const saveDisabled =
-    saving || (gradingMode === "COMPETENCY" && !sumOk);
+    saving || (gradingMode === "COMPETENCY" && (!canEditWeights || !sumOk));
 
   return (
     <>
       {flash && (
         <p
+          role={flash.tone === "ok" ? "status" : "alert"}
           className={`text-sm rounded-lg px-3 py-2 ${
             flash.tone === "ok"
               ? "bg-rec-success-bg text-rec-success-text"
@@ -207,6 +198,17 @@ function GradingPolicyEditor({policy}: {policy: Awaited<ReturnType<typeof academ
             <div className="space-y-4 rounded-xl border border-rec-border-default bg-rec-bg-base p-4">
               <p className="text-sm font-medium text-rec-text-primary">Pesos por competencia (%)</p>
               <p className="text-xs text-rec-text-muted">Ajusta los valores; la suma debe ser 100%.</p>
+              {storedWeightsInvalid && (
+                <div role="alert" className="rounded-lg bg-rec-warning-bg border border-rec-warning-border p-3 text-sm text-rec-warning-text space-y-2">
+                  <p>Los pesos guardados no son válidos. No se usarán para calcular notas por competencias hasta que Secretaría los corrija.</p>
+                  {!repairDraft ? (
+                    <Button type="button" onClick={() => { setWeights({ ...DEFAULT_WEIGHTS }); setRepairDraft(true); }}>
+                      Preparar pesos predeterminados
+                    </Button>
+                  ) : <p>Estos son pesos de propuesta, no la configuración guardada. Revísalos y guarda para aplicar.</p>}
+                </div>
+              )}
+              {canEditWeights && <>
               <div className="space-y-4">
                 {CAT_KEYS.map((key) => (
                   <div key={key} className="space-y-1">
@@ -238,6 +240,7 @@ function GradingPolicyEditor({policy}: {policy: Awaited<ReturnType<typeof academ
                 Total: {total}%
                 {!sumOk ? " — debe sumar 100%" : ""}
               </p>
+              </>}
             </div>
           )}
 

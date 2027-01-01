@@ -106,11 +106,297 @@ describe('Academic integration', () => {
     await app?.close();
   });
 
+  describe('P0 institutional grading policy integrity', () => {
+    it('rejects invalid weights, isolates tenants, and allows explicit repair without rewriting academic history', async () => {
+      const school = tenantA.institution.id;
+      const other = tenantB.institution.id;
+      const endpoint = '/academic/grading-policy';
+      const put = (body: object, token = tenantA.secretariaToken) =>
+        request(app!.getHttpServer())
+          .put(endpoint)
+          .set('Authorization', `Bearer ${token}`)
+          .send(body);
+      const get = () =>
+        request(app!.getHttpServer())
+          .get(endpoint)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      const readPolicy = (institutionId: number) =>
+        prisma.institutionGradingPolicy.findUniqueOrThrow({
+          where: { institutionId },
+        });
+      const auditCount = () =>
+        prisma.auditLog.count({
+          where: {
+            institutionId: school,
+            tableName: 'InstitutionGradingPolicy',
+          },
+        });
+      const supplied = { COGNITIVE: 60.1, PROCEDURAL: 39.9 };
+      const canonical = {
+        ...supplied,
+        ATTITUDINAL: 0,
+        SELF_EVAL: 0,
+        CO_EVAL: 0,
+      };
+      expect(
+        (
+          await put(
+            {
+              gradingMode: 'COMPETENCY',
+              competencyWeights: { COGNITIVE: 100 },
+            },
+            tenantB.secretariaToken,
+          )
+        ).status,
+      ).toBe(200);
+      const foreign = await readPolicy(other);
+      const created = await put({
+        gradingMode: 'COMPETENCY',
+        competencyWeights: supplied,
+      });
+      expect(created.status).toBe(200);
+      expect(created.body.competencyWeights).toEqual(canonical);
+      const saved = await readPolicy(school);
+      expect(await auditCount()).toBe(1);
+      for (const competencyWeights of [
+        { COGNITIVE: -10, PROCEDURAL: 110 },
+        { COGNITIVE: 60, UNKNOWN: 40 },
+        { COGNITIVE: 100, PROCEDURAL: false },
+        { COGNITIVE: 100, PROCEDURAL: null },
+        { COGNITIVE: 99.7 },
+        { COGNITIVE: 101 },
+        { COGNITIVE: '100' },
+        null,
+        [],
+      ]) {
+        expect(
+          (await put({ gradingMode: 'COMPETENCY', competencyWeights })).status,
+        ).toBe(400);
+        expect(await readPolicy(school)).toEqual(saved);
+      }
+      expect(
+        (
+          await put({
+            gradingMode: 'SIMPLE',
+            competencyWeights: { COGNITIVE: -10, PROCEDURAL: 110 },
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await put(
+            { gradingMode: 'COMPETENCY', competencyWeights: supplied },
+            tenantA.profesorToken,
+          )
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await put({
+            gradingMode: 'COMPETENCY',
+            competencyWeights: supplied,
+            institutionId: other,
+          })
+        ).status,
+      ).toBe(403);
+      // TenantBoundaryGuard rejects an explicit foreign institution before DTO
+      // validation. An unrelated extra field is still a 400 whitelist error.
+      expect(
+        (
+          await put({
+            gradingMode: 'COMPETENCY',
+            competencyWeights: supplied,
+            unexpectedField: true,
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        (await put({ gradingMode: 'COMPETENCY', competencyWeights: supplied }))
+          .status,
+      ).toBe(200);
+      expect(await readPolicy(school)).toEqual(saved);
+      expect(await auditCount()).toBe(1);
+      expect(await readPolicy(other)).toEqual(foreign);
+
+      // A real audit failure must roll back the configuration write.
+      await prisma.$executeRaw`CREATE FUNCTION rec60_fail_policy_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."tableName" = 'InstitutionGradingPolicy' THEN RAISE EXCEPTION 'synthetic policy audit failure'; END IF; RETURN NEW; END $$`;
+      try {
+        await prisma.$executeRaw`CREATE TRIGGER rec60_fail_policy_audit BEFORE INSERT ON "AuditLog" FOR EACH ROW EXECUTE FUNCTION rec60_fail_policy_audit()`;
+        expect(
+          (
+            await put({
+              gradingMode: 'COMPETENCY',
+              competencyWeights: { COGNITIVE: 100 },
+            })
+          ).status,
+        ).toBe(500);
+        expect(await readPolicy(school)).toEqual(saved);
+        expect(await auditCount()).toBe(1);
+      } finally {
+        await prisma.$executeRaw`DROP TRIGGER IF EXISTS rec60_fail_policy_audit ON "AuditLog"`;
+        await prisma.$executeRaw`DROP FUNCTION IF EXISTS rec60_fail_policy_audit()`;
+      }
+
+      // Inject only synthetic historical corruption, not via the real endpoint.
+      const malformed = { COGNITIVE: -10, PROCEDURAL: 110 };
+      const legacy = await prisma.institutionGradingPolicy.update({
+        where: { institutionId: school },
+        data: { competencyWeights: malformed },
+      });
+      const repairView = await get();
+      expect(repairView.status).toBe(200);
+      expect(repairView.body).toEqual({
+        gradingMode: 'COMPETENCY',
+        competencyWeights: malformed,
+      });
+      const teacherView = await request(app!.getHttpServer())
+        .get(endpoint)
+        .set('Authorization', `Bearer ${tenantA.profesorToken}`);
+      expect(teacherView.status).toBe(200);
+      expect(teacherView.body).toEqual({
+        gradingMode: 'COMPETENCY',
+        competencyWeights: null,
+      });
+      expect((await put({ gradingMode: 'COMPETENCY' })).status).toBe(409);
+      expect(await readPolicy(school)).toEqual(legacy);
+
+      const grade = await prisma.grade.create({
+        data: { institutionId: school, nombre: 'Grado política C60' },
+      });
+      const group = await prisma.group.create({
+        data: { institutionId: school, gradeId: grade.id, nombre: 'Grupo C60' },
+      });
+      const period = await prisma.academicPeriod.create({
+        data: {
+          institutionId: school,
+          nombre: 'P1 C60',
+          codigo: 'POLICY-C60',
+          estado: 'ACTIVE',
+          fechaInicio: new Date('2027-01-01'),
+          fechaFin: new Date('2027-12-31'),
+        },
+      });
+      const subject = await prisma.subject.create({
+        data: { institutionId: school, nombre: 'Materia C60' },
+      });
+      const link = await prisma.groupSubject.create({
+        data: {
+          groupId: group.id,
+          subjectId: subject.id,
+          academicPeriodId: period.id,
+        },
+      });
+      const offering = await prisma.academicOffering.create({
+        data: {
+          groupId: group.id,
+          subjectId: subject.id,
+          academicPeriodId: period.id,
+          groupSubjectId: link.id,
+        },
+      });
+      const student = await prisma.user.create({
+        data: {
+          institutionId: school,
+          nombres: 'Alumno',
+          apellidos: 'C60',
+          email: `policy.c60.${school}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'ESTUDIANTE',
+        },
+      });
+      await prisma.studentGroup.create({
+        data: {
+          studentId: student.id,
+          groupId: group.id,
+          academicPeriodId: period.id,
+        },
+      });
+      const gradeRecord = await prisma.studentAcademicRecord.create({
+        data: {
+          studentId: student.id,
+          groupId: group.id,
+          subjectId: subject.id,
+          academicOfferingId: offering.id,
+          notaFinal: 4,
+          finalOverride: 4,
+          finalSource: 'OVERRIDE',
+        },
+      });
+      const studentReport = () =>
+        request(app!.getHttpServer())
+          .get(`/performance/students/${student.id}/academic?v=2`)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      const league = () =>
+        request(app!.getHttpServer())
+          .get(`/performance/groups/${group.id}`)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      const rank = () =>
+        request(app!.getHttpServer())
+          .get(`/performance/grades/${grade.id}/ranking`)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      expect((await league()).status).toBe(409);
+      expect((await rank()).status).toBe(409);
+      expect((await studentReport()).status).toBe(409);
+      const gradeWrite = await request(app!.getHttpServer())
+        .post(
+          `/performance/groups/${group.id}/students/${student.id}/subjects/${subject.id}/academic`,
+        )
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+        .send({
+          expectedAcademicPeriodId: period.id,
+          expectedOfferingId: offering.id,
+          finalOverride: 1,
+        });
+      expect(gradeWrite.status).toBe(409);
+      expect(
+        await prisma.studentAcademicRecord.findUniqueOrThrow({
+          where: { id: gradeRecord.id },
+        }),
+      ).toEqual(gradeRecord);
+
+      expect(
+        await prisma.gradePerformance.count({
+          where: { groupId: group.id, academicPeriodId: period.id },
+        }),
+      ).toBe(0);
+
+      // Dormant invalid competency weights do not affect SIMPLE. The old
+      // configuration is preserved until an explicit correction is submitted.
+      expect((await put({ gradingMode: 'SIMPLE' })).status).toBe(200);
+      expect((await readPolicy(school)).competencyWeights).toEqual(malformed);
+      expect((await league()).status).toBe(200);
+      expect((await put({ gradingMode: 'COMPETENCY' })).status).toBe(409);
+      expect(
+        (await put({ gradingMode: 'COMPETENCY', competencyWeights: supplied }))
+          .status,
+      ).toBe(200);
+      expect((await readPolicy(school)).competencyWeights).toEqual(canonical);
+      expect((await league()).status).toBe(200);
+      const repairedReport = await studentReport();
+      expect(repairedReport.status).toBe(200);
+      expect(repairedReport.body.records[0]).toMatchObject({
+        notaFinal: 4,
+        finalSource: 'OVERRIDE',
+      });
+      expect(
+        await prisma.studentAcademicRecord.findUniqueOrThrow({
+          where: { id: gradeRecord.id },
+        }),
+      ).toEqual(gradeRecord);
+      expect(await auditCount()).toBe(3);
+      expect(await readPolicy(other)).toEqual(foreign);
+    });
+  });
+
   describe('P0 league snapshots', () => {
     it('uses each tenant grading policy consistently in league detail and ranking', async () => {
       const fixtures = [
         {
           tenant: tenantA,
+          mode: 'SIMPLE' as const,
+          provisional: 2.6,
+          provisionalApproval: 0,
+          provisionalScore: 11.7,
           max: 10,
           threshold: 7,
           normalized: 40,
@@ -119,6 +405,10 @@ describe('Academic integration', () => {
         },
         {
           tenant: tenantB,
+          mode: 'COMPETENCY' as const,
+          provisional: 4.4,
+          provisionalApproval: 100,
+          provisionalScore: 64.6,
           max: 5,
           threshold: 3.5,
           normalized: 80,
@@ -134,10 +424,26 @@ describe('Academic integration', () => {
             institutionId: school,
             gradeScaleMax: fixture.max,
             passingThreshold: fixture.threshold,
+            gradingMode: fixture.mode,
+            competencyWeights: {
+              COGNITIVE: 20,
+              PROCEDURAL: 80,
+              ATTITUDINAL: 0,
+              SELF_EVAL: 0,
+              CO_EVAL: 0,
+            },
           },
           update: {
             gradeScaleMax: fixture.max,
             passingThreshold: fixture.threshold,
+            gradingMode: fixture.mode,
+            competencyWeights: {
+              COGNITIVE: 20,
+              PROCEDURAL: 80,
+              ATTITUDINAL: 0,
+              SELF_EVAL: 0,
+              CO_EVAL: 0,
+            },
           },
         });
         const grade = await prisma.grade.create({
@@ -188,7 +494,7 @@ describe('Academic integration', () => {
             role: 'ESTUDIANTE',
           },
         });
-        await prisma.studentGroup.create({
+        const enrollment = await prisma.studentGroup.create({
           data: {
             studentId: student.id,
             groupId: group.id,
@@ -236,6 +542,113 @@ describe('Academic integration', () => {
             where: { id: record.id },
           }),
         ).toEqual(record);
+
+        // A pending imported grade has evaluations but no stored final. Use
+        // identical evaluations in both tenants, different institutional modes.
+        const evaluationRows = await Promise.all(
+          [
+            {
+              title: 'A',
+              grade: 2,
+              percentage: 80,
+              category: 'COGNITIVE' as const,
+            },
+            {
+              title: 'B',
+              grade: 5,
+              percentage: 20,
+              category: 'PROCEDURAL' as const,
+            },
+          ].map(async (entry, index) => {
+            const evaluation = await prisma.academicEvaluation.create({
+              data: {
+                academicOfferingId: offering.id,
+                titulo: entry.title,
+                orden: index + 1,
+                termSlot: 1,
+                porcentaje: entry.percentage,
+                competencyCategory: entry.category,
+              },
+            });
+            return prisma.evaluationGrade.create({
+              data: {
+                academicEvaluationId: evaluation.id,
+                studentGroupId: enrollment.id,
+                nota: entry.grade,
+              },
+            });
+          }),
+        );
+        const pending = await prisma.studentAcademicRecord.update({
+          where: { id: record.id },
+          data: { notaFinal: null, finalSource: 'NONE', finalOverride: null },
+        });
+        const get = (path: string) =>
+          request(app.getHttpServer())
+            .get(path)
+            .set('Authorization', `Bearer ${token}`);
+        const [league, rankingV2, studentV2, groupV2] = await Promise.all([
+          get(`/performance/groups/${group.id}`),
+          get(`/performance/grades/${grade.id}/ranking`),
+          get(`/performance/students/${student.id}/academic?v=2`),
+          get(`/performance/groups/${group.id}/students-academic?v=2`),
+        ]);
+        expect([
+          league.status,
+          rankingV2.status,
+          studentV2.status,
+          groupV2.status,
+        ]).toEqual([200, 200, 200, 200]);
+        expect(league.body).toMatchObject({
+          promedioGeneral: fixture.provisional,
+          aprobacion: fixture.provisionalApproval,
+          leagueScore: fixture.provisionalScore,
+        });
+        expect(rankingV2.body).toEqual([
+          expect.objectContaining({
+            groupId: group.id,
+            promedioGeneral: fixture.provisional,
+            aprobacion: fixture.provisionalApproval,
+            score: fixture.provisionalScore,
+          }),
+        ]);
+        expect(studentV2.body.records[0]).toMatchObject({
+          notaFinal: null,
+          promedioMateria: fixture.provisional,
+        });
+        expect(groupV2.body.students[0].records[0]).toMatchObject({
+          notaFinal: null,
+          promedioMateria: fixture.provisional,
+        });
+        const legacy = await get(
+          `/performance/students/${student.id}/academic`,
+        );
+        expect(legacy.status).toBe(200);
+        expect(legacy.body.records[0].promedioMateria).toBe(3.5);
+        expect(
+          await prisma.studentAcademicRecord.findUnique({
+            where: { id: record.id },
+          }),
+        ).toEqual(pending);
+        for (const row of evaluationRows) {
+          expect(
+            await prisma.evaluationGrade.findUnique({ where: { id: row.id } }),
+          ).toEqual(row);
+        }
+
+        // Stored zero is a real final/override and must not use the fallback.
+        const zero = await prisma.studentAcademicRecord.update({
+          where: { id: record.id },
+          data: { notaFinal: 0, finalSource: 'OVERRIDE', finalOverride: 0 },
+        });
+        expect(
+          (await get(`/performance/groups/${group.id}`)).body,
+        ).toMatchObject({ promedioGeneral: 0, aprobacion: 0, leagueScore: 0 });
+        expect(
+          await prisma.studentAcademicRecord.findUnique({
+            where: { id: record.id },
+          }),
+        ).toEqual(zero);
       }
     });
 
@@ -406,6 +819,14 @@ describe('Academic integration', () => {
         variacionAprobacion: 50,
         tendenciaGeneral: 'POSITIVA',
         leagueScore: 83.5,
+        metricEvidence: {
+          progressSource: 'SUBJECT_PROGRESS',
+          progressAverage: 80,
+          highestSubjectProgressAverage: 80,
+          progressRecordCount: 1,
+          academicRecordCount: 1,
+          attendanceRate: null,
+        },
       };
       expect(direct.body).toMatchObject({
         ...expected,
@@ -422,8 +843,18 @@ describe('Academic integration', () => {
             groupId: group.id,
             score: 83.5,
             hasStats: true,
+            metricEvidence: expected.metricEvidence,
           }),
-          expect.objectContaining({ groupId: peer.id, hasStats: false }),
+          expect.objectContaining({
+            groupId: peer.id,
+            hasStats: false,
+            metricEvidence: expect.objectContaining({
+              progressAverage: null,
+              progressRecordCount: 0,
+              academicRecordCount: 0,
+              attendanceRate: null,
+            }),
+          }),
         ]),
       );
       expect(
@@ -499,6 +930,58 @@ describe('Academic integration', () => {
       expect(await persisted()).toEqual(committed);
       expect(
         await prisma.studentAcademicRecord.findUnique({
+          where: { id: foreignRecord.id },
+        }),
+      ).toEqual(foreignRecord);
+
+      // Removing operational membership must not turn disappearance of all
+      // source rows into a perfect absence reduction. Academic history stays.
+      const sourceBeforeWithdrawal =
+        await prisma.studentAcademicRecord.findUniqueOrThrow({
+          where: { id: record.id },
+        });
+      await prisma.studentGroup.updateMany({
+        where: {
+          studentId: student.id,
+          groupId: group.id,
+          academicPeriodId: period.id,
+        },
+        data: { status: 'WITHDRAWN', endedAt: new Date() },
+      });
+      const empty = await detail();
+      expect(empty.status).toBe(200);
+      expect(empty.body).toMatchObject({
+        inasistenciasJustificadas: null,
+        inasistenciasInjustificadas: null,
+        reduccionAusencias: null,
+        leagueScore: 0,
+        metricEvidence: {
+          progressSource: 'SUBJECT_PROGRESS',
+          progressAverage: null,
+          highestSubjectProgressAverage: null,
+          progressRecordCount: 0,
+          academicRecordCount: 0,
+          attendanceRate: null,
+        },
+      });
+      expect((await ranking()).body).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            groupId: group.id,
+            score: 0,
+            hasStats: false,
+            metricEvidence: empty.body.metricEvidence,
+          }),
+        ]),
+      );
+      expect((await detail(group.id, studentToken)).status).toBe(403);
+      expect(
+        await prisma.studentAcademicRecord.findUniqueOrThrow({
+          where: { id: record.id },
+        }),
+      ).toEqual(sourceBeforeWithdrawal);
+      expect(
+        await prisma.studentAcademicRecord.findUniqueOrThrow({
           where: { id: foreignRecord.id },
         }),
       ).toEqual(foreignRecord);

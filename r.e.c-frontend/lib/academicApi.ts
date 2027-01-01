@@ -53,7 +53,8 @@ export type OfferingGradingPolicyFields = {
 
 export type GradingPolicyResponse = {
   gradingMode: string;
-  competencyWeights: Record<string, number>;
+  /** May be malformed historical JSON; the editor must validate it before editing. */
+  competencyWeights: unknown;
 };
 
 export type AcademicEvaluationApi = {
@@ -82,6 +83,7 @@ export type CreateEvaluationPayload = {
   porcentaje?: number;
   orden?: number;
   competencyCategory?: string;
+  termSlot?: number | null;
 };
 
 export type PromotionSummary = {

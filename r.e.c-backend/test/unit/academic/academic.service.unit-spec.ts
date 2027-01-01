@@ -11,6 +11,7 @@ import type { Actor } from '../../../src/common/tenant';
 
 describe('AcademicService (unit)', () => {
   const prisma = {
+    institutionGradingPolicy: { findUnique: jest.fn(), upsert: jest.fn() },
     grade: {
       create: jest.fn(),
       findMany: jest.fn(),
@@ -145,6 +146,127 @@ describe('AcademicService (unit)', () => {
       gateway as never,
       firebase as never,
     );
+  });
+
+  describe('grading policy integrity', () => {
+    it.each([
+      { COGNITIVE: -10, PROCEDURAL: 110 },
+      {
+        COGNITIVE: 30,
+        PROCEDURAL: 30,
+        ATTITUDINAL: 30,
+        SELF_EVAL: 5,
+        CO_EVAL: 4.7,
+      },
+      { COGNITIVE: 60, UNKNOWN: 40 },
+      { COGNITIVE: 100, PROCEDURAL: '0' },
+      { COGNITIVE: 100, PROCEDURAL: false },
+      { COGNITIVE: 100, PROCEDURAL: null },
+      { COGNITIVE: Infinity, PROCEDURAL: -Infinity },
+      null,
+    ])(
+      'rejects an invalid competency configuration before persisting (%j)',
+      async (competencyWeights) => {
+        prisma.institutionGradingPolicy.upsert.mockResolvedValue({ id: 1 });
+        await expect(
+          service.updateGradingPolicy(secretariaActor, {
+            gradingMode: 'COMPETENCY',
+            competencyWeights: competencyWeights as never,
+          }),
+        ).rejects.toThrow(BadRequestException);
+        expect(prisma.institutionGradingPolicy.upsert).not.toHaveBeenCalled();
+      },
+    );
+
+    it('accepts a valid fractional partial map, canonicalizes missing keys to zero, and audits the write', async () => {
+      mockEnrollmentTransaction();
+      prisma.institutionGradingPolicy.findUnique.mockResolvedValue(null);
+      const weights = {
+        COGNITIVE: 60.1,
+        PROCEDURAL: 39.9,
+        ATTITUDINAL: 0,
+        SELF_EVAL: 0,
+        CO_EVAL: 0,
+      };
+      prisma.institutionGradingPolicy.upsert.mockResolvedValue({
+        id: 7,
+        gradingMode: 'COMPETENCY',
+        competencyWeights: weights,
+      });
+      await service.updateGradingPolicy(secretariaActor, {
+        gradingMode: 'COMPETENCY',
+        competencyWeights: { COGNITIVE: 60.1, PROCEDURAL: 39.9 },
+      });
+      expect(prisma.institutionGradingPolicy.upsert).toHaveBeenCalledWith({
+        where: { institutionId: 100 },
+        create: {
+          institutionId: 100,
+          gradingMode: 'COMPETENCY',
+          competencyWeights: weights,
+        },
+        update: { gradingMode: 'COMPETENCY', competencyWeights: weights },
+      });
+      expect(prisma.auditLog.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            userId: 1,
+            institutionId: 100,
+            action: 'CREATE',
+            tableName: 'InstitutionGradingPolicy',
+            recordId: '7',
+          }),
+        }),
+      );
+    });
+
+    it('does not rewrite a valid legacy partial map for a semantically unchanged configuration', async () => {
+      mockEnrollmentTransaction();
+      const previous = {
+        id: 7,
+        gradingMode: 'COMPETENCY',
+        competencyWeights: { COGNITIVE: 100 },
+      };
+      prisma.institutionGradingPolicy.findUnique.mockResolvedValue(previous);
+      expect(
+        await service.updateGradingPolicy(secretariaActor, {
+          gradingMode: 'COMPETENCY',
+          competencyWeights: { COGNITIVE: 100, PROCEDURAL: 0 },
+        }),
+      ).toEqual(previous);
+      expect(prisma.institutionGradingPolicy.upsert).not.toHaveBeenCalled();
+      expect(prisma.auditLog.create).not.toHaveBeenCalled();
+      expect(await service.getGradingPolicy(secretariaActor)).toEqual({
+        gradingMode: 'COMPETENCY',
+        competencyWeights: {
+          COGNITIVE: 100,
+          PROCEDURAL: 0,
+          ATTITUDINAL: 0,
+          SELF_EVAL: 0,
+          CO_EVAL: 0,
+        },
+      });
+    });
+
+    it('allows configuration inspection but blocks activation of invalid historical weights without repair', async () => {
+      mockEnrollmentTransaction();
+      const previous = {
+        id: 7,
+        gradingMode: 'SIMPLE',
+        competencyWeights: { COGNITIVE: -10, PROCEDURAL: 110 },
+      };
+      prisma.institutionGradingPolicy.findUnique.mockResolvedValue(previous);
+      expect(await service.getGradingPolicy(secretariaActor)).toEqual({
+        gradingMode: 'SIMPLE',
+        competencyWeights: previous.competencyWeights,
+      });
+      await expect(
+        service.updateGradingPolicy(secretariaActor, {
+          gradingMode: 'COMPETENCY',
+        }),
+      ).rejects.toThrow(ConflictException);
+      expect(prisma.institutionGradingPolicy.upsert).not.toHaveBeenCalled();
+      expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    });
   });
 
   function mockEnrollmentTransaction() {
@@ -1292,6 +1414,37 @@ describe('AcademicService (unit)', () => {
       });
 
       expect(result.titulo).toBe('Parcial 1');
+      expect(prisma.academicEvaluation.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ termSlot: null }),
+      });
+    });
+
+    it('persiste el corte indicado en la plantilla de competencias', async () => {
+      prisma.academicOffering.findFirst.mockResolvedValue({
+        id: 100,
+        groupId: 10,
+        subjectId: 1,
+        academicPeriodId: 5,
+      });
+      prisma.academicEvaluation.findFirst.mockResolvedValue(null);
+      prisma.academicEvaluation.create.mockResolvedValue({
+        id: 1,
+        titulo: 'Proyecto',
+        orden: 1,
+        termSlot: 4,
+        competencyCategory: 'PROCEDURAL',
+      });
+      await service.createEvaluation(secretariaActor, 100, {
+        titulo: 'Proyecto',
+        termSlot: 4,
+        competencyCategory: 'PROCEDURAL',
+      });
+      expect(prisma.academicEvaluation.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          termSlot: 4,
+          competencyCategory: 'PROCEDURAL',
+        }),
+      });
     });
 
     it('rechaza si la oferta no existe', async () => {

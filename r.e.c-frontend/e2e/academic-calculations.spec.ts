@@ -50,3 +50,40 @@ test('La definitiva ajustada solo corresponde al resumen, el orden no rellena un
   expect(['all', '1', '2', '3', '4'].map(slot => displayAverage(record, slot)))
     .toEqual([3.7, 2.4, null, null, 0]);
 });
+
+test('Competencias usa pesos de categorías y no transforma la definitiva en una nota por corte', () => {
+  const record: StudentAcademicRecord = {
+    id: 'competency-demo', subjectId: 2, subject: { id: 2, nombre: 'Ciencias' },
+    notaFinal: null, promedioMateria: null,
+    progresoMateria: null, observaciones: null, updatedAt: '2026-12-31',
+    inasistenciasJustificadas: 0, inasistenciasInjustificadas: 0,
+    evaluaciones: [
+      { title: 'Cognitivo', orden: 1, termSlot: 1, grade: 2, weight: 80, competencyCategory: 'COGNITIVE' },
+      { title: 'Procedimental', orden: 2, termSlot: 1, grade: 5, weight: 20, competencyCategory: 'PROCEDURAL' },
+      { title: 'Sin categoría', orden: 3, termSlot: 2, grade: 5, weight: 100, competencyCategory: null },
+    ],
+  };
+  const policy = { gradingMode: 'COMPETENCY', competencyWeights: { COGNITIVE: 20, PROCEDURAL: 80 } };
+  expect(displayAverage(record, 'all', undefined, policy)).toBe(4.4);
+  expect(displayAverage(record, '1', undefined, policy)).toBe(4.4);
+  expect(displayAverage(record, '2', undefined, policy)).toBeNull();
+  const override = { ...record, notaFinal: 0, finalSource: 'OVERRIDE', finalOverride: 0 };
+  expect(displayAverage(override, 'all', undefined, policy)).toBe(0);
+  expect(displayAverage(override, '1', undefined, policy)).toBe(4.4);
+  expect(displayAverage(override, '4', undefined, policy)).toBeNull();
+});
+
+test('Valida pesos de competencias sin redondear un total incorrecto ni rellenar categorías con porcentajes inventados', async () => {
+  const { parseCompetencyWeights } = await import('../lib/competencyConfig');
+  expect(parseCompetencyWeights({ COGNITIVE: 60.1, PROCEDURAL: 39.9 })).toEqual({
+    COGNITIVE: 60.1, PROCEDURAL: 39.9, ATTITUDINAL: 0, SELF_EVAL: 0, CO_EVAL: 0,
+  });
+  for (const invalid of [
+    { COGNITIVE: -10, PROCEDURAL: 110 },
+    { COGNITIVE: 60, UNKNOWN: 40 },
+    { COGNITIVE: 100, PROCEDURAL: false },
+    { COGNITIVE: 99.7 },
+    { COGNITIVE: '100' },
+    null, [],
+  ]) expect(parseCompetencyWeights(invalid)).toBeNull();
+});

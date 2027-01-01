@@ -2,7 +2,7 @@
 
 import { getErrorMessage } from "@/lib/errors";
 import {
-  computeAverage, displayAverage, gradeLabel, gradeSummary, legacySlot, normalizeEvaluations, parseWeight,
+  computeAverage, displayAverage, gradeLabel, gradeSummary, legacySlot, normalizeEvaluations, parseWeight, type AcademicDisplayPolicy,
 } from "@/lib/academicGrades";
 import { LegacyAcademicRecords } from "@/components/LegacyAcademicRecords";
 import { Suspense, type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -170,8 +170,9 @@ function getTermSlotFilterLabel(termSlotFilter: string): string {
 function getStudentAverageForFilter(
   records: StudentAcademicRecord[],
   termSlotFilter: string,
+  policy?: AcademicDisplayPolicy | null,
 ): number | null {
-  return computeAverage(records.map((r) => displayAverage(r, termSlotFilter)));
+  return computeAverage(records.map((r) => displayAverage(r, termSlotFilter, undefined, policy)));
 }
 
 function filterRecordsForTeacher(
@@ -182,8 +183,8 @@ function filterRecordsForTeacher(
   return records.filter((r) => subjectIds.has(r.subjectId));
 }
 
-function recordCountsForProgress(record: StudentAcademicRecord, filter: string) {
-  return displayAverage(record, filter) != null;
+function recordCountsForProgress(record: StudentAcademicRecord, filter: string, policy?: AcademicDisplayPolicy | null) {
+  return displayAverage(record, filter, undefined, policy) != null;
 }
 
 function resolveCannotSaveGradesReason(overview: GroupAcademicOverview | null): string | null {
@@ -339,15 +340,15 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
   const selectedStudentAverage = useMemo(() => {
     if (!selectedStudent) return null;
     const recs = filterRecordsForTeacher(selectedStudent.records, subjectIdsAssignedToTeacher);
-    return getStudentAverageForFilter(recs, termSlotFilter);
-  }, [selectedStudent, termSlotFilter, subjectIdsAssignedToTeacher]);
+    return getStudentAverageForFilter(recs, termSlotFilter, overview);
+  }, [selectedStudent, termSlotFilter, subjectIdsAssignedToTeacher, overview]);
 
   const groupStats = useMemo(() => {
     if (!overview?.stats) return null;
     const stats = overview.stats;
     const total = stats.totalStudents;
     const averages = overview.students.map(({ records }) =>
-      getStudentAverageForFilter(filterRecordsForTeacher(records, subjectIdsAssignedToTeacher), termSlotFilter),
+      getStudentAverageForFilter(filterRecordsForTeacher(records, subjectIdsAssignedToTeacher), termSlotFilter, overview),
     ).filter((avg): avg is number => avg != null);
     // Keep the same denominator (all enrolled students) as the server.
     const all = termSlotFilter === "all";
@@ -662,7 +663,7 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
                         subjectIdsAssignedToTeacher,
                       );
                       const totalAbs = getStudentAbsenceTotals(recordsDocente).total;
-                      const studentAvg = getStudentAverageForFilter(recordsDocente, termSlotFilter);
+                      const studentAvg = getStudentAverageForFilter(recordsDocente, termSlotFilter, overview);
                       const atRisk =
                         (studentAvg != null && studentAvg < passingThreshold) ||
                         (termSlotFilter === "all" && totalAbs >= 8);
@@ -728,6 +729,7 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
                       subjectsTotal={subjectsForTeacher.length}
                       termSlotFilter={termSlotFilter}
                       passingThreshold={passingThreshold}
+                      policy={overview}
                     />
                     <LegacyAcademicRecords records={filterRecordsForTeacher(
                       selectedStudent.legacyRecords ?? [],
@@ -778,12 +780,14 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
                                   name: `${s.student.apellidos}, ${s.student.nombres}`,
                                 }))}
                                 competencyWeights={weights}
+                                termSlotFilter={termSlotFilter}
                                 existingEvaluations={offering.academicEvaluations.map((e) => ({
                                   id: e.id,
                                   titulo: e.titulo,
                                   competencyCategory: e.competencyCategory ?? null,
                                   porcentaje: e.porcentaje,
                                   orden: e.orden,
+                                  termSlot: e.termSlot ?? null,
                                 }))}
                                 studentRecords={overview.students.map((s) => ({
                                   studentId: s.student.id,
@@ -863,6 +867,7 @@ function StudentSummaryCard({
   subjectsTotal,
   termSlotFilter,
   passingThreshold,
+  policy,
 }: {
   student: { id: number; nombres: string; apellidos: string; email: string };
   promedioGeneral: number | null;
@@ -870,13 +875,14 @@ function StudentSummaryCard({
   subjectsTotal: number;
   termSlotFilter: string;
   passingThreshold: number;
+  policy?: AcademicDisplayPolicy | null;
 }) {
   const absences = getStudentAbsenceTotals(records);
   const totalJust = absences.justificadas;
   const totalInjust = absences.injustificadas;
   const totalAbs = absences.total;
   const materiasConRegistro = records.filter((r) =>
-    recordCountsForProgress(r, termSlotFilter),
+    recordCountsForProgress(r, termSlotFilter, policy),
   ).length;
   const pctProgreso =
     subjectsTotal > 0 ? Math.round((materiasConRegistro / subjectsTotal) * 100) : 0;

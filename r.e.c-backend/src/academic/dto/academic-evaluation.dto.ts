@@ -38,6 +38,13 @@ export class CreateAcademicEvaluationDto {
   @Max(1000000)
   orden?: number;
 
+  // A null cut is intentional; do not infer it from the display order.
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(4)
+  termSlot?: number | null;
+
   @IsOptional()
   @IsEnum(CompetencyCategory)
   competencyCategory?: string;

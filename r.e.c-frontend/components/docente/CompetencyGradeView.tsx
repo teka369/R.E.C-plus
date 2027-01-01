@@ -46,12 +46,14 @@ export interface CompetencyGradeViewProps {
   subjectName: string;
   students: Array<{ id: number; name: string }>;
   competencyWeights: Record<string, number>;
+  termSlotFilter: string;
   existingEvaluations: Array<{
     id: number;
     titulo: string;
     competencyCategory: string | null;
     porcentaje: number | null;
     orden: number;
+    termSlot: number | null;
   }>;
   /** Notas iniciales por estudiante y evaluación (desde overview). */
   initialGradesByStudent?: Record<number, Record<number, number>>;
@@ -75,6 +77,7 @@ export default function CompetencyGradeView({
   subjectName,
   students,
   competencyWeights,
+  termSlotFilter,
   existingEvaluations,
   initialGradesByStudent,
   studentRecords,
@@ -83,6 +86,8 @@ export default function CompetencyGradeView({
 }: CompetencyGradeViewProps) {
   const [activeCat, setActiveCat] = useState<string>(COMPETENCY_ORDER[0]);
   const [draftTitle, setDraftTitle] = useState("");
+  const [draftSlot, setDraftSlot] = useState<string | null>(null);
+  const selectedSlot = draftSlot ?? (termSlotFilter === "all" ? "" : termSlotFilter);
   const [adding, setAdding] = useState(false);
   const [refreshNeeded, setRefreshNeeded] = useState<"grades" | "templates" | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -325,6 +330,7 @@ export default function CompetencyGradeView({
         titulo: title,
         tipo: "PARCIAL",
         competencyCategory: category,
+        termSlot: selectedSlot === "" ? null : Number(selectedSlot),
       });
       setLocalEvaluations((prev) => [
         ...prev,
@@ -334,9 +340,11 @@ export default function CompetencyGradeView({
           competencyCategory: created.competencyCategory ?? category,
           porcentaje: created.porcentaje,
           orden: created.orden,
+          termSlot: created.termSlot ?? null,
         },
       ]);
       setDraftTitle("");
+      setDraftSlot(null);
       try{
         if(onSaved){
           await onSaved(true);
@@ -357,6 +365,7 @@ export default function CompetencyGradeView({
       <div>
         <h3 className="text-lg font-semibold text-rec-text-primary">{subjectName}</h3>
         <p className="text-xs text-rec-text-muted">Modo competencias · oferta #{offeringId}</p>
+        <p className="mt-2 text-sm text-rec-text-secondary">La tabla y sus promedios incluyen todos los cortes. El filtro superior cambia el resumen general, no las celdas de edición.</p>
       </div>
 
       {/* SECCIÓN A */}
@@ -415,7 +424,7 @@ export default function CompetencyGradeView({
                     className="flex items-center justify-between gap-2 text-sm text-rec-text-secondary border-b border-rec-border-subtle pb-2 last:border-0"
                   >
                     <span>{ev.titulo}</span>
-                    <span className="text-xs text-rec-text-muted">orden {ev.orden}</span>
+                    <span className="text-xs text-rec-text-muted">{ev.termSlot == null ? "Sin corte" : `Corte ${ev.termSlot}`}</span>
                   </li>
                 ))}
             </ul>
@@ -431,6 +440,18 @@ export default function CompetencyGradeView({
                 disabled={disabled}
                 className="w-full rounded-lg border border-rec-border-default bg-rec-bg-elevated px-3 py-2 text-sm text-rec-text-primary disabled:opacity-60"
               />
+            </label>
+            <label className="min-w-[120px]">
+              <span className="text-xs text-rec-text-muted block mb-1">Corte de la evaluación</span>
+              <select
+                value={selectedSlot}
+                onChange={(e) => setDraftSlot(e.target.value)}
+                disabled={disabled || adding}
+                className="w-full rounded-lg border border-rec-border-default bg-rec-bg-elevated px-3 py-2 text-sm text-rec-text-primary disabled:opacity-60"
+              >
+                <option value="">Sin corte</option>
+                {[1, 2, 3, 4].map(slot => <option value={String(slot)} key={slot}>Corte {slot}</option>)}
+              </select>
             </label>
             <button
               type="button"
@@ -580,6 +601,7 @@ export default function CompetencyGradeView({
                           style={{ backgroundColor: `${COMPETENCY_LABELS[c]?.color}12` }}
                         >
                           <span className="line-clamp-2">{ev.titulo}</span>
+                          <span className="block text-rec-text-muted">{ev.termSlot == null ? "Sin corte" : `Corte ${ev.termSlot}`}</span>
                         </th>
                       ))}
                       <th

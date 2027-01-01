@@ -315,6 +315,17 @@ export default function Sidebar({
           ),
         },
         {
+          href: "/docente/reportes",
+          label: "Reportes",
+          description: "Rendimiento por materia y descarga en Excel",
+          domId: "nav-docente-reportes",
+          icon: (
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-5 w-5">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 17v-3m4 3v-6m4 6v-2" />
+            </svg>
+          ),
+        },
+        {
           href: "/docente/recuperaciones",
           label: "Recuperaciones",
           description: "Solicitudes y actividades",

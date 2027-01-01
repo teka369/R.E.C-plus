@@ -731,6 +731,61 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
           .send(payload);
       return { own, other, otherSubject, create, update, remove, grade };
     }
+    it('persiste el corte explícito de una evaluación sin inferir ni modificar cortes históricos', async () => {
+      const f = await setup();
+      const legacy = await f.create(f.own.id, {
+        titulo: 'Sin corte histórico',
+        orden: 1,
+      });
+      expect(legacy.status).toBe(201);
+      expect(legacy.body.termSlot).toBeNull();
+      const withoutCut = await f.create(f.own.id, {
+        titulo: 'Sin corte explícito',
+        orden: 2,
+        termSlot: null,
+        competencyCategory: 'COGNITIVE',
+      });
+      expect(withoutCut.status).toBe(201);
+      expect(withoutCut.body.termSlot).toBeNull();
+      for (const termSlot of [0, 5, 1.5, '2', true]) {
+        expect(
+          (await f.create(f.own.id, { titulo: 'Inválida', termSlot })).status,
+        ).toBe(400);
+      }
+      const added = await f.create(f.own.id, {
+        titulo: 'Competencia del corte 4',
+        termSlot: 4,
+        competencyCategory: 'PROCEDURAL',
+      });
+      expect(added.status).toBe(201);
+      expect(added.body.termSlot).toBe(4);
+      expect(added.body.competencyCategory).toBe('PROCEDURAL');
+      expect(
+        (await f.create(f.other.id, { titulo: 'Ajena', termSlot: 2 })).status,
+      ).toBe(403);
+      const stored = await prisma.academicEvaluation.findMany({
+        where: { academicOfferingId: f.own.id },
+        orderBy: { orden: 'asc' },
+      });
+      expect(stored.map((ev) => ev.termSlot)).toEqual([null, null, 4]);
+      const audit = await prisma.auditLog.findFirstOrThrow({
+        where: {
+          institutionId: tenantA.institution.id,
+          tableName: 'AcademicEvaluation',
+          recordId: String(added.body.id),
+          action: 'CREATE',
+        },
+      });
+      expect(audit.newValues).toMatchObject({ termSlot: 4 });
+      expect((await f.update(added.body.id, { termSlot: 1 })).status).toBe(400);
+      expect(
+        (
+          await prisma.academicEvaluation.findUniqueOrThrow({
+            where: { id: added.body.id },
+          })
+        ).termSlot,
+      ).toBe(4);
+    });
     it('no deja que el profesor modifique evaluaciones de otra materia del mismo grupo', async () => {
       const f = await setup();
       const foreign = await prisma.academicEvaluation.create({
