@@ -391,6 +391,37 @@ describe('PerformanceService (unit)', () => {
       expect(result.leagueScore).toBe(0);
     });
 
+    it('refuses to produce a league snapshot from invalid active competency weights', async () => {
+      prisma.group.findFirst.mockResolvedValue({ id: 10 });
+      setupRecompute({ records: [createRecord(20, 1, { notaFinal: null })] });
+      prisma.institutionGradingPolicy.findUnique.mockResolvedValue({
+        gradeScaleMax: 5,
+        passingThreshold: 3,
+        gradingMode: 'COMPETENCY',
+        competencyWeights: { COGNITIVE: -10, PROCEDURAL: 110 },
+      });
+      await expect(service.getByGroup(secretariaActor, 10)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(prisma.studentAcademicRecord.findMany).not.toHaveBeenCalled();
+      expect(prisma.gradePerformance.upsert).not.toHaveBeenCalled();
+    });
+
+    it('does not use dormant invalid competency weights in SIMPLE mode', async () => {
+      prisma.group.findFirst.mockResolvedValue({ id: 10 });
+      setupRecompute({ records: [createRecord(20, 1, { notaFinal: 4 })] });
+      prisma.institutionGradingPolicy.findUnique.mockResolvedValue({
+        gradeScaleMax: 5,
+        passingThreshold: 3,
+        gradingMode: 'SIMPLE',
+        competencyWeights: { COGNITIVE: -10, PROCEDURAL: 110 },
+      });
+      expect(await service.getByGroup(secretariaActor, 10)).toMatchObject({
+        promedioGeneral: 4,
+        leagueScore: 61,
+      });
+    });
+
     it('does not award absence recovery when no academic records remain', async () => {
       prisma.group.findFirst.mockResolvedValue({ id: 10 });
       setupRecompute({

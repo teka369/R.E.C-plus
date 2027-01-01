@@ -106,6 +106,277 @@ describe('Academic integration', () => {
     await app?.close();
   });
 
+  describe('P0 institutional grading policy integrity', () => {
+    it('rejects invalid weights, isolates tenants, and allows explicit repair without rewriting academic history', async () => {
+      const school = tenantA.institution.id;
+      const other = tenantB.institution.id;
+      const endpoint = '/academic/grading-policy';
+      const put = (body: object, token = tenantA.secretariaToken) =>
+        request(app!.getHttpServer())
+          .put(endpoint)
+          .set('Authorization', `Bearer ${token}`)
+          .send(body);
+      const get = () =>
+        request(app!.getHttpServer())
+          .get(endpoint)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      const readPolicy = (institutionId: number) =>
+        prisma.institutionGradingPolicy.findUniqueOrThrow({
+          where: { institutionId },
+        });
+      const auditCount = () =>
+        prisma.auditLog.count({
+          where: {
+            institutionId: school,
+            tableName: 'InstitutionGradingPolicy',
+          },
+        });
+      const supplied = { COGNITIVE: 60.1, PROCEDURAL: 39.9 };
+      const canonical = {
+        ...supplied,
+        ATTITUDINAL: 0,
+        SELF_EVAL: 0,
+        CO_EVAL: 0,
+      };
+      expect(
+        (
+          await put(
+            {
+              gradingMode: 'COMPETENCY',
+              competencyWeights: { COGNITIVE: 100 },
+            },
+            tenantB.secretariaToken,
+          )
+        ).status,
+      ).toBe(200);
+      const foreign = await readPolicy(other);
+      const created = await put({
+        gradingMode: 'COMPETENCY',
+        competencyWeights: supplied,
+      });
+      expect(created.status).toBe(200);
+      expect(created.body.competencyWeights).toEqual(canonical);
+      const saved = await readPolicy(school);
+      expect(await auditCount()).toBe(1);
+      for (const competencyWeights of [
+        { COGNITIVE: -10, PROCEDURAL: 110 },
+        { COGNITIVE: 60, UNKNOWN: 40 },
+        { COGNITIVE: 100, PROCEDURAL: false },
+        { COGNITIVE: 100, PROCEDURAL: null },
+        { COGNITIVE: 99.7 },
+        { COGNITIVE: 101 },
+        { COGNITIVE: '100' },
+        null,
+        [],
+      ]) {
+        expect(
+          (await put({ gradingMode: 'COMPETENCY', competencyWeights })).status,
+        ).toBe(400);
+        expect(await readPolicy(school)).toEqual(saved);
+      }
+      expect(
+        (
+          await put({
+            gradingMode: 'SIMPLE',
+            competencyWeights: { COGNITIVE: -10, PROCEDURAL: 110 },
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        (
+          await put(
+            { gradingMode: 'COMPETENCY', competencyWeights: supplied },
+            tenantA.profesorToken,
+          )
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await put({
+            gradingMode: 'COMPETENCY',
+            competencyWeights: supplied,
+            institutionId: other,
+          })
+        ).status,
+      ).toBe(400);
+      expect(
+        (await put({ gradingMode: 'COMPETENCY', competencyWeights: supplied }))
+          .status,
+      ).toBe(200);
+      expect(await readPolicy(school)).toEqual(saved);
+      expect(await auditCount()).toBe(1);
+      expect(await readPolicy(other)).toEqual(foreign);
+
+      // A real audit failure must roll back the configuration write.
+      await prisma.$executeRaw`CREATE FUNCTION rec60_fail_policy_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."tableName" = 'InstitutionGradingPolicy' THEN RAISE EXCEPTION 'synthetic policy audit failure'; END IF; RETURN NEW; END $$`;
+      try {
+        await prisma.$executeRaw`CREATE TRIGGER rec60_fail_policy_audit BEFORE INSERT ON "AuditLog" FOR EACH ROW EXECUTE FUNCTION rec60_fail_policy_audit()`;
+        expect(
+          (
+            await put({
+              gradingMode: 'COMPETENCY',
+              competencyWeights: { COGNITIVE: 100 },
+            })
+          ).status,
+        ).toBe(500);
+        expect(await readPolicy(school)).toEqual(saved);
+        expect(await auditCount()).toBe(1);
+      } finally {
+        await prisma.$executeRaw`DROP TRIGGER IF EXISTS rec60_fail_policy_audit ON "AuditLog"`;
+        await prisma.$executeRaw`DROP FUNCTION IF EXISTS rec60_fail_policy_audit()`;
+      }
+
+      // Inject only synthetic historical corruption, not via the real endpoint.
+      const malformed = { COGNITIVE: -10, PROCEDURAL: 110 };
+      const legacy = await prisma.institutionGradingPolicy.update({
+        where: { institutionId: school },
+        data: { competencyWeights: malformed },
+      });
+      const repairView = await get();
+      expect(repairView.status).toBe(200);
+      expect(repairView.body).toEqual({
+        gradingMode: 'COMPETENCY',
+        competencyWeights: malformed,
+      });
+      const teacherView = await request(app!.getHttpServer())
+        .get(endpoint)
+        .set('Authorization', `Bearer ${tenantA.profesorToken}`);
+      expect(teacherView.status).toBe(200);
+      expect(teacherView.body).toEqual({
+        gradingMode: 'COMPETENCY',
+        competencyWeights: null,
+      });
+      expect((await put({ gradingMode: 'COMPETENCY' })).status).toBe(409);
+      expect(await readPolicy(school)).toEqual(legacy);
+
+      const grade = await prisma.grade.create({
+        data: { institutionId: school, nombre: 'Grado política C60' },
+      });
+      const group = await prisma.group.create({
+        data: { institutionId: school, gradeId: grade.id, nombre: 'Grupo C60' },
+      });
+      const period = await prisma.academicPeriod.create({
+        data: {
+          institutionId: school,
+          nombre: 'P1 C60',
+          codigo: 'POLICY-C60',
+          estado: 'ACTIVE',
+          fechaInicio: new Date('2027-01-01'),
+          fechaFin: new Date('2027-12-31'),
+        },
+      });
+      const subject = await prisma.subject.create({
+        data: { institutionId: school, nombre: 'Materia C60' },
+      });
+      const link = await prisma.groupSubject.create({
+        data: {
+          groupId: group.id,
+          subjectId: subject.id,
+          academicPeriodId: period.id,
+        },
+      });
+      const offering = await prisma.academicOffering.create({
+        data: {
+          groupId: group.id,
+          subjectId: subject.id,
+          academicPeriodId: period.id,
+          groupSubjectId: link.id,
+        },
+      });
+      const student = await prisma.user.create({
+        data: {
+          institutionId: school,
+          nombres: 'Alumno',
+          apellidos: 'C60',
+          email: `policy.c60.${school}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'ESTUDIANTE',
+        },
+      });
+      await prisma.studentGroup.create({
+        data: {
+          studentId: student.id,
+          groupId: group.id,
+          academicPeriodId: period.id,
+        },
+      });
+      const gradeRecord = await prisma.studentAcademicRecord.create({
+        data: {
+          studentId: student.id,
+          groupId: group.id,
+          subjectId: subject.id,
+          academicOfferingId: offering.id,
+          notaFinal: 4,
+          finalOverride: 4,
+          finalSource: 'OVERRIDE',
+        },
+      });
+      const studentReport = () =>
+        request(app!.getHttpServer())
+          .get(`/performance/students/${student.id}/academic?v=2`)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      const league = () =>
+        request(app!.getHttpServer())
+          .get(`/performance/groups/${group.id}`)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      const rank = () =>
+        request(app!.getHttpServer())
+          .get(`/performance/grades/${grade.id}/ranking`)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      expect((await league()).status).toBe(409);
+      expect((await rank()).status).toBe(409);
+      expect((await studentReport()).status).toBe(409);
+      const gradeWrite = await request(app!.getHttpServer())
+        .post(
+          `/performance/groups/${group.id}/students/${student.id}/subjects/${subject.id}/academic`,
+        )
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+        .send({
+          expectedAcademicPeriodId: period.id,
+          expectedOfferingId: offering.id,
+          finalOverride: 1,
+        });
+      expect(gradeWrite.status).toBe(409);
+      expect(
+        await prisma.studentAcademicRecord.findUniqueOrThrow({
+          where: { id: gradeRecord.id },
+        }),
+      ).toEqual(gradeRecord);
+
+      expect(
+        await prisma.gradePerformance.count({
+          where: { groupId: group.id, academicPeriodId: period.id },
+        }),
+      ).toBe(0);
+
+      // Dormant invalid competency weights do not affect SIMPLE. The old
+      // configuration is preserved until an explicit correction is submitted.
+      expect((await put({ gradingMode: 'SIMPLE' })).status).toBe(200);
+      expect((await readPolicy(school)).competencyWeights).toEqual(malformed);
+      expect((await league()).status).toBe(200);
+      expect((await put({ gradingMode: 'COMPETENCY' })).status).toBe(409);
+      expect(
+        (await put({ gradingMode: 'COMPETENCY', competencyWeights: supplied }))
+          .status,
+      ).toBe(200);
+      expect((await readPolicy(school)).competencyWeights).toEqual(canonical);
+      expect((await league()).status).toBe(200);
+      const repairedReport = await studentReport();
+      expect(repairedReport.status).toBe(200);
+      expect(repairedReport.body.records[0]).toMatchObject({
+        notaFinal: 4,
+        finalSource: 'OVERRIDE',
+      });
+      expect(
+        await prisma.studentAcademicRecord.findUniqueOrThrow({
+          where: { id: gradeRecord.id },
+        }),
+      ).toEqual(gradeRecord);
+      expect(await auditCount()).toBe(3);
+      expect(await readPolicy(other)).toEqual(foreign);
+    });
+  });
+
   describe('P0 league snapshots', () => {
     it('uses each tenant grading policy consistently in league detail and ranking', async () => {
       const fixtures = [

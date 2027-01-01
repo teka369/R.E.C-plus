@@ -72,3 +72,18 @@ test('Competencias usa pesos de categorías y no transforma la definitiva en una
   expect(displayAverage(override, '1', undefined, policy)).toBe(4.4);
   expect(displayAverage(override, '4', undefined, policy)).toBeNull();
 });
+
+test('Valida pesos de competencias sin redondear un total incorrecto ni rellenar categorías con porcentajes inventados', async () => {
+  const { parseCompetencyWeights } = await import('../lib/competencyConfig');
+  expect(parseCompetencyWeights({ COGNITIVE: 60.1, PROCEDURAL: 39.9 })).toEqual({
+    COGNITIVE: 60.1, PROCEDURAL: 39.9, ATTITUDINAL: 0, SELF_EVAL: 0, CO_EVAL: 0,
+  });
+  for (const invalid of [
+    { COGNITIVE: -10, PROCEDURAL: 110 },
+    { COGNITIVE: 60, UNKNOWN: 40 },
+    { COGNITIVE: 100, PROCEDURAL: false },
+    { COGNITIVE: 99.7 },
+    { COGNITIVE: '100' },
+    null, [],
+  ]) expect(parseCompetencyWeights(invalid)).toBeNull();
+});

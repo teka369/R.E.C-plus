@@ -46,6 +46,7 @@ import {
 } from './dto/academic-evaluation.dto';
 import {
   lockAcademicStaff,
+  lockAcademicAssignmentManager,
   lockAcademicGroupAccess,
   lockActiveAcademicOffering,
 } from '../common/academic-offering-write';
@@ -95,10 +96,15 @@ import { Actor } from '../common/tenant';
 import { academicSubjectScope } from '../common/academic-subject-scope';
 import { auditAcademicEvaluation } from '../common/academic-evaluation-audit';
 import {
+  DEFAULT_COMPETENCY_WEIGHTS,
+  equalCompetencyWeights,
+  parseCompetencyWeights,
+  usableCompetencyWeights,
+} from '../common/competency-weights';
+import {
   AssignGroupSubjectDto,
   AssignTeacherDto,
 } from './dto/academic-assignment.dto';
-import { lockAcademicAssignmentManager } from '../common/academic-offering-write';
 import {
   AssignmentContext,
   assignmentAudit,
@@ -188,89 +194,109 @@ export class AcademicService extends TenantScopedService {
     }
   }
 
-  /** Misma lógica de fallback que PerformanceService.upsertStudentAcademic. */
-  private async getInstitutionGradingPolicyWithWeights(institutionId: number) {
-    const policy = (await this.prisma.institutionGradingPolicy.findUnique({
-      where: { institutionId },
-    })) ?? {
-      allowClosedPeriodEdits: false,
-      allowFinalOverride: true,
-      gradeScaleMax: 5,
-      passingThreshold: 3.0,
-      gradingMode: GradingMode.SIMPLE,
-      competencyWeights: {
-        COGNITIVE: 30,
-        PROCEDURAL: 30,
-        ATTITUDINAL: 30,
-        SELF_EVAL: 5,
-        CO_EVAL: 5,
-      },
-    };
-
-    const rawCompetencyWeights = policy.competencyWeights;
-    const competencyWeightsRecord: Record<string, number> =
-      rawCompetencyWeights &&
-      typeof rawCompetencyWeights === 'object' &&
-      !Array.isArray(rawCompetencyWeights)
-        ? (rawCompetencyWeights as Record<string, number>)
-        : {
-            COGNITIVE: 30,
-            PROCEDURAL: 30,
-            ATTITUDINAL: 30,
-            SELF_EVAL: 5,
-            CO_EVAL: 5,
-          };
-
-    return { policy, competencyWeightsRecord };
+  /** The editor must be able to inspect and repair invalid historical weights.
+   * Do not substitute guessed defaults for an existing malformed row. */
+  private async institutionGradingPolicy(institutionId: number) {
+    return (
+      (await this.prisma.institutionGradingPolicy.findUnique({
+        where: { institutionId },
+      })) ?? {
+        allowClosedPeriodEdits: false,
+        allowFinalOverride: true,
+        gradeScaleMax: 5,
+        passingThreshold: 3,
+        gradingMode: GradingMode.SIMPLE,
+        competencyWeights: DEFAULT_COMPETENCY_WEIGHTS,
+      }
+    );
   }
 
   async getGradingPolicy(actor: Actor) {
     const institutionId = this.getActorInstitutionId(actor);
-    const { policy, competencyWeightsRecord } =
-      await this.getInstitutionGradingPolicyWithWeights(institutionId);
+    const policy = await this.institutionGradingPolicy(institutionId);
     return {
       gradingMode: policy.gradingMode,
-      competencyWeights: competencyWeightsRecord,
+      competencyWeights:
+        parseCompetencyWeights(policy.competencyWeights) ??
+        (actor.role === UserRole.SECRETARIA ? policy.competencyWeights : null),
     };
   }
 
   async updateGradingPolicy(actor: Actor, dto: UpdateGradingPolicyDto) {
     const institutionId = this.getActorInstitutionId(actor);
-
-    if (dto.competencyWeights) {
-      const total = Object.values(dto.competencyWeights).reduce(
-        (a, b) => a + b,
-        0,
+    const supplied = dto.competencyWeights !== undefined;
+    const weights = supplied
+      ? parseCompetencyWeights(dto.competencyWeights)
+      : null;
+    if (supplied && !weights) {
+      throw new BadRequestException(
+        'Los pesos de competencias deben corresponder a categorías conocidas, ser números entre 0 y 100 y sumar exactamente 100%.',
       );
-      if (Math.round(total) !== 100) {
-        throw new BadRequestException(
-          'Los pesos de competencias deben sumar 100%',
-        );
-      }
     }
 
-    const result = await this.prisma.institutionGradingPolicy.upsert({
-      where: { institutionId },
-      update: {
-        gradingMode: dto.gradingMode,
-        ...(dto.competencyWeights && {
-          competencyWeights: dto.competencyWeights,
-        }),
-      },
-      create: {
-        institutionId,
-        gradingMode: dto.gradingMode,
-        competencyWeights: dto.competencyWeights ?? {
-          COGNITIVE: 30,
-          PROCEDURAL: 30,
-          ATTITUDINAL: 30,
-          SELF_EVAL: 5,
-          CO_EVAL: 5,
-        },
-      },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      // Grade writes share the school lock; changing the model must not race
+      // with an academic write or continue under revoked staff/institution access.
+      await lockAcademicAssignmentManager(tx, actor, institutionId);
+      const previous = await tx.institutionGradingPolicy.findUnique({
+        where: { institutionId },
+      });
+      const previousWeights = previous
+        ? parseCompetencyWeights(previous.competencyWeights)
+        : DEFAULT_COMPETENCY_WEIGHTS;
+      if (
+        !supplied &&
+        dto.gradingMode === GradingMode.COMPETENCY &&
+        !previousWeights
+      ) {
+        throw new ConflictException(
+          'La política de competencias guardada no es válida. Envía pesos corregidos para activarla.',
+        );
+      }
+      if (
+        previous &&
+        previous.gradingMode === dto.gradingMode &&
+        (!supplied ||
+          (weights &&
+            previousWeights &&
+            equalCompetencyWeights(weights, previousWeights)))
+      ) {
+        return previous;
+      }
 
-    return result;
+      const result = await tx.institutionGradingPolicy.upsert({
+        where: { institutionId },
+        update: {
+          gradingMode: dto.gradingMode,
+          ...(weights ? { competencyWeights: weights } : {}),
+        },
+        create: {
+          institutionId,
+          gradingMode: dto.gradingMode,
+          competencyWeights: weights ?? DEFAULT_COMPETENCY_WEIGHTS,
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          userId: actor.userId,
+          institutionId,
+          action: previous ? 'UPDATE' : 'CREATE',
+          tableName: 'InstitutionGradingPolicy',
+          recordId: String(result.id),
+          oldValues: previous
+            ? {
+                gradingMode: previous.gradingMode,
+                competencyWeights: previous.competencyWeights,
+              }
+            : undefined,
+          newValues: {
+            gradingMode: result.gradingMode,
+            competencyWeights: result.competencyWeights,
+          },
+        },
+      });
+      return result;
+    });
   }
 
   // Grados
@@ -2082,10 +2108,13 @@ export class AcademicService extends TenantScopedService {
     if (!offering)
       throw new NotFoundException('Oferta académica no encontrada');
 
-    const { policy, competencyWeightsRecord } =
-      await this.getInstitutionGradingPolicyWithWeights(
-        offering.group.institutionId,
-      );
+    const policy = await this.institutionGradingPolicy(
+      offering.group.institutionId,
+    );
+    const competencyWeightsRecord = usableCompetencyWeights(
+      policy.competencyWeights,
+      policy.gradingMode,
+    );
 
     return {
       ...offering,

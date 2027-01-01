@@ -18,6 +18,25 @@ export const COMPETENCY_ORDER = [
 
 export type CompetencyCategoryKey = (typeof COMPETENCY_ORDER)[number];
 
+export type CompetencyWeights = Record<CompetencyCategoryKey, number>;
+
+export const DEFAULT_COMPETENCY_WEIGHTS: CompetencyWeights = {
+  COGNITIVE: 30, PROCEDURAL: 30, ATTITUDINAL: 30, SELF_EVAL: 5, CO_EVAL: 5,
+};
+
+/** Same accepted shape and floating-point tolerance as the backend.
+ * Missing known keys are effective zero, not the default percentages. */
+export function parseCompetencyWeights(raw: unknown): CompetencyWeights | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const weights = Object.fromEntries(COMPETENCY_ORDER.map(key => [key, 0])) as CompetencyWeights;
+  for (const [key, value] of Object.entries(raw)) {
+    if (!COMPETENCY_ORDER.includes(key as CompetencyCategoryKey) ||
+        typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) return null;
+    weights[key as CompetencyCategoryKey] = value;
+  }
+  return Math.abs(COMPETENCY_ORDER.reduce((total, key) => total + weights[key], 0) - 100) <= 1e-8 ? weights : null;
+}
+
 /**
  * Misma lógica que `computeCompetencyFinal` en el backend (performance.service.ts):
  * promedio simple por categoría → solo categorías con al menos una nota →

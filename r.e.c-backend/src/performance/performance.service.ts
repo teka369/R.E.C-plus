@@ -95,21 +95,6 @@ function isRegisteredProgress(value: number | null): value is number {
   );
 }
 
-const COMPETENCY_CATEGORIES = [
-  'COGNITIVE',
-  'PROCEDURAL',
-  'ATTITUDINAL',
-  'SELF_EVAL',
-  'CO_EVAL',
-] as const;
-const DEFAULT_COMPETENCY_WEIGHTS: Record<string, number> = {
-  COGNITIVE: 30,
-  PROCEDURAL: 30,
-  ATTITUDINAL: 30,
-  SELF_EVAL: 5,
-  CO_EVAL: 5,
-};
-
 type GradingCalculationInput = {
   nota: number;
   porcentaje: number | null;
@@ -132,6 +117,11 @@ type RecomputedGradePerformance = GradePerformanceRow & {
 import { Actor } from '../common/tenant';
 import { TenantScopedService } from '../common/tenant-scoped.service';
 import { currentEnrollment } from '../common/current-enrollment';
+import {
+  COMPETENCY_CATEGORIES,
+  DEFAULT_COMPETENCY_WEIGHTS,
+  usableCompetencyWeights,
+} from '../common/competency-weights';
 import { academicSubjectScope } from '../common/academic-subject-scope';
 import { auditAcademicEvaluation } from '../common/academic-evaluation-audit';
 import {
@@ -356,8 +346,9 @@ export class PerformanceService extends TenantScopedService {
       gradeScaleMax: policy.gradeScaleMax,
       passingThreshold: policy.passingThreshold,
       gradingMode: policy.gradingMode,
-      competencyWeightsRecord: this.resolveCompetencyWeights(
+      competencyWeightsRecord: usableCompetencyWeights(
         policy.competencyWeights,
+        policy.gradingMode,
       ),
     };
   }
@@ -1088,14 +1079,6 @@ export class PerformanceService extends TenantScopedService {
       : this.computeWeightedPromedio(input);
   }
 
-  private resolveCompetencyWeights(
-    raw: Prisma.JsonValue | undefined,
-  ): Record<string, number> {
-    return raw && typeof raw === 'object' && !Array.isArray(raw)
-      ? (raw as Record<string, number>)
-      : DEFAULT_COMPETENCY_WEIGHTS;
-  }
-
   /** Misma lógica de fallback que en upsertStudentAcademic (findUnique + defaults). */
   private async getInstitutionGradingPolicyWithWeights(
     institutionId: number,
@@ -1112,8 +1095,9 @@ export class PerformanceService extends TenantScopedService {
       competencyWeights: DEFAULT_COMPETENCY_WEIGHTS,
     };
 
-    const competencyWeightsRecord = this.resolveCompetencyWeights(
+    const competencyWeightsRecord = usableCompetencyWeights(
       policy.competencyWeights,
+      policy.gradingMode,
     );
 
     return { policy, competencyWeightsRecord };
