@@ -80,7 +80,7 @@ test('ligas docente: descarta respuestas antiguas, reintenta sin datos ajenos y 
 
     fail = true;
     await page.getByRole('button', { name: 'Actualizar', exact: true }).click();
-    await expect(page.getByRole('alert')).toContainText('Fallo sintético de clasificación');
+    await expect(page.getByRole('alert').filter({ hasText: 'Fallo sintético de clasificación' })).toBeVisible();
     await expect(page.locator('#tour-lig-metricas')).toHaveCount(0);
     await page.getByRole('button', { name: 'Reintentar', exact: true }).click();
     await expect(page.locator('#tour-lig-metricas')).toContainText('Posición #1 de 1');
@@ -110,7 +110,7 @@ test('ligas estudiante: fallo de ranking permite reintentar, sin posición ficti
   });
   await page.goto('/estudiante/ligas');
   await dismissWelcomeIfPresent(page, 7_000);
-  await expect(page.getByRole('alert')).toContainText('Fallo sintético de clasificación');
+  await expect(page.getByRole('alert').filter({ hasText: 'Fallo sintético de clasificación' })).toBeVisible();
   await expect(page.locator('#tour-est-lig-posicion')).toHaveCount(0);
   await page.getByRole('button', { name: 'Reintentar', exact: true }).click();
   await expect(page.locator('#tour-est-lig-posicion')).toContainText('Posición sin dato de 1');
