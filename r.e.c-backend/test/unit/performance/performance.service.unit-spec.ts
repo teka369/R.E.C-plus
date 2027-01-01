@@ -1234,6 +1234,38 @@ describe('PerformanceService (unit)', () => {
       },
     );
 
+    it.each([
+      { gradeScaleMax: 0, passingThreshold: 3 },
+      { gradeScaleMax: 4, passingThreshold: 4.5 },
+      { gradeScaleMax: NaN, passingThreshold: 3 },
+    ])(
+      'rechaza escala institucional inválida en la consulta v2 (%j)',
+      async (policy) => {
+        prisma.user.findUnique.mockResolvedValue({
+          id: 20,
+          institutionId: 100,
+        });
+        prisma.academicPeriod.findMany.mockResolvedValue([
+          { id: 5, estado: 'ACTIVE' },
+        ]);
+        prisma.studentGroup.findFirst.mockResolvedValue({
+          id: 100,
+          groupId: 10,
+          academicPeriodId: 5,
+          group: { id: 10, nombre: '1A', grade: { id: 1, nombre: 'Primero' } },
+        });
+        prisma.institutionGradingPolicy.findUnique.mockResolvedValue({
+          ...policy,
+          gradingMode: 'SIMPLE',
+        });
+        prisma.studentAcademicRecord.findMany.mockResolvedValue([]);
+        await expect(
+          service.getStudentAcademic(estudianteActor, 20, 2),
+        ).rejects.toThrow(ConflictException);
+        expect(prisma.studentAcademicRecord.findMany).not.toHaveBeenCalled();
+      },
+    );
+
     it('rechaza ESTUDIANTE viendo otro estudiante', async () => {
       await expect(
         service.getStudentAcademic(estudianteActor, 999),
@@ -1560,6 +1592,74 @@ describe('PerformanceService (unit)', () => {
       expect(result.record.notaFinal).toBe(4.0);
       expect(result.record.subject.nombre).toBe('Matemáticas');
     });
+
+    it.each([
+      { parcial1: 4.1 },
+      { evaluations: [{ title: 'Proyecto', grade: 4.1 }] },
+      { finalOverride: 4.1 },
+    ])(
+      'rechaza entrada por encima de la escala institucional antes de escribir (%j)',
+      async (dto) => {
+        prisma.studentGroup.findFirst.mockResolvedValue({
+          id: 100,
+          academicPeriodId: 5,
+        });
+        prisma.institutionGradingPolicy.findUnique.mockResolvedValue({
+          gradingMode: 'SIMPLE',
+          gradeScaleMax: 4,
+          passingThreshold: 2.5,
+          allowFinalOverride: true,
+        });
+        (prisma as any).academicEvaluation = {
+          findUnique: jest.fn().mockResolvedValue(null),
+          findMany: jest.fn().mockResolvedValue([]),
+          findFirst: jest.fn().mockResolvedValue(null),
+          create: jest.fn().mockResolvedValue({ id: 300, porcentaje: null }),
+        };
+        prisma.subject.findUnique.mockResolvedValue({
+          id: 1,
+          nombre: 'Matemáticas',
+        });
+        prisma.evaluationGrade.upsert.mockResolvedValue({ id: 400 });
+        prisma.evaluationGrade.findMany.mockResolvedValue([
+          {
+            id: 400,
+            academicEvaluationId: 300,
+            nota: 4.1,
+            updatedByTeacherId: 1,
+            academicEvaluation: {
+              id: 300,
+              titulo: 'Proyecto',
+              tipo: 'PARCIAL',
+              orden: 1,
+              termSlot: 1,
+              porcentaje: null,
+            },
+          },
+        ]);
+        prisma.studentAcademicRecord.upsert.mockResolvedValue({
+          id: 1,
+          publicId: 'rec',
+          studentId: 20,
+          subjectId: 1,
+          groupId: 10,
+          notaFinal: 4.1,
+          finalSource: 'COMPUTED',
+          finalOverride: null,
+          progresoMateria: null,
+          inasistenciasJustificadas: 0,
+          inasistenciasInjustificadas: 0,
+          observaciones: null,
+          updatedAt: new Date(),
+        });
+        await expect(
+          service.upsertStudentAcademic(secretariaActor, 10, 20, 1, dto),
+        ).rejects.toThrow(/0.*4/);
+        expect(prisma.evaluationGrade.upsert).not.toHaveBeenCalled();
+        expect(prisma.studentAcademicRecord.upsert).not.toHaveBeenCalled();
+        expect(prisma.auditLog.createMany).not.toHaveBeenCalled();
+      },
+    );
 
     it('rechaza si el estudiante no pertenece al grupo', async () => {
       prisma.group.findFirst.mockResolvedValue({ id: 10 });

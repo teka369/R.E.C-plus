@@ -16,6 +16,7 @@ import { hasTeacherCurriculum } from '../common/teacher-curriculum';
 import { UserRole } from '../users/dto/user-role.enum';
 import { UpsertGradePerformanceDto } from './dto/performance.dto';
 import {
+  MAX_ACADEMIC_INPUT_GRADE,
   UpsertStudentAcademicDto,
   UpsertStudentAcademicEvaluationDto,
 } from './dto/student-academic.dto';
@@ -342,6 +343,49 @@ export class PerformanceService extends TenantScopedService {
     return Math.min(max, Math.max(min, value));
   }
 
+  private assertValidGradeScale(policy: {
+    gradeScaleMax: number;
+    passingThreshold: number;
+  }) {
+    if (
+      !Number.isFinite(policy.gradeScaleMax) ||
+      policy.gradeScaleMax <= 0 ||
+      !Number.isFinite(policy.passingThreshold) ||
+      policy.passingThreshold < 0 ||
+      policy.passingThreshold > policy.gradeScaleMax
+    ) {
+      throw new ConflictException(
+        'La política de calificación institucional no es válida. Contacta a Secretaría.',
+      );
+    }
+  }
+
+  private isGradeInScale(value: number, max: number) {
+    return Number.isFinite(value) && value >= 0 && value <= max;
+  }
+
+  private validateAcademicGradeInput(
+    dto: UpsertStudentAcademicDto,
+    gradeScaleMax: number,
+  ) {
+    // Keep the established 0–5 entry contract (including mobile clients);
+    // a school with a smaller valid scale must have the stricter limit.
+    const max = Math.min(MAX_ACADEMIC_INPUT_GRADE, gradeScaleMax);
+    const submitted = Array.isArray(dto.evaluations)
+      ? dto.evaluations.map((entry) => entry.grade)
+      : [dto.parcial1, dto.parcial2, dto.parcial3, dto.parcial4];
+    if (
+      [...submitted, dto.finalOverride].some(
+        (value) => value != null && !this.isGradeInScale(value, max),
+      )
+    ) {
+      throw new BadRequestException(
+        `Las notas deben estar entre 0 y ${max} según la escala institucional y el límite de captura.`,
+      );
+    }
+    // Legacy notaFinal is intentionally not a grade write; finalOverride is.
+  }
+
   private async leagueGradingPolicy(
     db: Prisma.TransactionClient,
     institutionId: number,
@@ -360,17 +404,7 @@ export class PerformanceService extends TenantScopedService {
       gradingMode: GradingMode.SIMPLE,
       competencyWeights: DEFAULT_COMPETENCY_WEIGHTS,
     };
-    if (
-      !Number.isFinite(policy.gradeScaleMax) ||
-      policy.gradeScaleMax <= 0 ||
-      !Number.isFinite(policy.passingThreshold) ||
-      policy.passingThreshold < 0 ||
-      policy.passingThreshold > policy.gradeScaleMax
-    ) {
-      throw new ConflictException(
-        'La política de calificación institucional no es válida. Contacta a Secretaría.',
-      );
-    }
+    this.assertValidGradeScale(policy);
     return {
       gradeScaleMax: policy.gradeScaleMax,
       passingThreshold: policy.passingThreshold,
@@ -1124,6 +1158,7 @@ export class PerformanceService extends TenantScopedService {
       competencyWeights: DEFAULT_COMPETENCY_WEIGHTS,
     };
 
+    this.assertValidGradeScale(policy);
     const competencyWeightsRecord = usableCompetencyWeights(
       policy.competencyWeights,
       policy.gradingMode,
@@ -1911,6 +1946,11 @@ export class PerformanceService extends TenantScopedService {
             academicPeriod: academicPeriodV2,
             termSlotsAvailable: termSlotsAvailableV2,
             gradingMode: gradingPolicyGroupV2.policy.gradingMode,
+            gradeScaleMax: gradingPolicyGroupV2.policy.gradeScaleMax,
+            gradeInputMax: Math.min(
+              MAX_ACADEMIC_INPUT_GRADE,
+              gradingPolicyGroupV2.policy.gradeScaleMax,
+            ),
             competencyWeights: gradingPolicyGroupV2.competencyWeightsRecord,
           }
         : {}),
@@ -1982,6 +2022,7 @@ export class PerformanceService extends TenantScopedService {
           );
         const { policy, competencyWeightsRecord } =
           await this.getInstitutionGradingPolicyWithWeights(institutionId, tx);
+        this.validateAcademicGradeInput(dto, policy.gradeScaleMax);
         const recordKey = {
           studentId_academicOfferingId: {
             studentId,
@@ -2012,6 +2053,16 @@ export class PerformanceService extends TenantScopedService {
           },
         });
         const isV2 = Array.isArray(dto.evaluations);
+        const changesGrade =
+          dto.finalOverride !== undefined ||
+          (Array.isArray(dto.evaluations)
+            ? dto.evaluations.some(
+                (entry) => entry.grade != null || entry.evaluationId != null,
+              )
+            : [dto.parcial1, dto.parcial2, dto.parcial3, dto.parcial4].some(
+                (grade) => grade != null,
+              ));
+        const preserveFinal = previousRecord != null && !changesGrade;
 
         // Templates belong to the offering, not an individual student.
         // Do not silently rewrite metadata already used by another enrollment.
@@ -2310,21 +2361,50 @@ export class PerformanceService extends TenantScopedService {
             : dto.finalOverride;
         const wantsOverride = requestedOverride != null;
         const canOverride = Boolean(policy.allowFinalOverride);
-        const finalValue =
-          wantsOverride && canOverride ? requestedOverride : computedFinal;
-        const finalSource =
-          wantsOverride && canOverride
+        const finalValue = preserveFinal
+          ? previousRecord.notaFinal
+          : wantsOverride && canOverride
+            ? requestedOverride
+            : computedFinal;
+        const finalSource = preserveFinal
+          ? previousRecord.finalSource
+          : wantsOverride && canOverride
             ? 'OVERRIDE'
             : finalValue != null
               ? 'COMPUTED'
               : 'NONE';
+        const finalOverride = preserveFinal
+          ? previousRecord.finalOverride
+          : wantsOverride && canOverride
+            ? requestedOverride
+            : null;
+
+        // An invalid historical grade cannot create a new invalid definitive.
+        // No unrelated attendance/observations edit rewrites the grade history.
+        if (
+          !preserveFinal &&
+          ((finalValue != null &&
+            !this.isGradeInScale(finalValue, policy.gradeScaleMax)) ||
+            (finalSource !== 'OVERRIDE' &&
+              evalGradesResult.some(
+                (grade) =>
+                  !this.isGradeInScale(grade.nota, policy.gradeScaleMax),
+              )))
+        ) {
+          throw new ConflictException(
+            'Hay notas históricas fuera de la escala institucional. Corrige esas notas o el ajuste manual antes de recalcular la definitiva.',
+          );
+        }
 
         const changes = {
-          notaFinal: finalValue,
-          finalSource,
-          finalOverride:
-            wantsOverride && canOverride ? requestedOverride : null,
-          finalUpdatedAt: new Date(),
+          ...(preserveFinal
+            ? {}
+            : {
+                notaFinal: finalValue,
+                finalSource,
+                finalOverride,
+                finalUpdatedAt: new Date(),
+              }),
           progresoMateria: dto.progresoMateria,
           inasistenciasJustificadas: dto.inasistenciasJustificadas,
           inasistenciasInjustificadas: dto.inasistenciasInjustificadas,
@@ -2462,7 +2542,7 @@ export class PerformanceService extends TenantScopedService {
           final: {
             value: finalValue,
             source: finalSource,
-            override: wantsOverride && canOverride ? requestedOverride : null,
+            override: finalOverride,
           },
         };
       },

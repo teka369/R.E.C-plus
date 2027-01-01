@@ -245,6 +245,9 @@ export type GroupAcademicOverview = {
   termSlotsAvailable?: number[];
   /** GET ?v=2 — política institucional de calificación */
   gradingMode?: string;
+  /** Escala de lectura y límite de captura (la API de entrada sigue limitada a 5). */
+  gradeScaleMax?: number;
+  gradeInputMax?: number;
   competencyWeights?: Record<string, number>;
   stats?: {
     passingThreshold: number;

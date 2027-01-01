@@ -1402,6 +1402,200 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
         titulo: 'Nombre actualizado',
       });
     });
+    it('respeta la escala institucional en altas, ajustes y lecturas, sin mutar notas históricas', async () => {
+      const f = await setup();
+      const school = tenantA.institution.id;
+      const student = tenantA.estudiante.id;
+      const subject = tenantA.subject.id;
+      await prisma.institutionGradingPolicy.create({
+        data: {
+          institutionId: school,
+          gradeScaleMax: 4,
+          passingThreshold: 2.5,
+        },
+      });
+      const read = (path: string, token = tenantA.secretariaToken) =>
+        request(app.getHttpServer())
+          .get(path)
+          .set('Authorization', `Bearer ${token}`);
+      const groupPath = `/performance/groups/${tenantA.group.id}/students-academic?v=2`;
+      const studentPath = `/performance/students/${student}/academic?v=2`;
+      const write = (payload: object) => f.grade(student, subject, payload);
+      const initial = await write({ parcial1: 4, finalOverride: 0 });
+      expect(initial.status).toBe(201);
+      expect(initial.body.final).toMatchObject({
+        value: 0,
+        override: 0,
+        source: 'OVERRIDE',
+      });
+      const record = await prisma.studentAcademicRecord.findUniqueOrThrow({
+        where: {
+          studentId_academicOfferingId: {
+            studentId: student,
+            academicOfferingId: f.own.id,
+          },
+        },
+      });
+      const evaluation = await prisma.evaluationGrade.findFirstOrThrow({
+        where: { academicEvaluation: { academicOfferingId: f.own.id } },
+      });
+      const audits = () =>
+        prisma.auditLog.count({ where: { institutionId: school } });
+      const before = await audits();
+      for (const payload of [
+        { parcial1: 4.1 },
+        { evaluations: [{ title: 'Exceso', grade: 4.1 }] },
+        { finalOverride: 4.1 },
+      ]) {
+        expect((await write(payload)).status).toBe(400);
+      }
+      expect(await audits()).toBe(before);
+      expect(
+        await prisma.studentAcademicRecord.findUniqueOrThrow({
+          where: { id: record.id },
+        }),
+      ).toEqual(record);
+      expect(
+        await prisma.evaluationGrade.findUniqueOrThrow({
+          where: { id: evaluation.id },
+        }),
+      ).toEqual(evaluation);
+      expect((await read(groupPath)).body).toMatchObject({
+        gradeScaleMax: 4,
+        gradeInputMax: 4,
+        stats: { passingThreshold: 2.5 },
+      });
+      expect(
+        (await read(studentPath, tenantA.estudianteToken)).body.simulatorInputs,
+      ).toMatchObject({ gradeScaleMax: 4, passingThreshold: 2.5 });
+
+      // Only an explicitly invalid configuration is rejected. The other
+      // institution's normal five-point scale and data are unaffected.
+      for (const values of [
+        { gradeScaleMax: 0, passingThreshold: 3 },
+        { gradeScaleMax: 4, passingThreshold: 4.5 },
+      ]) {
+        await prisma.institutionGradingPolicy.update({
+          where: { institutionId: school },
+          data: values,
+        });
+        expect((await read(groupPath)).status).toBe(409);
+        expect((await read(studentPath, tenantA.estudianteToken)).status).toBe(
+          409,
+        );
+        expect(
+          (await read(`/performance/groups/${tenantA.group.id}`)).status,
+        ).toBe(409);
+        expect((await write({ parcial1: 3 })).status).toBe(409);
+      }
+      expect(await audits()).toBe(before);
+      expect(
+        (
+          await prisma.studentAcademicRecord.findUniqueOrThrow({
+            where: { id: record.id },
+          })
+        ).notaFinal,
+      ).toBe(0);
+      expect(
+        (
+          await prisma.evaluationGrade.findUniqueOrThrow({
+            where: { id: evaluation.id },
+          })
+        ).nota,
+      ).toBe(4);
+      expect(
+        (
+          await read(
+            `/performance/groups/${tenantB.group.id}/students-academic?v=2`,
+            tenantB.secretariaToken,
+          )
+        ).body.gradeInputMax,
+      ).toBe(5);
+
+      await prisma.institutionGradingPolicy.update({
+        where: { institutionId: school },
+        data: { gradeScaleMax: 4, passingThreshold: 2.5 },
+      });
+      // Simulate historical imported grades from an earlier six-point scale.
+      // Saving attendance or observations alone must leave definitive,
+      // provenance, final timestamp and original evaluations unchanged.
+      const historical = await prisma.studentAcademicRecord.update({
+        where: { id: record.id },
+        data: {
+          notaFinal: 4.8,
+          finalSource: 'COMPUTED',
+          finalOverride: null,
+          finalUpdatedAt: new Date('2026-01-01'),
+        },
+      });
+      const historicalGrade = await prisma.evaluationGrade.update({
+        where: { id: evaluation.id },
+        data: { nota: 4.6 },
+      });
+      const attendance = await write({
+        evaluations: [],
+        inasistenciasJustificadas: 2,
+        observaciones: 'Seguimiento',
+      });
+      expect(attendance.status).toBe(201);
+      expect(attendance.body.final).toMatchObject({
+        value: 4.8,
+        source: 'COMPUTED',
+        override: null,
+      });
+      const saved = await prisma.studentAcademicRecord.findUniqueOrThrow({
+        where: { id: record.id },
+      });
+      expect(saved).toMatchObject({
+        notaFinal: historical.notaFinal,
+        finalSource: historical.finalSource,
+        finalOverride: historical.finalOverride,
+        finalUpdatedAt: historical.finalUpdatedAt,
+        inasistenciasJustificadas: 2,
+      });
+      expect(
+        await prisma.evaluationGrade.findUniqueOrThrow({
+          where: { id: evaluation.id },
+        }),
+      ).toEqual(historicalGrade);
+      const beforeRecalc = await audits();
+      expect((await write({ finalOverride: null })).status).toBe(409);
+      expect(await audits()).toBe(beforeRecalc);
+      expect(
+        await prisma.studentAcademicRecord.findUniqueOrThrow({
+          where: { id: record.id },
+        }),
+      ).toEqual(saved);
+      const corrected = await write({
+        evaluations: [
+          {
+            evaluationId: evaluation.academicEvaluationId,
+            title: 'Parcial 1',
+            updateMetadata: false,
+            grade: 3.8,
+          },
+        ],
+      });
+      expect(corrected.status).toBe(201);
+      expect(corrected.body.final).toMatchObject({
+        value: 3.8,
+        source: 'COMPUTED',
+      });
+      expect(corrected.body.record.inasistenciasJustificadas).toBe(2);
+
+      // A larger stored scale remains valid for reading historical grades
+      // but it does not extend the established 0–5 input DTO contract.
+      await prisma.institutionGradingPolicy.update({
+        where: { institutionId: school },
+        data: { gradeScaleMax: 10, passingThreshold: 7 },
+      });
+      expect((await read(groupPath)).body).toMatchObject({
+        gradeScaleMax: 10,
+        gradeInputMax: 5,
+      });
+      expect((await write({ parcial1: 6 })).status).toBe(400);
+    });
+
     it('conserva la nota definitiva manual y las ausencias cuando se editan celdas sueltas', async () => {
       const f = await setup();
       await prisma.institutionGradingPolicy.upsert({
