@@ -219,6 +219,71 @@ describe('Materials integration', () => {
     ).toBeNull();
   });
 
+  it('validates group info collections without partial changes and returns numeric zero in all reads', async () => {
+    const a = tenantA;
+    await prisma.group.update({
+      where: { id: a.group.id },
+      data: { directorId: a.profesor.id },
+    });
+    const route = `/materials/groups/${a.group.id}/info`;
+    const write = (body: object) =>
+      request(app!.getHttpServer())
+        .put(route)
+        .set('Authorization', `Bearer ${a.profesorToken}`)
+        .send(body);
+    const read = (path: string, token = a.estudianteToken) =>
+      request(app!.getHttpServer())
+        .get(path)
+        .set('Authorization', `Bearer ${token}`);
+    const original = {
+      summary: 'Original',
+      highlights: ['Avance'],
+      metrics: { asistencia: 0, promedio_general: 0 },
+      links: ['https://fixture.invalid/info'],
+    };
+    const saved = await write(original);
+    expect(saved.status).toBe(200);
+    expect(saved.body).toMatchObject(original);
+
+    for (const invalid of [
+      { highlights: null },
+      { links: null },
+      { highlights: [123] },
+      { metrics: [] },
+    ]) {
+      expect((await write({ summary: 'No guardar', ...invalid })).status).toBe(
+        400,
+      );
+    }
+    const after = await read(route);
+    expect(after.status).toBe(200);
+    expect(after.body).toMatchObject(original);
+    const leaguePath = `/materials/grades/${a.grade.id}/leagues`;
+    const leagues = await read(leaguePath);
+    expect(leagues.status).toBe(200);
+    expect(leagues.body).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ groupId: a.group.id, info: original }),
+      ]),
+    );
+    expect((await read(route, tenantB.estudianteToken)).status).toBe(404);
+    const foreignLeagues = await read(leaguePath, tenantB.estudianteToken);
+    expect(foreignLeagues.status).toBe(200);
+    expect(foreignLeagues.body).toEqual([]);
+
+    const preserved = await write({ summary: 'Nuevo' });
+    expect(preserved.status).toBe(200);
+    expect(preserved.body).toMatchObject({ ...original, summary: 'Nuevo' });
+    const cleared = await write({ highlights: [], links: [], metrics: {} });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body).toMatchObject({
+      summary: 'Nuevo',
+      highlights: [],
+      links: [],
+      metrics: {},
+    });
+  });
+
   it('rolls back summary, highlights, metrics and links when a child write fails', async () => {
     const a = tenantA;
     await prisma.group.update({

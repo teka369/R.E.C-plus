@@ -45,6 +45,19 @@ import {
   verifyStudyUpload,
 } from './upload-token.util';
 
+/** Numeric metrics include zero; preserve nonnumeric historical text. */
+function groupInfoMetrics(rows: { etiqueta: string; valor: string }[]) {
+  return Object.fromEntries(
+    rows.map(({ etiqueta, valor }) => {
+      const number = Number(valor);
+      return [
+        etiqueta,
+        valor.trim() !== '' && Number.isFinite(number) ? number : valor,
+      ];
+    }),
+  );
+}
+
 const syllabusPeriodInclude = {
   group: {
     select: { id: true, nombre: true, gradeId: true, institutionId: true },
@@ -1131,10 +1144,7 @@ export class MaterialsService extends TenantScopedService {
       groupId: info.groupId,
       summary: info.summary,
       highlights: info.infoHighlights.map((h) => h.texto),
-      metrics: info.infoMetrics.reduce(
-        (acc, m) => ({ ...acc, [m.etiqueta]: Number(m.valor) || m.valor }),
-        {} as Record<string, unknown>,
-      ),
+      metrics: groupInfoMetrics(info.infoMetrics),
       links: info.infoLinks.map((l) => l.url),
     };
   }
@@ -1245,13 +1255,7 @@ export class MaterialsService extends TenantScopedService {
         ? {
             summary: g.info.summary,
             highlights: g.info.infoHighlights.map((h) => h.texto),
-            metrics: g.info.infoMetrics.reduce(
-              (acc, m) => ({
-                ...acc,
-                [m.etiqueta]: Number(m.valor) || m.valor,
-              }),
-              {} as Record<string, unknown>,
-            ),
+            metrics: groupInfoMetrics(g.info.infoMetrics),
             links: g.info.infoLinks.map((l) => l.url),
           }
         : { summary: null, highlights: [], metrics: {}, links: [] },

@@ -1,8 +1,12 @@
 import {
+  ArrayMaxSize,
   IsArray,
   IsOptional,
   IsString,
   IsNumber,
+  IsObject,
+  MaxLength,
+  ValidateIf,
   ValidateNested,
   Min,
   Max,
@@ -44,20 +48,27 @@ class MetricsDto {
 export class UpdateGroupInfoDto {
   @IsOptional()
   @IsString()
+  @MaxLength(5000)
   summary?: string;
 
-  @IsOptional()
+  // Omitted: preserve; []: clear. Null is not an array.
+  @ValidateIf((_, value) => value !== undefined)
   @IsArray()
-  @Type(() => String)
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  @MaxLength(1000, { each: true })
   highlights?: string[];
 
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => MetricsDto)
   metrics?: MetricsDto;
 
-  @IsOptional()
+  @ValidateIf((_, value) => value !== undefined)
   @IsArray()
-  @Type(() => String)
+  @ArrayMaxSize(100)
+  @IsString({ each: true })
+  @MaxLength(2048, { each: true })
   links?: string[];
 }
