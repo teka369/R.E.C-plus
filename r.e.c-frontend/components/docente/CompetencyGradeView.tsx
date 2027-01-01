@@ -80,6 +80,8 @@ export default function CompetencyGradeView({
   const [activeCat, setActiveCat] = useState<string>(COMPETENCY_ORDER[0]);
   const [draftTitle, setDraftTitle] = useState("");
   const [adding, setAdding] = useState(false);
+  const [refreshNeeded, setRefreshNeeded] = useState<"grades" | "templates" | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const [evaluationError,setEvaluationError] = useState<string|null>(null);
   const [localEvaluations,setLocalEvaluations]=useState<typeof existingEvaluations>([]);
   const evals=useMemo(()=>[...existingEvaluations,...localEvaluations.filter(ev=>!existingEvaluations.some(server=>server.id===ev.id))],[existingEvaluations,localEvaluations]);
@@ -174,13 +176,31 @@ export default function CompetencyGradeView({
         setDrafts(next);
       }
     }catch{
-      setEvaluationError("Las notas se guardaron, pero no pudimos actualizar la vista. Recarga el grupo para ver los datos confirmados.");
+      setRefreshNeeded(current => current ?? "grades");
     }finally{
       savingRows.current.delete(studentId);
       setRowStatus(s=>({...s,[studentId]:"ok"}));
       setTimeout(()=>setRowStatus(s=>s[studentId]==="ok"?{...s,[studentId]:"idle"}:s),2000);
     }
   };
+
+  async function retryRefresh() {
+    if (!onSaved || !refreshNeeded || retrying || adding || savingRows.current.size) return;
+    setRetrying(true);
+    try {
+      await onSaved(refreshNeeded === "templates");
+      // Keep unsent cells even if a different student was updated.
+      const next = Object.fromEntries(Object.entries(draftRef.current)
+        .filter(([key]) => dirtyRef.current.has(key)));
+      draftRef.current = next;
+      setDrafts(next);
+      setRefreshNeeded(null);
+    } catch {
+      // The original writes were confirmed. Leave just the read available.
+    } finally {
+      setRetrying(false);
+    }
+  }
 
   const studentCategoryAverages = useMemo(() => {
     const out: Record<number, Record<string, number | null>> = {};
@@ -263,7 +283,7 @@ export default function CompetencyGradeView({
           setLocalEvaluations(prev=>prev.filter(ev=>ev.id!==created.id));
         }
       }catch{
-        setEvaluationError("La evaluación se creó, pero no pudimos actualizar la vista. Recarga el grupo.");
+        setRefreshNeeded("templates");
       }
     } catch(cause) {
       setEvaluationError(getErrorMessage(cause,"No se pudo crear la evaluación."));
@@ -354,7 +374,7 @@ export default function CompetencyGradeView({
             </label>
             <button
               type="button"
-              disabled={disabled || adding || !draftTitle.trim()}
+              disabled={disabled || retrying || adding || !draftTitle.trim()}
               onClick={() => void addEvaluation(activeCat)}
               className="inline-flex items-center gap-1 rounded-lg bg-[color:var(--rec-primary)] px-3 py-2 text-sm font-medium text-rec-text-on-media disabled:opacity-50"
             >
@@ -365,6 +385,16 @@ export default function CompetencyGradeView({
         </div>
       </div>
 
+      {refreshNeeded && (
+        <div role="alert" className="rounded-xl border border-rec-warning-border bg-rec-warning-bg px-4 py-3 text-sm text-rec-warning-text">
+          <p>Cambios guardados. No se pudo actualizar la vista.</p>
+          <button type="button" className="min-h-11 font-semibold underline"
+            disabled={retrying || adding || Object.values(rowStatus).includes("saving")}
+            onClick={() => void retryRefresh()}>
+            {retrying ? "Consultando…" : "Reintentar actualización"}
+          </button>
+        </div>
+      )}
       {evaluationError && <p role="alert" className="text-sm text-rec-danger-text">{evaluationError}</p>}
       {/* SECCIÓN C */}
       <div>
@@ -503,7 +533,7 @@ export default function CompetencyGradeView({
                               value={getCell(s.id, ev.id)}
                               onChange={(e) => setCell(s.id, ev.id, e.target.value)}
                               onBlur={() => void saveStudentRow(s.id)}
-                              disabled={disabled || rowStatus[s.id]==="saving"}
+                              disabled={disabled || retrying || rowStatus[s.id]==="saving"}
                               aria-label={`Nota de ${s.name} · ${ev.titulo}`}
                               className="w-16 rounded border border-rec-border-default bg-rec-bg-elevated px-1 py-1 text-center text-sm text-rec-text-primary disabled:opacity-60"
                             />

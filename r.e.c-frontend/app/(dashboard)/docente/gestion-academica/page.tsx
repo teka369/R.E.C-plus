@@ -5,7 +5,9 @@ import {
   computeAverage, displayAverage, gradeLabel, gradeSummary, legacySlot, normalizeEvaluations, parseWeight,
 } from "@/lib/academicGrades";
 import { LegacyAcademicRecords } from "@/components/LegacyAcademicRecords";
-import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Suspense, type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useAcademicSave } from "@/hooks/useAcademicSave";
 import { useAuth } from "@/hooks/useAuth";
 import { InfoTooltip } from "@/components/ui/InfoTooltip";
 import dynamic from "next/dynamic";
@@ -63,6 +65,12 @@ type SubjectFormState = {
   injustificadas: string;
   observaciones: string;
 };
+
+type SubjectDraft = { form: SubjectFormState; version?: string };
+
+function draftKey(group: number, period: number | undefined, student: number, subject: number) {
+  return [group, period, student, subject].join(":");
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -189,7 +197,27 @@ function resolveCannotSaveGradesReason(overview: GroupAcademicOverview | null): 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function DocenteGestionAcademicaPage() {
+  return (
+    <Suspense fallback={<p role="status">Cargando gestión académica…</p>}>
+      <AcademicRoute />
+    </Suspense>
+  );
+}
+
+function AcademicRoute() {
   const { user } = useAuth();
+  const params = useSearchParams();
+  // Only use the exact pair returned by the teacher's assignments. Duplicate
+  // or incomplete parameters must never silently open the first group.
+  const group = params.getAll("groupId");
+  const subject = params.getAll("subjectId");
+  const shortcut = !group.length && !subject.length ? null
+    : group.length === 1 && subject.length === 1 ? `${group[0]}:${subject[0]}` : "invalid";
+  return <AcademicEditor key={`${user?.id}/${shortcut}`} teacherId={Number(user?.id)} shortcut={shortcut} />;
+}
+
+function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: string | null }) {
+  const [preferredSubject, setPreferredSubject] = useState<number | null>(null);
   const [assignments, setAssignments] = useState<TeacherAssignment[]>([]);
   const [selectedGroupId, setSelectedGroupId] = useState<string>("");
   const selectedGroupRef=useRef("");
@@ -200,7 +228,42 @@ export default function DocenteGestionAcademicaPage() {
   const [loadingOverview, setLoadingOverview] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [savingSubjectId, setSavingSubjectId] = useState<number | null>(null);
+  // Drafts are scoped to this mounted teacher session. Never persist student
+  // information in browser storage or reuse it across academic periods.
+  const [drafts, setDrafts] = useState<Record<string, SubjectDraft>>({});
+  const clearDraft = (key: string) => setDrafts(current => {
+    const next = { ...current };
+    delete next[key];
+    return next;
+  });
+  const { pending, save, retryRead } = useAcademicSave({
+    onError: setError,
+    onRead(data, target, confirmed) {
+      const { groupId, studentId, subjectId, periodId } = target;
+      if (Number(selectedGroupRef.current) !== groupId) return;
+      const student = data.students.find(row => row.student.id === studentId);
+      const record = student?.records.find(row => row.subjectId === subjectId);
+      setOverview(data);
+      if (confirmed) clearDraft(draftKey(groupId, periodId, studentId, subjectId));
+      if (!student || data.academicPeriod?.id !== periodId ||
+          !data.subjects.some(subject => subject.id === subjectId)) {
+        setSelectedStudentId("");
+        setError((confirmed ? "Cambios guardados. " : "No se pudo confirmar el envío. ") +
+          "Cambió el período o la asignación. Revisa el grupo antes de continuar.");
+      } else if (confirmed) {
+        setMessage("Gestión académica actualizada correctamente");
+      } else if (record?.updatedAt === target.previousVersion) {
+        setError("El registro consultado no muestra cambios. Conservamos tu borrador. Revísalo antes de volver a guardar.");
+      }
+      // When a response was lost and the record changed, the editor displays
+      // a version conflict instead of blindly resubmitting a new evaluation.
+    },
+  });
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => setMessage(null), 3500);
+    return () => clearTimeout(timer);
+  }, [message]);
   const [termSlotFilter, setTermSlotFilter] = useState<string>("all");
   const [groupOfferings, setGroupOfferings] = useState<GroupOfferingRow[] | null>(null);
   const [offeringsError,setOfferingsError]=useState<string|null>(null);
@@ -234,6 +297,12 @@ export default function DocenteGestionAcademicaPage() {
     () => overviewSubjects?.filter((subject) => subjectIdsAssignedToTeacher.has(subject.id)) ?? [],
     [overviewSubjects, subjectIdsAssignedToTeacher],
   );
+
+  // Keep totals for the whole group. Only change the order of the editors.
+  const preferred = subjectsForTeacher.find(subject => subject.id === preferredSubject);
+  const orderedSubjects = preferred
+    ? [preferred, ...subjectsForTeacher.filter(s => s.id !== preferred.id)]
+    : subjectsForTeacher;
 
   const slotsWithData = useMemo(() => {
     const slots = new Set<number>();
@@ -294,24 +363,29 @@ export default function DocenteGestionAcademicaPage() {
   }, [overview, termSlotFilter, subjectIdsAssignedToTeacher, passingThreshold]);
 
   useEffect(() => {
-    const run = async () => {
-      const teacherId = Number(user?.id);
-      if (!teacherId) return;
-      try {
-        setLoadingAssignments(true);
-        setError(null);
-        const list = await academicApi.listTeacherAssignments(teacherId);
-        setAssignments(list);
-        const firstGroup = list[0]?.group;
-        if (firstGroup?.id) setSelectedGroupId(String(firstGroup.id));
-      } catch {
-        setError("No se pudieron cargar tus grupos asignados");
-      } finally {
-        setLoadingAssignments(false);
+    if (!teacherId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    academicApi.listTeacherAssignments(teacherId, signal).then(list => {
+      if (signal.aborted) return;
+      const own = list.filter(a => a.curriculumActive !== false &&
+        (a.teacherId == null || a.teacherId === teacherId));
+      setAssignments(own);
+      const assignment = shortcut === null ? own[0] : own.find(a =>
+        `${a.group.id}:${a.subject.id}` === shortcut);
+      if (!assignment) {
+        if (shortcut !== null) setError("El enlace no corresponde a una asignación vigente. Elige un grupo disponible.");
+        return;
       }
-    };
-    void run();
-  }, [user?.id]);
+      setPreferredSubject(shortcut === null ? null : assignment.subject.id);
+      setSelectedGroupId(String(assignment.group.id));
+    }).catch(() => {
+      if (!signal.aborted) setError("No se pudieron cargar tus grupos asignados");
+    }).finally(() => {
+      if (!signal.aborted) setLoadingAssignments(false);
+    });
+    return () => controller.abort();
+  }, [teacherId, shortcut]);
 
   useEffect(() => {
     let cancelled = false;
@@ -326,6 +400,7 @@ export default function DocenteGestionAcademicaPage() {
         setError(null);
         const data = await performanceApi.getGroupAcademicOverview(groupId);
         if (cancelled) return;
+        if (data.group.id !== groupId) throw new Error("Grupo inesperado");
         setOverview(data);
         const first = data.students[0]?.student;
         setSelectedStudentId(first ? String(first.id) : "");
@@ -359,9 +434,11 @@ export default function DocenteGestionAcademicaPage() {
 
   const saveSubject = async (subjectId: number, form: SubjectFormState, event: FormEvent) => {
     event.preventDefault();
+    if (pending) return;
     const groupId = Number(selectedGroupId);
     const studentId = Number(selectedStudentId);
     if (!groupId || !studentId || overview?.group.id !== groupId ||
+        !subjectIdsAssignedToTeacher.has(subjectId) || !overview.academicPeriod ||
         !overview.students.some(entry => entry.student.id === studentId)) {
       setError("Actualiza la gestión académica del grupo antes de guardar.");
       return;
@@ -405,20 +482,12 @@ export default function DocenteGestionAcademicaPage() {
       observaciones: form.observaciones.trim() || undefined,
     };
 
-    try {
-      setSavingSubjectId(subjectId);
-      setError(null);
-      setMessage(null);
-      await performanceApi.upsertStudentAcademic(groupId, studentId, subjectId, payload);
-      const refreshed = await performanceApi.getGroupAcademicOverview(groupId);
-      setOverview(refreshed);
-      setMessage("Gestión académica actualizada correctamente");
-      setTimeout(() => setMessage(null), 3500);
-    } catch (cause) {
-      setError(getErrorMessage(cause, "No se pudo guardar la gestión académica para esa materia"));
-    } finally {
-      setSavingSubjectId(null);
-    }
+    const previousVersion = selectedStudent?.records.find(r => r.subjectId === subjectId)?.updatedAt;
+    const key = draftKey(groupId, overview.academicPeriod.id, studentId, subjectId);
+    if (!drafts[key] || drafts[key].version !== previousVersion) return;
+    setMessage(null);
+    setError(null);
+    await save({ groupId, studentId, subjectId, periodId: overview.academicPeriod.id, previousVersion }, payload);
   };
 
   return (
@@ -443,19 +512,19 @@ export default function DocenteGestionAcademicaPage() {
       </header>
 
       {message && (
-        <div className="flex items-center gap-2 rounded-xl border px-4 py-3 text-sm" style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)", color: "var(--rec-primary-strong)" }}>
+        <div role="status" className="flex items-center gap-2 rounded-xl border px-4 py-3 text-sm" style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)", color: "var(--rec-primary-strong)" }}>
           <FiCheckCircle className="w-4 h-4 flex-shrink-0" />
           <span>{message}</span>
-          <button type="button" className="ml-auto" onClick={() => setMessage(null)}>
+          <button type="button" aria-label="Cerrar confirmación" className="ml-auto" onClick={() => setMessage(null)}>
             <FiX className="w-4 h-4" />
           </button>
         </div>
       )}
       {error && (
-        <div className="flex items-center gap-2 rounded-xl border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text">
+        <div role="alert" className="flex items-center gap-2 rounded-xl border border-rec-danger-border bg-rec-danger-bg px-4 py-3 text-sm text-rec-danger-text">
           <FiAlertTriangle className="w-4 h-4 flex-shrink-0" />
           <span>{error}</span>
-          <button type="button" className="ml-auto" onClick={() => setError(null)}>
+          <button type="button" aria-label="Cerrar aviso" className="ml-auto" onClick={() => setError(null)}>
             <FiX className="w-4 h-4" />
           </button>
         </div>
@@ -485,9 +554,17 @@ export default function DocenteGestionAcademicaPage() {
                   className="w-full rounded-xl border px-4 py-2.5 text-sm font-medium text-rec-text-primary focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
                   style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)" }}
                   value={selectedGroupId}
-                  disabled={savingSubjectId !== null}
-                  onChange={(e) => {selectedGroupRef.current=e.target.value;setSelectedGroupId(e.target.value);}}
+                  disabled={!!pending}
+                  onChange={(e) => {
+                    selectedGroupRef.current = e.target.value;
+                    setPreferredSubject(null);
+                    setOverview(null);
+                    setMessage(null);
+                    setError(null);
+                    setSelectedGroupId(e.target.value);
+                  }}
                 >
+                  {!selectedGroupId && <option value="" disabled>Selecciona un grupo</option>}
                   {groups.map((g) => (
                     <option key={g.id} value={g.id}>
                       {g.label}
@@ -544,6 +621,16 @@ export default function DocenteGestionAcademicaPage() {
             )}
           </div>
 
+          {preferredSubject !== null && overview && !loadingOverview && (
+            preferred ? (
+              <p className="text-sm font-semibold text-rec-text-primary">Materia seleccionada · {preferred.nombre}</p>
+            ) : (
+              <p role="alert" className="text-sm text-rec-warning-text">
+                La materia del enlace ya no está disponible. Revisa las asignaciones del grupo.
+              </p>
+            )
+          )}
+
           {groupStats && !loadingOverview && (
             <p id="tour-ges-kpis" className="text-sm text-rec-text-secondary">
           {getTermSlotFilterLabel(termSlotFilter)} · {groupStats.total} estudiantes · promedio {groupStats.promedio?.toFixed(2) ?? "—"} · aprobación {groupStats.coverage ? groupStats.pctAprobados + "%" : "—"} ({groupStats.aprobados} de {groupStats.total}) · cobertura {groupStats.pctCobertura}% ({groupStats.coverage}/{groupStats.total})
@@ -588,7 +675,12 @@ export default function DocenteGestionAcademicaPage() {
                                 ? "bg-[color:var(--rec-soft)] border-l-4 border-[color:var(--rec-primary)]"
                                 : "border-l-4 border-transparent hover:bg-rec-bg-base"
                             }`}
-                            onClick={() => setSelectedStudentId(String(item.student.id))}
+                            disabled={!!pending}
+                            onClick={() => {
+                              setMessage(null);
+                              setError(null);
+                              setSelectedStudentId(String(item.student.id));
+                            }}
                           >
                             <div
                               className="w-8 h-8 rounded-full flex items-center justify-center text-rec-text-on-media text-xs font-bold flex-shrink-0"
@@ -656,7 +748,7 @@ export default function DocenteGestionAcademicaPage() {
                           Cargando ofertas académicas del grupo…
                         </div>
                       ) : (
-                        subjectsForTeacher.map((subject) => {
+                        orderedSubjects.map((subject) => {
                           const record = selectedStudent.records.find((r) => r.subjectId === subject.id);
                           const editable = subjectIdsAssignedToTeacher.has(subject.id);
                           const offering = offeringBySubjectId.get(subject.id);
@@ -676,7 +768,7 @@ export default function DocenteGestionAcademicaPage() {
                             }
                             return (
                               <CompetencyGradeView
-                                key={`${selectedStudent.student.id}-${subject.id}-${offering.id}`}
+                                key={`${overview.group.id}-${subject.id}-${offering.id}`}
                                 offeringId={offering.id}
                                 groupId={Number(selectedGroupId)}
                                 subjectId={subject.id}
@@ -702,6 +794,9 @@ export default function DocenteGestionAcademicaPage() {
                                   const gid = Number(selectedGroupId);
                                   if (!gid) return;
                                   const data=await performanceApi.getGroupAcademicOverview(gid);
+                                  if (data.group.id !== gid || data.academicPeriod?.id !== overview.academicPeriod?.id) {
+                                    throw new Error("Cambió el grupo o período");
+                                  }
                                   const rows=refreshTemplates
                                     ? await academicApi.listGroupOfferings(gid,data.academicPeriod?.id)
                                     : undefined;
@@ -713,16 +808,24 @@ export default function DocenteGestionAcademicaPage() {
                             );
                           }
 
+                          const key = draftKey(overview.group.id, overview.academicPeriod?.id, selectedStudent.student.id, subject.id);
                           return (
                             <SubjectEditor
-                              key={`${selectedStudent.student.id}-${subject.id}-${record?.updatedAt ?? "new"}`}
+                              key={key}
                               subjectName={subject.nombre}
                               subjectId={subject.id}
-                              initialValue={fromRecord(record)}
+                              initiallyExpanded={subject.id === preferredSubject}
+                              record={record}
+                              draft={drafts[key]}
+                              onEdit={form => setDrafts(current => ({
+                                ...current, [key]: { form, version: record?.updatedAt },
+                              }))}
+                              onDiscard={() => clearDraft(key)}
                               disabled={!editable}
-                              saving={savingSubjectId === subject.id}
+                              pending={pending}
+                              retryRead={retryRead}
                               termSlotFilter={termSlotFilter}
-                      passingThreshold={passingThreshold}
+                              passingThreshold={passingThreshold}
                               cannotSaveGradesReason={cannotSaveGradesReason}
                               recordFinal={{
                                 notaFinal: record?.notaFinal ?? null,
@@ -863,9 +966,14 @@ function StudentSummaryCard({
 function SubjectEditor({
   subjectId,
   subjectName,
-  initialValue,
+  record,
+  draft,
+  onEdit,
+  onDiscard,
+  initiallyExpanded,
   disabled,
-  saving,
+  pending,
+  retryRead,
   termSlotFilter,
   passingThreshold,
   cannotSaveGradesReason,
@@ -874,9 +982,14 @@ function SubjectEditor({
 }: {
   subjectId: number;
   subjectName: string;
-  initialValue: SubjectFormState;
+  record?: StudentAcademicRecord;
+  draft?: SubjectDraft;
+  onEdit: (form: SubjectFormState) => void;
+  onDiscard: () => void;
+  initiallyExpanded: boolean;
   disabled: boolean;
-  saving: boolean;
+  pending: ReturnType<typeof useAcademicSave>["pending"];
+  retryRead: () => void;
   termSlotFilter: string;
   passingThreshold: number;
   cannotSaveGradesReason: string | null;
@@ -887,10 +1000,13 @@ function SubjectEditor({
   };
   onSave: (subjectId: number, form: SubjectFormState, event: FormEvent) => Promise<void>;
 }) {
-  // The parent key includes student, subject and record.updatedAt. Reset only
-  // for a different record/version, not a new object on every parent render.
-  const [form, setForm] = useState<SubjectFormState>(() => initialValue);
-  const [expanded, setExpanded] = useState(false);
+  const initial = useMemo(() => fromRecord(record), [record]);
+  const form = draft?.form ?? initial;
+  const conflict = !!draft && draft.version !== record?.updatedAt;
+  const setForm = (update: (current: SubjectFormState) => SubjectFormState) => onEdit(update(form));
+  const phase = pending?.target.subjectId === subjectId ? pending.phase : null;
+  const saving = phase === "writing" || phase === "reading";
+  const [expanded, setExpanded] = useState(initiallyExpanded);
   const titleId = useId();
   const detailsId = `${titleId}-details`;
   const summaryId = `${titleId}-summary`;
@@ -990,6 +1106,7 @@ function SubjectEditor({
         aria-expanded={expanded}
         aria-controls={detailsId}
         className="flex min-w-0 grow basis-full items-center sm:basis-48 gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-rec-bg-base focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--rec-primary)]"
+        disabled={!!phase}
         onClick={() => setExpanded((v) => !v)}
       >
         <span className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${iconBg}`}>
@@ -1055,8 +1172,9 @@ function SubjectEditor({
       {expanded && (
         <form
           onSubmit={(e) => void onSave(subjectId, form, e)}
-          className="px-5 pb-5 pt-4 border-t border-rec-border-subtle space-y-5"
+          className="px-5 pb-5 pt-4 border-t border-rec-border-subtle"
         >
+          <fieldset disabled={!!phase || conflict} className="min-w-0 space-y-5">
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <p className="text-xs font-semibold uppercase tracking-wide text-rec-text-subtle">
@@ -1287,13 +1405,40 @@ function SubjectEditor({
           {!disabled && (
             <button
               type="submit"
-              disabled={saving || showSaveBlock}
+              disabled={!draft || !!pending || conflict || showSaveBlock}
               className="flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold text-rec-text-on-media hover:opacity-90 disabled:opacity-60 transition-all shadow-sm"
               style={{ background: "linear-gradient(135deg, var(--rec-primary-strong), var(--rec-primary))" }}
             >
               <FiSave className="w-4 h-4" />
-              {saving ? "Guardando..." : "Guardar cambios"}
+              {phase === "writing" ? "Guardando…" : phase === "reading" ? "Consultando…" : "Guardar cambios"}
             </button>
+          )}
+          </fieldset>
+          {(phase === "retry" || phase === "unknown") && (
+            <div role="alert" className="mt-3 rounded-xl border border-rec-warning-border bg-rec-warning-bg px-4 py-3 text-sm text-rec-warning-text">
+              <p className="font-semibold">{phase === "retry"
+                ? "Cambios guardados. No se pudo actualizar la vista."
+                : "Se perdió la confirmación del guardado. Conservamos tu borrador."}</p>
+              <p>Consulta el registro sin volver a enviar las notas.</p>
+              <button type="button" className="min-h-11 font-semibold underline" onClick={retryRead}>
+                {phase === "retry" ? "Reintentar actualización" : "Comprobar guardado"}
+              </button>
+            </div>
+          )}
+          {conflict && (
+            <div role="alert" className="mt-3 space-y-2 rounded-xl border border-rec-warning-border bg-rec-warning-bg p-4 text-sm text-rec-warning-text">
+              <p>El registro cambió en el servidor. Compara tu borrador de arriba con estos datos antes de descartarlo.</p>
+              <ul className="list-inside list-disc [overflow-wrap:anywhere]">
+                {initial.evaluations.map(ev => <li key={ev.clientId}>
+                  {ev.title} · {ev.termSlot ? `Corte ${ev.termSlot}` : "Sin corte"} · {ev.weight ? `${ev.weight}%` : "Sin peso"} · {ev.grade || "Sin nota"}
+                </li>)}
+              </ul>
+              <p>Faltas justificadas {initial.justificadas} · Injustificadas {initial.injustificadas}</p>
+              {initial.observaciones && <p className="[overflow-wrap:anywhere]">{initial.observaciones}</p>}
+              <button type="button" className="min-h-11 font-semibold underline" onClick={onDiscard}>
+                Descartar borrador y usar datos del servidor
+              </button>
+            </div>
           )}
         </form>
       )}
