@@ -2845,6 +2845,172 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
 
   // ─── COMMUNICATION ────────────────────────────────────────────────
   describe('Feedback tenant history', () => {
+    it('T-016 feedback edits roll back both lists and header on child or root failure, and reject incoherent history', async () => {
+      const a = tenantA;
+      const b = tenantB;
+      const school = a.institution.id;
+      await prisma.groupSubject.create({
+        data: {
+          groupId: a.group.id,
+          subjectId: a.subject.id,
+          academicPeriodId: a.period.id,
+        },
+      });
+      const base = {
+        teacherId: a.profesor.id,
+        studentId: a.estudiante.id,
+        groupId: a.group.id,
+        subjectId: a.subject.id,
+        title: 'Original feedback',
+        content: 'Original content',
+        feedbackStrengths: { create: [{ texto: 'Old strength', orden: 0 }] },
+        feedbackImprovements: {
+          create: [{ texto: 'Old improvement', orden: 0 }],
+        },
+      };
+      const created = await prisma.feedback.create({ data: base });
+      const read = (id: number) =>
+        prisma.feedback.findUniqueOrThrow({
+          where: { id },
+          include: {
+            feedbackStrengths: { orderBy: { orden: 'asc' } },
+            feedbackImprovements: { orderBy: { orden: 'asc' } },
+          },
+        });
+      const notifyCount = () =>
+        prisma.notification.count({
+          where: { userId: a.estudiante.id, type: 'FEEDBACK' },
+        });
+      const patch = (id: number, data: object, token = a.profesorToken) =>
+        request(app!.getHttpServer())
+          .patch(`/communication/feedback/${id}`)
+          .set('Authorization', `Bearer ${token}`)
+          .send(data);
+      const before = await read(created.id);
+      const notices = await notifyCount();
+      await prisma.$executeRaw`CREATE FUNCTION rec72_fail_feedback_child() RETURNS trigger AS $$
+        BEGIN IF NEW.texto = 'C72 synthetic child failure' THEN RAISE EXCEPTION 'synthetic child write failure'; END IF; RETURN NEW; END;
+        $$ LANGUAGE plpgsql`;
+      try {
+        await prisma.$executeRaw`CREATE TRIGGER rec72_fail_feedback_child BEFORE INSERT ON "FeedbackImprovement"
+          FOR EACH ROW EXECUTE FUNCTION rec72_fail_feedback_child()`;
+        const failedChild = await patch(created.id, {
+          title: 'Not persisted after child failure',
+          strengths: { items: ['Changed strength'] },
+          improvements: { items: ['C72 synthetic child failure'] },
+        });
+        expect(failedChild.status).toBe(500);
+        expect(await read(created.id)).toEqual(before);
+        expect(await notifyCount()).toBe(notices);
+      } finally {
+        await prisma.$executeRaw`DROP TRIGGER IF EXISTS rec72_fail_feedback_child ON "FeedbackImprovement"`;
+        await prisma.$executeRaw`DROP FUNCTION IF EXISTS rec72_fail_feedback_child()`;
+      }
+      await prisma.$executeRaw`CREATE FUNCTION rec72_fail_feedback_root() RETURNS trigger AS $$
+        BEGIN IF NEW.title = 'C72 synthetic root failure' THEN RAISE EXCEPTION 'synthetic root write failure'; END IF; RETURN NEW; END;
+        $$ LANGUAGE plpgsql`;
+      try {
+        await prisma.$executeRaw`CREATE TRIGGER rec72_fail_feedback_root BEFORE UPDATE ON "Feedback"
+          FOR EACH ROW EXECUTE FUNCTION rec72_fail_feedback_root()`;
+        const failedRoot = await patch(created.id, {
+          title: 'C72 synthetic root failure',
+          content: 'Not persisted',
+          strengths: { items: ['Changed strength'] },
+          improvements: { items: ['Changed improvement'] },
+        });
+        expect(failedRoot.status).toBe(500);
+        expect(await read(created.id)).toEqual(before);
+        expect(await notifyCount()).toBe(notices);
+      } finally {
+        await prisma.$executeRaw`DROP TRIGGER IF EXISTS rec72_fail_feedback_root ON "Feedback"`;
+        await prisma.$executeRaw`DROP FUNCTION IF EXISTS rec72_fail_feedback_root()`;
+      }
+
+      const movedStudent = await prisma.user.create({
+        data: {
+          institutionId: school,
+          nombres: 'Transferred',
+          apellidos: 'Feedback',
+          email: `feedback-edit-transfer-${school}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'ESTUDIANTE',
+        },
+      });
+      const stale = await prisma.feedback.create({
+        data: {
+          ...base,
+          studentId: movedStudent.id,
+          title: 'Historical cross-school after transfer',
+        },
+      });
+      const staleBefore = await read(stale.id);
+      await prisma.user.update({
+        where: { id: movedStudent.id },
+        data: { institutionId: b.institution.id },
+      });
+      const movedCount = () =>
+        prisma.notification.count({
+          where: { userId: movedStudent.id, type: 'FEEDBACK' },
+        });
+      const movedNotices = await movedCount();
+      expect(
+        (await patch(stale.id, { strengths: { items: [] }, title: 'Denied' }))
+          .status,
+      ).toBe(403);
+      expect(await read(stale.id)).toEqual(staleBefore);
+      expect(await movedCount()).toBe(movedNotices);
+      expect(
+        (await patch(created.id, { strengths: { items: [] } }, b.profesorToken))
+          .status,
+      ).toBe(403);
+      expect(await read(created.id)).toEqual(before);
+      expect((await patch(2147483647, { title: 'Missing' })).status).toBe(404);
+      const success = await patch(created.id, {
+        title: 'Successful edit',
+        strengths: { items: ['First', 'Second'] },
+        improvements: { items: ['Improvement A', 'Improvement B'] },
+      });
+      expect(success.status).toBe(200);
+      expect(success.body).toMatchObject({
+        title: 'Successful edit',
+        strengths: { items: ['First', 'Second'] },
+        improvements: { items: ['Improvement A', 'Improvement B'] },
+      });
+      const after = await read(created.id);
+      expect(
+        after.feedbackStrengths.map(({ texto, orden }) => [texto, orden]),
+      ).toEqual([
+        ['First', 0],
+        ['Second', 1],
+      ]);
+      expect(
+        after.feedbackImprovements.map(({ texto, orden }) => [texto, orden]),
+      ).toEqual([
+        ['Improvement A', 0],
+        ['Improvement B', 1],
+      ]);
+      expect(await notifyCount()).toBe(notices + 1);
+      const clear = await patch(created.id, { improvements: { items: [] } });
+      expect(clear.status).toBe(200);
+      expect(clear.body).toMatchObject({
+        strengths: { items: ['First', 'Second'] },
+        improvements: { items: [] },
+      });
+      const cleared = await read(created.id);
+      expect(cleared.feedbackStrengths).toEqual(after.feedbackStrengths);
+      expect(cleared.feedbackImprovements).toEqual([]);
+      expect(await notifyCount()).toBe(notices + 2);
+      await prisma.groupSubject.updateMany({
+        where: { groupId: a.group.id, subjectId: a.subject.id },
+        data: { isActive: false },
+      });
+      expect(
+        (await patch(created.id, { strengths: { items: [] } })).status,
+      ).toBe(403);
+      expect(await read(created.id)).toEqual(cleared);
+      expect(await notifyCount()).toBe(notices + 2);
+    });
+
     it('P0 rows and page totals exclude incoherent references and preserve same-school history', async () => {
       const a = tenantA;
       const b = tenantB;

@@ -28,6 +28,7 @@ import { FirebaseAdminService } from '../services/firebase-admin.service';
 import { UsersService } from '../users/users.service';
 import { currentEnrollment } from '../common/current-enrollment';
 import { feedbackTenantWhere } from '../common/feedback-tenant-scope';
+import { lockAcademicStaff } from '../common/academic-offering-write';
 import {
   hasTeacherCurriculum,
   readTeacherCurriculum,
@@ -200,84 +201,100 @@ export class CommunicationService extends TenantScopedService {
     dto: UpdateFeedbackDto,
     actor: Actor,
   ) {
-    const existing = await this.prisma.feedback.findUnique({
-      where: { id: feedbackId },
-      include: { group: { select: { institutionId: true } } },
-    });
-    if (!existing) throw new NotFoundException('Feedback no encontrado');
-
-    // Validación tenant-first: verificar boundary antes de permisos
-    if (
-      actor.role !== UserRole.SUPER_ADMIN &&
-      existing.group.institutionId !== this.getActorInstitutionId(actor)
-    ) {
-      throw new ForbiddenException('Feedback fuera de su institución');
-    }
-
-    // Validación de autoría: solo el profesor que creó el feedback puede editarlo
-    if (
-      actor.role !== UserRole.PROFESOR ||
-      existing.teacherId !== actor.userId
-    ) {
+    if (actor.role !== UserRole.PROFESOR)
       throw new ForbiddenException('Solo el autor puede editar este feedback');
-    }
-    if (
-      !(await hasTeacherCurriculum(
-        this.prisma,
-        this.getActorInstitutionId(actor),
-        actor.userId,
-        {
-          groupId: existing.groupId,
-          subjectId: existing.subjectId ?? undefined,
-        },
-      ))
-    )
-      throw new ForbiddenException(
-        'Ya no está asignado al currículo vigente de este feedback',
-      );
-    if (dto.strengths !== undefined) {
-      await this.prisma.feedbackStrength.deleteMany({ where: { feedbackId } });
-      if (dto.strengths.items.length > 0) {
-        await this.prisma.feedbackStrength.createMany({
-          data: dto.strengths.items.map((texto, i) => ({
-            feedbackId,
-            texto,
-            orden: i,
-          })),
+    const school = this.getActorInstitutionId(actor);
+    const { existing, updated } = await this.prisma.$transaction(
+      async (tx) => {
+        const scope = {
+          ...feedbackTenantWhere(school),
+          id: feedbackId,
+          teacherId: actor.userId,
+        };
+        // Resolve only the authorized participant ID before acquiring the
+        // shared academic/identity locks in their established order.
+        const target = await tx.feedback.findFirst({
+          where: scope,
+          select: { studentId: true },
         });
-      }
-    }
-    if (dto.improvements !== undefined) {
-      await this.prisma.feedbackImprovement.deleteMany({
-        where: { feedbackId },
-      });
-      if (dto.improvements.items.length > 0) {
-        await this.prisma.feedbackImprovement.createMany({
-          data: dto.improvements.items.map((texto, i) => ({
-            feedbackId,
-            texto,
-            orden: i,
-          })),
+        if (!target) {
+          const found = await tx.feedback.findUnique({
+            where: { id: feedbackId },
+            select: { id: true },
+          });
+          if (!found) throw new NotFoundException('Feedback no encontrado');
+          throw new ForbiddenException(
+            'Solo el autor de la institución puede editar este feedback',
+          );
+        }
+        await lockAcademicStaff(tx, actor, [target.studentId]);
+        const where = { ...scope, studentId: target.studentId };
+        // ReadCommitted refreshes the boundary after any lock wait.
+        const existing = await tx.feedback.findFirst({
+          where,
+          select: {
+            studentId: true,
+            groupId: true,
+            subjectId: true,
+            title: true,
+          },
         });
-      }
-    }
-    const updated = await this.prisma.feedback.update({
-      where: { id: feedbackId },
-      data: {
-        ...(dto.title !== undefined ? { title: dto.title } : {}),
-        ...(dto.content !== undefined ? { content: dto.content } : {}),
-        ...(dto.tipo !== undefined
-          ? { tipo: dto.tipo as PrismaFeedbackTipo }
-          : {}),
-        ...(dto.estado !== undefined
-          ? { estado: dto.estado as PrismaFeedbackEstado }
-          : {}),
+        if (
+          !existing ||
+          !(await hasTeacherCurriculum(tx, school, actor.userId, {
+            groupId: existing.groupId,
+            subjectId: existing.subjectId ?? undefined,
+          }))
+        )
+          throw new ForbiddenException(
+            'Ya no está asignado al currículo vigente de este feedback',
+          );
+        if (dto.strengths !== undefined) {
+          await tx.feedbackStrength.deleteMany({ where: { feedbackId } });
+          if (dto.strengths.items.length > 0) {
+            await tx.feedbackStrength.createMany({
+              data: dto.strengths.items.map((texto, i) => ({
+                feedbackId,
+                texto,
+                orden: i,
+              })),
+            });
+          }
+        }
+        if (dto.improvements !== undefined) {
+          await tx.feedbackImprovement.deleteMany({ where: { feedbackId } });
+          if (dto.improvements.items.length > 0) {
+            await tx.feedbackImprovement.createMany({
+              data: dto.improvements.items.map((texto, i) => ({
+                feedbackId,
+                texto,
+                orden: i,
+              })),
+            });
+          }
+        }
+        const updated = await tx.feedback.update({
+          where,
+          data: {
+            ...(dto.title !== undefined ? { title: dto.title } : {}),
+            ...(dto.content !== undefined ? { content: dto.content } : {}),
+            ...(dto.tipo !== undefined
+              ? { tipo: dto.tipo as PrismaFeedbackTipo }
+              : {}),
+            ...(dto.estado !== undefined
+              ? { estado: dto.estado as PrismaFeedbackEstado }
+              : {}),
+          },
+          include: {
+            feedbackStrengths: { orderBy: { orden: 'asc' } },
+            feedbackImprovements: { orderBy: { orden: 'asc' } },
+          },
+        });
+        return { existing, updated };
       },
-      include: {
-        feedbackStrengths: { orderBy: { orden: 'asc' } },
-        feedbackImprovements: { orderBy: { orden: 'asc' } },
-      },
-    });
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
+    // External delivery must never execute for a rolled-back edit.
     await this.notify(
       existing.studentId,
       '⭐ Feedback actualizado',
