@@ -628,7 +628,7 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
             const rows = await prisma.$queryRaw<{ waiting: boolean }[]>`
             SELECT EXISTS(SELECT 1 FROM pg_stat_activity
               WHERE pid <> pg_backend_pid() AND wait_event_type='Lock'
-                AND query LIKE '%FROM "AcademicPeriod" WHERE id =%FOR SHARE%') AS waiting`;
+                AND query LIKE '%FROM "AcademicPeriod" WHERE "institutionId" =%FOR SHARE%') AS waiting`;
             if (rows[0].waiting) {
               waiting = true;
               break;
@@ -808,6 +808,13 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
     });
 
     it('no expone un grado de otro colegio en una matrícula históricamente inconsistente', async () => {
+      await prisma.groupSubject.create({
+        data: { groupId: tenantA.group.id, subjectId: tenantA.subject.id },
+      });
+      const offering = await prisma.academicOffering.findFirstOrThrow({
+        where: { groupId: tenantA.group.id, subjectId: tenantA.subject.id },
+      });
+
       // Group.gradeId is a simple FK. This malformed relation can exist in
       // imported data even though normal catalog writes validate its tenant.
       await prisma.group.update({
@@ -823,6 +830,29 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
         .get(`/performance/groups/${tenantA.group.id}/students-academic?v=2`)
         .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
       expect(roster.status).toBe(403);
+      const gradeWrite = await request(app.getHttpServer())
+        .post(
+          `/performance/groups/${tenantA.group.id}/students/${tenantA.estudiante.id}/subjects/${tenantA.subject.id}/academic`,
+        )
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`)
+        .send({ finalOverride: 4 });
+      expect(gradeWrite.status).toBe(403);
+      const templateWrite = await request(app.getHttpServer())
+        .post(`/academic/offerings/${offering.id}/evaluations`)
+        .set('Authorization', `Bearer ${tenantA.profesorToken}`)
+        .send({ titulo: 'No autorizada' });
+      expect(templateWrite.status).toBe(403);
+      expect(
+        await prisma.studentAcademicRecord.count({
+          where: { academicOfferingId: offering.id },
+        }),
+      ).toBe(0);
+      expect(
+        await prisma.academicEvaluation.count({
+          where: { academicOfferingId: offering.id },
+        }),
+      ).toBe(0);
+
       expect(
         (
           await prisma.group.findUniqueOrThrow({
@@ -960,6 +990,239 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
           .send(payload);
       return { own, other, otherSubject, create, update, remove, grade };
     }
+    it('bloquea notas y CRUD de evaluaciones en ambos períodos activos ambiguos hasta cierre explícito', async () => {
+      const f = await setup();
+      const school = tenantA.institution.id;
+      const studentId = tenantA.estudiante.id;
+      const subjectId = tenantA.subject.id;
+      const first = await prisma.academicPeriod.findUniqueOrThrow({
+        where: { id: tenantA.period.id },
+      });
+      const second = await prisma.academicPeriod.create({
+        data: {
+          institutionId: school,
+          nombre: 'Segundo activo C64',
+          codigo: 'C64-ACTIVO-DUP',
+          estado: 'ACTIVE',
+          fechaInicio: new Date('2027-01-01'),
+          fechaFin: new Date('2027-12-31'),
+        },
+      });
+      const otherOffering = await prisma.academicOffering.create({
+        data: {
+          academicPeriodId: second.id,
+          groupId: tenantA.group.id,
+          subjectId,
+        },
+      });
+      const firstEnrollment = await prisma.studentGroup.findFirstOrThrow({
+        where: {
+          studentId,
+          groupId: tenantA.group.id,
+          academicPeriodId: first.id,
+        },
+      });
+      const secondEnrollment = await prisma.studentGroup.create({
+        data: {
+          studentId,
+          groupId: tenantA.group.id,
+          academicPeriodId: second.id,
+        },
+      });
+      const cases = [
+        {
+          period: first,
+          offering: f.own,
+          enrollment: firstEnrollment,
+          grade: 4,
+        },
+        {
+          period: second,
+          offering: otherOffering,
+          enrollment: secondEnrollment,
+          grade: 2,
+        },
+      ];
+      const historical = await Promise.all(
+        cases.map(async (entry) => {
+          const record = await prisma.studentAcademicRecord.create({
+            data: {
+              studentId,
+              groupId: tenantA.group.id,
+              subjectId,
+              academicOfferingId: entry.offering.id,
+              notaFinal: entry.grade,
+              finalSource: 'COMPUTED',
+            },
+          });
+          const template = await prisma.academicEvaluation.create({
+            data: {
+              academicOfferingId: entry.offering.id,
+              titulo: 'Parcial 1',
+              orden: 1,
+              termSlot: 1,
+            },
+          });
+          const evaluation = await prisma.evaluationGrade.create({
+            data: {
+              academicEvaluationId: template.id,
+              studentGroupId: entry.enrollment.id,
+              nota: entry.grade,
+            },
+          });
+          const empty = await prisma.academicEvaluation.create({
+            data: {
+              academicOfferingId: entry.offering.id,
+              titulo: 'Sin notas',
+              orden: 2,
+            },
+          });
+          return { ...entry, record, template, evaluation, empty };
+        }),
+      );
+      const auditCount = () =>
+        prisma.auditLog.count({ where: { institutionId: school } });
+      const before = await auditCount();
+      const legacy = await f.grade(
+        studentId,
+        subjectId,
+        { parcial1: 3.5 },
+        tenantA.profesorToken,
+      );
+      expect(legacy.status).toBe(409);
+      expect(legacy.body.message).toMatch(/más de un período/);
+      for (const row of historical) {
+        for (const payload of [
+          { expectedAcademicPeriodId: row.period.id, parcial1: 3.5 },
+          {
+            expectedOfferingId: row.offering.id,
+            evaluations: [
+              {
+                evaluationId: row.template.id,
+                title: row.template.titulo,
+                grade: 3.5,
+                updateMetadata: false,
+              },
+            ],
+          },
+          {
+            expectedAcademicPeriodId: row.period.id,
+            expectedOfferingId: row.offering.id,
+            finalOverride: 3.5,
+          },
+        ]) {
+          expect((await f.grade(studentId, subjectId, payload)).status).toBe(
+            409,
+          );
+        }
+        expect(
+          (await f.create(row.offering.id, { titulo: 'No crear' })).status,
+        ).toBe(409);
+        expect(
+          (await f.update(row.empty.id, { titulo: 'No modificar' })).status,
+        ).toBe(409);
+        expect((await f.remove(row.empty.id)).status).toBe(409);
+        expect(
+          await prisma.studentAcademicRecord.findUniqueOrThrow({
+            where: { id: row.record.id },
+          }),
+        ).toEqual(row.record);
+        expect(
+          await prisma.evaluationGrade.findUniqueOrThrow({
+            where: { id: row.evaluation.id },
+          }),
+        ).toEqual(row.evaluation);
+        expect(
+          await prisma.academicEvaluation.findUniqueOrThrow({
+            where: { id: row.empty.id },
+          }),
+        ).toEqual(row.empty);
+        expect(
+          await prisma.academicEvaluation.count({
+            where: { academicOfferingId: row.offering.id },
+          }),
+        ).toBe(2);
+        expect(
+          (
+            await prisma.academicPeriod.findUniqueOrThrow({
+              where: { id: row.period.id },
+            })
+          ).estado,
+        ).toBe('ACTIVE');
+      }
+      // League GETs also materialize derived snapshots; an ambiguous period
+      // must not create a scoreboard for an arbitrary selection.
+      for (const path of [
+        `/performance/groups/${tenantA.group.id}`,
+        `/performance/grades/${tenantA.grade.id}/ranking`,
+      ]) {
+        const response = await request(app.getHttpServer())
+          .get(path)
+          .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+        expect(response.status).toBe(409);
+      }
+      expect(
+        await prisma.gradePerformance.count({
+          where: { groupId: tenantA.group.id },
+        }),
+      ).toBe(0);
+      expect(await auditCount()).toBe(before);
+
+      // An unrelated institution continues writing to its own unique period.
+      await prisma.groupSubject.create({
+        data: { groupId: tenantB.group.id, subjectId: tenantB.subject.id },
+      });
+      const foreign = await request(app.getHttpServer())
+        .post(
+          `/performance/groups/${tenantB.group.id}/students/${tenantB.estudiante.id}/subjects/${tenantB.subject.id}/academic`,
+        )
+        .set('Authorization', `Bearer ${tenantB.secretariaToken}`)
+        .send({ parcial1: 3.2 });
+      expect(foreign.status).toBe(201);
+      expect(foreign.body.final.value).toBe(3.2);
+      expect(await auditCount()).toBe(before);
+
+      // Repair is an existing, explicit authorized period transition, not an
+      // automatic selection or mutation inside the grade/template endpoint.
+      const closed = await request(app.getHttpServer())
+        .put(`/academic/periods/${second.id}/close`)
+        .set('Authorization', `Bearer ${tenantA.secretariaToken}`);
+      expect(closed.status).toBe(200);
+      expect(closed.body.estado).toBe('CLOSED');
+      expect(
+        (
+          await f.grade(studentId, subjectId, {
+            expectedAcademicPeriodId: second.id,
+            parcial1: 3.5,
+          })
+        ).status,
+      ).toBe(409);
+      expect(
+        (await f.create(otherOffering.id, { titulo: 'No histórico' })).status,
+      ).toBe(409);
+      const valid = await f.grade(studentId, subjectId, { parcial1: 3.5 });
+      expect(valid.status).toBe(201);
+      expect(valid.body.final.value).toBe(3.5);
+      expect(
+        (await f.create(f.own.id, { titulo: 'Actual', orden: 3 })).status,
+      ).toBe(201);
+      expect(
+        await prisma.studentAcademicRecord.findUniqueOrThrow({
+          where: { id: historical[1].record.id },
+        }),
+      ).toEqual(historical[1].record);
+      expect(
+        await prisma.evaluationGrade.findUniqueOrThrow({
+          where: { id: historical[1].evaluation.id },
+        }),
+      ).toEqual(historical[1].evaluation);
+      expect(
+        await prisma.academicEvaluation.findUniqueOrThrow({
+          where: { id: historical[1].empty.id },
+        }),
+      ).toEqual(historical[1].empty);
+    });
+
     it('persiste el corte explícito de una evaluación sin inferir ni modificar cortes históricos', async () => {
       const f = await setup();
       const legacy = await f.create(f.own.id, {

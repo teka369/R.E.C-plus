@@ -158,6 +158,8 @@ import {
   lockAcademicStaff,
   lockAcademicGroupAccess,
   lockActiveAcademicOffering,
+  lockUniqueActiveAcademicPeriod,
+  uniqueActivePeriod,
 } from '../common/academic-offering-write';
 
 @Injectable()
@@ -559,10 +561,14 @@ export class PerformanceService extends TenantScopedService {
     db: Prisma.TransactionClient,
     school: number,
   ) {
-    const period = await db.academicPeriod.findFirst({
-      where: { estado: 'ACTIVE', institutionId: school },
-      select: { id: true },
-    });
+    const period = uniqueActivePeriod(
+      await db.academicPeriod.findMany({
+        where: { estado: 'ACTIVE', institutionId: school },
+        orderBy: { id: 'asc' },
+        take: 2,
+        select: { id: true },
+      }),
+    );
     if (!period)
       throw new NotFoundException(
         'No hay período académico activo. Contacta a Secretaría.',
@@ -1329,12 +1335,7 @@ export class PerformanceService extends TenantScopedService {
       take: 2,
       select: academicOverviewPeriodSelect,
     });
-    if (periods.length > 1) {
-      throw new ConflictException(
-        'Hay más de un período académico activo. Contacta a Secretaría.',
-      );
-    }
-    return periods[0] ?? null;
+    return uniqueActivePeriod(periods) ?? null;
   }
 
   /** A report must not pair a pre-commit final, new evaluation grades,
@@ -1993,25 +1994,27 @@ export class PerformanceService extends TenantScopedService {
           groupId,
           subjectId,
         );
+        const period = await lockUniqueActiveAcademicPeriod(
+          tx,
+          institutionId,
+          dto.expectedAcademicPeriodId,
+        );
         const studentGroup = await tx.studentGroup.findFirst({
-          where: { studentId, groupId, ...currentEnrollment(institutionId) },
-          select: { id: true, academicPeriodId: true },
+          where: {
+            studentId,
+            groupId,
+            ...currentEnrollment(institutionId),
+            academicPeriodId: period.id,
+          },
+          select: { id: true },
         });
         if (!studentGroup)
           throw new NotFoundException('El estudiante no pertenece a ese grupo');
-        if (
-          dto.expectedAcademicPeriodId != null &&
-          dto.expectedAcademicPeriodId !== studentGroup.academicPeriodId
-        )
-          throw new ConflictException(
-            'El período cambió. Actualiza la gestión académica antes de guardar.',
-          );
         const offering = await lockActiveAcademicOffering(
           tx,
-          institutionId,
+          period,
           groupId,
           subjectId,
-          studentGroup.academicPeriodId,
         );
         if (
           dto.expectedOfferingId != null &&
