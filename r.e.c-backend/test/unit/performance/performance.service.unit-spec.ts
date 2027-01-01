@@ -31,7 +31,7 @@ describe('PerformanceService (unit)', () => {
       findUnique: jest.fn(),
       upsert: jest.fn(),
     },
-    academicPeriod: { findFirst: jest.fn() },
+    academicPeriod: { findFirst: jest.fn(), findMany: jest.fn() },
     institutionGradingPolicy: { findUnique: jest.fn() },
     studentAcademicRecord: {
       findMany: jest.fn(),
@@ -93,6 +93,7 @@ describe('PerformanceService (unit)', () => {
     prisma.institutionGradingPolicy.findUnique
       .mockReset()
       .mockResolvedValue(null);
+    prisma.academicPeriod.findMany.mockReset().mockResolvedValue([]);
     service = new PerformanceService(prisma as never);
   });
 
@@ -1032,6 +1033,7 @@ describe('PerformanceService (unit)', () => {
         id: 100,
         studentId: 20,
         groupId: 10,
+        academicPeriodId: 5,
         group: { id: 10, nombre: '1A', grade: { id: 1, nombre: 'Primero' } },
       });
       prisma.studentAcademicRecord.findMany.mockResolvedValue([
@@ -1071,6 +1073,7 @@ describe('PerformanceService (unit)', () => {
         id: 100,
         studentId: 20,
         groupId: 10,
+        academicPeriodId: 5,
         group: { id: 10, nombre: '1A', grade: { id: 1, nombre: 'Primero' } },
       });
       prisma.studentAcademicRecord.findMany.mockResolvedValue([
@@ -1090,22 +1093,23 @@ describe('PerformanceService (unit)', () => {
           subject: { id: 1, nombre: 'Matemáticas' },
         },
       ]);
-      prisma.academicPeriod.findFirst.mockResolvedValue({
-        id: 5,
-        nombre: '2026',
-        codigo: '2026-T1',
-        tipo: 'TERM',
-        estado: 'ACTIVE',
-        fechaInicio: new Date(),
-        fechaFin: new Date(),
-        fechaCierre: null,
-      });
+      prisma.academicPeriod.findMany.mockResolvedValue([
+        {
+          id: 5,
+          nombre: '2026',
+          codigo: '2026-T1',
+          tipo: 'TERM',
+          estado: 'ACTIVE',
+          fechaInicio: new Date(),
+          fechaFin: new Date(),
+          fechaCierre: null,
+        },
+      ]);
       (prisma as any).institutionGradingPolicy = {
         findUnique: jest
           .fn()
           .mockResolvedValue({ gradeScaleMax: 5, passingThreshold: 3.0 }),
       };
-      prisma.academicOffering.findMany.mockResolvedValue([{ id: 200 }]);
       prisma.evaluationGrade.findMany.mockResolvedValue([
         {
           id: 400,
@@ -1130,6 +1134,11 @@ describe('PerformanceService (unit)', () => {
       expect(result.academicPeriod?.id).toBe(5);
       expect(result.termSlotsAvailable).toEqual([1]);
       expect(result.simulatorInputs.termSlotsAvailable).toEqual([1]);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      });
+      expect(prisma.academicOffering.findMany).not.toHaveBeenCalled();
       expect(result.simulatorInputs.gradeScaleMax).toBe(5);
       expect(result.simulatorInputs.passingThreshold).toBe(3.0);
       expect(result.records[0].evaluaciones).toHaveLength(1);
@@ -1146,6 +1155,7 @@ describe('PerformanceService (unit)', () => {
           id: 100,
           studentId: 20,
           groupId: 10,
+          academicPeriodId: 5,
           group: { id: 10, nombre: '1A', grade: { id: 1, nombre: 'Primero' } },
         });
         prisma.studentAcademicRecord.findMany.mockResolvedValue([
@@ -1159,11 +1169,12 @@ describe('PerformanceService (unit)', () => {
             inasistenciasInjustificadas: 0,
           },
         ]);
-        prisma.academicPeriod.findFirst.mockResolvedValue({
-          id: 5,
-          estado: 'ACTIVE',
-        });
-        prisma.academicOffering.findMany.mockResolvedValue([{ id: 200 }]);
+        prisma.academicPeriod.findMany.mockResolvedValue([
+          {
+            id: 5,
+            estado: 'ACTIVE',
+          },
+        ]);
         (prisma as any).institutionGradingPolicy = { findUnique: jest.fn() };
         (prisma as any).institutionGradingPolicy.findUnique.mockResolvedValue({
           gradingMode,
@@ -1259,6 +1270,7 @@ describe('PerformanceService (unit)', () => {
 
   describe('getGroupAcademicOverview', () => {
     it('retorna overview del grupo con estudiantes', async () => {
+      prisma.academicPeriod.findMany.mockResolvedValue([{ id: 5 }]);
       // ensureCanManageGroupAcademic — SECRETARIA
       prisma.group.findFirst.mockResolvedValue({ id: 10 });
       prisma.group.findUnique.mockResolvedValue({
@@ -1319,16 +1331,18 @@ describe('PerformanceService (unit)', () => {
       prisma.studentGroup.findMany.mockResolvedValue([]);
       prisma.studentAcademicRecord.findMany.mockResolvedValue([]);
       prisma.evaluationGrade.findMany.mockResolvedValue([]);
-      prisma.academicPeriod.findFirst.mockResolvedValue({
-        id: 5,
-        nombre: '2026',
-        codigo: '2026-T1',
-        tipo: 'TERM',
-        estado: 'ACTIVE',
-        fechaInicio: new Date(),
-        fechaFin: new Date(),
-        fechaCierre: null,
-      });
+      prisma.academicPeriod.findMany.mockResolvedValue([
+        {
+          id: 5,
+          nombre: '2026',
+          codigo: '2026-T1',
+          tipo: 'TERM',
+          estado: 'ACTIVE',
+          fechaInicio: new Date(),
+          fechaFin: new Date(),
+          fechaCierre: null,
+        },
+      ]);
 
       const result = await service.getGroupAcademicOverview(
         secretariaActor,
@@ -1338,6 +1352,83 @@ describe('PerformanceService (unit)', () => {
 
       expect(result.academicPeriod?.id).toBe(5);
       expect(result.termSlotsAvailable).toEqual([1, 2, 3, 4]);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+      });
+      expect(prisma.studentGroup.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ academicPeriodId: 5 }),
+        }),
+      );
+    });
+
+    it('rechaza dos períodos activos sin mezclar matrícula ni notas', async () => {
+      prisma.group.findFirst.mockResolvedValue({ id: 10 });
+      prisma.group.findUnique.mockResolvedValue({
+        id: 10,
+        nombre: '1A',
+        institutionId: 100,
+        grade: { id: 1, nombre: 'Primero' },
+        subjects: [],
+      });
+      prisma.academicPeriod.findMany.mockResolvedValue([{ id: 5 }, { id: 6 }]);
+      await expect(
+        service.getGroupAcademicOverview(secretariaActor, 10, 2),
+      ).rejects.toThrow(ConflictException);
+      expect(prisma.studentGroup.findMany).not.toHaveBeenCalled();
+      expect(prisma.studentAcademicRecord.findMany).not.toHaveBeenCalled();
+      prisma.user.findUnique.mockResolvedValue({ id: 20, institutionId: 100 });
+      await expect(
+        service.getStudentAcademic(estudianteActor, 20, 2),
+      ).rejects.toThrow(ConflictException);
+      expect(prisma.studentGroup.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('usa el cliente transaccional también para autorización, período y lecturas', async () => {
+      const tx = {
+        ...prisma,
+        group: {
+          ...prisma.group,
+          findFirst: jest.fn().mockResolvedValue({ id: 10 }),
+          findUnique: jest.fn().mockResolvedValue({
+            id: 10,
+            nombre: '1A',
+            institutionId: 100,
+            grade: { id: 1, nombre: 'Primero' },
+            subjects: [],
+          }),
+        },
+        academicPeriod: {
+          findMany: jest.fn().mockResolvedValue([{ id: 5, estado: 'ACTIVE' }]),
+          findFirst: jest.fn(),
+        },
+        studentGroup: {
+          ...prisma.studentGroup,
+          findMany: jest.fn().mockResolvedValue([]),
+        },
+        institutionGradingPolicy: {
+          findUnique: jest.fn().mockResolvedValue(null),
+        },
+      };
+      prisma.$transaction.mockImplementation((operation) => operation(tx));
+      const result = await service.getGroupAcademicOverview(
+        secretariaActor,
+        10,
+        2,
+      );
+      expect(result.academicPeriod?.id).toBe(5);
+      expect(tx.group.findFirst).toHaveBeenCalledTimes(1);
+      expect(tx.group.findUnique).toHaveBeenCalledTimes(1);
+      expect(tx.academicPeriod.findMany).toHaveBeenCalledTimes(1);
+      expect(tx.studentGroup.findMany).toHaveBeenCalledTimes(1);
+      expect(tx.institutionGradingPolicy.findUnique).toHaveBeenCalledTimes(1);
+      expect(prisma.group.findFirst).not.toHaveBeenCalled();
+      expect(prisma.group.findUnique).not.toHaveBeenCalled();
+      expect(prisma.academicPeriod.findMany).not.toHaveBeenCalled();
+      expect(prisma.studentGroup.findMany).not.toHaveBeenCalled();
+      expect(prisma.institutionGradingPolicy.findUnique).not.toHaveBeenCalled();
+      expect(prisma.studentAcademicRecord.findMany).not.toHaveBeenCalled();
     });
 
     it('lanza NotFoundException si el grupo no existe', async () => {
