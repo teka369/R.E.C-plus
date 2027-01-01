@@ -1,63 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160" fill="none">
   <defs>
-    <linearGradient id="fruit" x1="42" y1="57" x2="118" y2="139" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#f66e5e"/>
-      <stop offset=".32" stop-color="#e74a3e"/>
-      <stop offset=".71" stop-color="#be292c"/>
-      <stop offset="1" stop-color="#7d1725"/>
-    </linearGradient>
-    <radialGradient id="light" cx="0" cy="0" r="1" gradientTransform="matrix(47 40 -22 26 46 62)" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#ffd8bf" stop-opacity=".46"/>
-      <stop offset="1" stop-color="#ffb29a" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="shade" x1="106" y1="87" x2="134" y2="113" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#751e29" stop-opacity="0"/>
-      <stop offset="1" stop-color="#751e29" stop-opacity=".45"/>
-    </linearGradient>
-    <linearGradient id="leaf" x1="76" y1="43" x2="112" y2="9" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#13533c"/>
-      <stop offset=".53" stop-color="#288455"/>
-      <stop offset="1" stop-color="#75c578"/>
-    </linearGradient>
-    <linearGradient id="small-leaf" x1="54" y1="22" x2="75" y2="45" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#8bc785"/>
-      <stop offset=".46" stop-color="#41995d"/>
-      <stop offset="1" stop-color="#19523c"/>
-    </linearGradient>
-    <linearGradient id="ring-back" x1="10" y1="99" x2="151" y2="66" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#9f745b"/>
-      <stop offset=".3" stop-color="#684132"/>
-      <stop offset=".62" stop-color="#442b29"/>
-      <stop offset="1" stop-color="#bc8f6c"/>
-    </linearGradient>
-    <linearGradient id="ring-front" x1="11" y1="92" x2="150" y2="108" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#5f3b2e"/>
-      <stop offset=".23" stop-color="#a27152"/>
-      <stop offset=".48" stop-color="#d0a07c"/>
-      <stop offset=".74" stop-color="#795040"/>
-      <stop offset="1" stop-color="#4a3029"/>
-    </linearGradient>
+    <mask id="book-spine" x="0" y="0" width="160" height="160" maskUnits="userSpaceOnUse">
+      <rect width="160" height="160" fill="#fff"/>
+      <rect x="77" y="42" width="6" height="100" fill="#000"/>
+    </mask>
+    <!-- Clear space around the near orbit is a true knockout, not white ink. -->
+    <mask id="orbit-clearance" x="0" y="0" width="160" height="160" maskUnits="userSpaceOnUse">
+      <rect width="160" height="160" fill="#fff"/>
+      <path transform="rotate(-17 80 93)" d="M5 93c0 15 33.6 29 75 29s75-14 75-29c-9 11-39 18-75 18S14 104 5 93Z" fill="#000" stroke="#000" stroke-width="5" stroke-linejoin="round"/>
+    </mask>
   </defs>
-  <!-- The far face of the orbit. Its aperture remains transparent. -->
-  <g transform="rotate(-12 80 94)">
-    <path d="M7 94c0-17 32.7-29 73-29s73 12 73 29h-9c-9-10-34-17-64-17-32 0-56 7-64 17Z" fill="url(#ring-back)"/>
-    <path d="M8.5 91.5C15 76 44 66 80 66s65 10 71.5 25.5" stroke="#c6a27f" stroke-opacity=".8" stroke-width="1.4"/>
+  <!-- Orbit behind the symbol. -->
+  <g mask="url(#book-spine)"><path transform="rotate(-17 80 93)" d="M5 93c0-16 33.6-29 75-29s75 13 75 29h-10c-8-10-34-18-65-18s-57 8-65 18Z" fill="#906346"/></g>
+  <!-- The two lobes also read as the facing pages of an open book. -->
+  <g mask="url(#orbit-clearance)">
+    <path d="M77 47C62 35 45 35 33 46 16 61 19 87 28 107c8 18 20 34 34 34 5 0 10-2.5 15-6V47Z" fill="#D34C41"/>
+    <path d="M83 47c15-12 32-12 44-1 17 15 14 41 5 61-8 18-20 34-34 34-5 0-10-2.5-15-6V47Z" fill="#B92F35"/>
   </g>
-  <!-- Two sculpted leaves, with their inner facets meeting above the fruit. -->
-  <path d="M78 46C79 24 93 10 119 9c-2 23-14 38-41 37Z" fill="url(#leaf)"/>
-  <path d="M78 46c7-12 21-23 41-37-13 17-27 33-41 37Z" fill="#134b39" fill-opacity=".62"/>
-  <path d="M75 45C61 47 49 38 46 23c17-1 27 7 29 22Z" fill="url(#small-leaf)"/>
-  <path d="M46 23c15 8 22 14 29 22-12-1-22-9-29-22Z" fill="#1b6947" fill-opacity=".58"/>
-  <path d="M76.5 55c-.5-7 1-12 4-19" stroke="#694234" stroke-width="4" stroke-linecap="round"/>
-  <!-- Sculptural apple, with the original silhouette, without cartoon outlines. -->
-  <path id="apple" d="M79 57C62 44 41 48 32 66c-10 20-.5 51 17.5 69 10 10 19 10 30 5 10.6 4 21 5.6 31-6 16-18 27.5-47 18-67.5C120 47 97 44 79 57Z" fill="url(#fruit)"/>
-  <path d="M79 57C62 44 41 48 32 66c-10 20-.5 51 17.5 69 10 10 19 10 30 5 10.6 4 21 5.6 31-6 16-18 27.5-47 18-67.5C120 47 97 44 79 57Z" fill="url(#light)"/>
-  <path d="M113 58c12 19 7 46-9 65-7.5 8.7-16 12.5-24.5 17 10.6 4 21 5.6 31-6 16-18 27.5-47 18-67.5-3-5.5-9-8-15.5-8.5Z" fill="url(#shade)"/>
-  <path d="M46 62c8-7 18-8 29-3" stroke="#ffc5af" stroke-opacity=".4" stroke-width="1.1" stroke-linecap="round"/>
-  <!-- Near face: tapered, continuous orbital ribbon, not a line drawn on the fruit. -->
-  <g transform="rotate(-12 80 94)">
-    <path d="M7 94c0 14.5 32.7 27 73 27s73-12.5 73-27c-5 11-36 19-73 19S12 105 7 94Z" fill="#4a3029"/>
-    <path d="M7 94c0 12 32.7 22 73 22s73-10 73-22h-9c-12 8-36 13-64 13s-52-5-64-13Z" fill="url(#ring-front)"/>
-    <path d="M9.5 96c13 10.2 38.7 15.7 70.5 15.7s57.5-5.5 70.5-15.7" stroke="#e1b78f" stroke-opacity=".8" stroke-width="1.2" stroke-linecap="round"/>
-  </g>
+  <!-- Leaf pair is separated by the same optical book-spine gap. -->
+  <path d="M77 36C61 36 51 26 47 13c16 0 28 8 30 23Z" fill="#3C8256"/>
+  <path d="M83 36c1-17 13-28 34-29-4 18-16 29-34 29Z" fill="#3C8256"/>
+  <!-- Single flat, confident orbital ribbon; no shine, shading or outlines. -->
+  <path transform="rotate(-17 80 93)" d="M5 93c0 15 33.6 29 75 29s75-14 75-29c-9 11-39 18-75 18S14 104 5 93Z" fill="#906346"/>
 </svg>

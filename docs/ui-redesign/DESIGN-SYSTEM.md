@@ -2,7 +2,7 @@
 
 ## Logo
 
-La identidad R.E.C Education conserva la manzana roja, las dos hojas verdes y la órbita tierra del logo original. La versión del ciclo 54 se revisó por feedback del propietario: silueta más refinada y dimensional, gradientes contenidos, hojas facetadas y banda orbital de bronce/tierra, sin contorno de dibujo. La firma completa vuelve a incluir **R·E·C / EDUCATION**; no sustituirla por sólo R.E.C.
+La identidad R.E.C Education conserva la manzana roja, las dos hojas verdes y la órbita tierra del logo original. La dirección editorial del ciclo 54 se revisó tras dos rondas de feedback del propietario: manzana/libro abierto de dos páginas simétricas con rojo y carmín, par de hojas verdes y órbita tierra que atraviesa las páginas como trayectoria de avance. Usar colores sólidos, espacios negativos reales, geometría deliberada y sin degradados, sombras, reflejos ni efecto plástico. La firma completa vuelve a incluir **R·E·C / EDUCATION**; no sustituirla por sólo R.E.C.
 
 - Maestro vectorial del símbolo: `r.e.c-frontend/public/brand/rec-mark.svg`. No aplicar inversión, hue-rotate ni filtros de tema. Favicon y apple touch se derivan de este mismo símbolo.
 - `components/brand/RecMark.tsx` + `RecWordmark.tsx`: firma de texto real con proporción y espaciado coherentes. En la portada el nombre queda debajo de la manzana; en navbar, drawer y footer, composición horizontal y nombre en dos líneas. Usar los tokens `--rec-title` y `--rec-footer-fg` para contraste. El texto accesible es R.E.C Education; la imagen es decorativa junto al nombre o enlace Inicio.
