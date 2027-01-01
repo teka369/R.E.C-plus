@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { dismissWelcomeIfPresent } from './fixtures/dismiss-welcome';
 import { displayName, loadE2eFixture } from './fixtures/load-fixture';
 import { testUser } from './fixtures/users';
@@ -32,13 +32,28 @@ test.describe('Ingreso de notas (PROFESOR)', () => {
     await page.getByRole('button', { name: 'Nueva evaluación' }).click();
     await page.getByPlaceholder('Título de la evaluación').fill('Quiz E2E');
     await page.getByPlaceholder('Nota').fill('4.2');
+    // The server accepts the write. Losing the following GET must not
+    // create a second evaluation when the teacher retries.
+    let writes = 0;
+    page.on('request', req => {
+      if (req.method() === 'POST' && req.url().endsWith('/academic')) writes++;
+    });
+    await page.route('**/api/rec/performance/groups/*/students-academic?*',
+      route => route.fulfill({ status: 502, json: { message: 'Fallo de lectura' } }),
+      { times: 1 });
     const save = page.waitForRequest(req => req.method()==='POST' && req.url().includes('/performance/groups/') && req.url().endsWith('/academic'));
     await page.getByRole('button', { name: 'Guardar cambios' }).click();
     expect((await save).postDataJSON().expectedAcademicPeriodId).toBeGreaterThan(0);
+    await expect(page.getByText('Cambios guardados. No se pudo actualizar la vista.')).toBeVisible();
+    await expect(page.getByPlaceholder('Nota')).toHaveValue('4.2');
+    await expect(page.getByRole('button', { name: 'Guardar cambios' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Reintentar actualización' }).click();
     await expect(
       page.getByText('Gestión académica actualizada correctamente'),
     ).toBeVisible();
 
+    expect(writes).toBe(1);
+    await expect(page.getByRole('button', { name: 'Guardar cambios' })).toBeDisabled();
     await page.reload();
     await expect(page.getByLabel('Grupo activo')).toContainText(
       fixture.teacherGroupLabel,
@@ -282,15 +297,62 @@ test('P0: competencias guarda solo la celda modificada y conserva borradores de 
     await refreshed;
     await expect(first).toBeEnabled();
     await expect(second).toHaveValue('3.6');
+    await page.route('**/api/rec/performance/groups/*/students-academic?*',
+      route => route.fulfill({ status: 502, json: { message: 'Lectura interrumpida' } }),
+      { times: 1 });
     const secondResponse=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().includes(`/students/${secondId}/subjects/`));
     await page.getByText('Resumen por categoría (grupo)').click();
     const saved=await secondResponse;
     expect(saved.status()).toBe(201);
     expect(saved.request().postDataJSON().evaluations).toEqual([{evaluationId:created[1].id,title:created[1].title,updateMetadata:false,grade:3.6}]);
     await expect(second).toBeEnabled();
+    const retry = page.getByRole('button', { name: 'Reintentar actualización' });
+    await expect(retry).toBeVisible();
+    let repeated = 0;
+    page.on('request', req => {
+      if (req.method() === 'POST' && req.url().endsWith('/academic')) repeated++;
+    });
+    await retry.click();
+    await expect(retry).toBeHidden();
+    await expect(second).toHaveValue('3.6');
+    expect(repeated).toBe(0);
+
+    // The server commits, but the browser loses the POST response. A second
+    // blur cannot resend the row; verification reads the values first.
+    await page.route('**/api/rec/performance/groups/**/academic', async route => {
+      const result = await route.fetch();
+      expect(result.status()).toBe(201);
+      await route.abort('failed');
+    }, { times: 1 });
+    await first.fill('4.5');
+    await page.getByText('Resumen por categoría (grupo)').click();
+    const check = page.getByRole('button', { name: 'Comprobar notas', exact: true });
+    await expect(check).toBeVisible();
+    await expect(first).toBeDisabled();
+    expect(repeated).toBe(1);
+    await check.click();
+    await expect(page.getByText('Los valores consultados coinciden con tu borrador.')).toBeVisible();
+    await page.getByRole('button', { name: 'Usar valores del servidor' }).click();
+    await expect(first).toHaveValue('4.5');
+    await expect(first).toBeEnabled();
+    expect(repeated).toBe(1);
+
+    // A write that never reaches the server must also be checked rather than
+    // replayed on blur. The user can inspect the discrepancy and discard.
+    await page.route('**/api/rec/performance/groups/**/academic', route => route.abort('failed'), { times: 1 });
+    await first.fill('4.7');
+    await page.getByText('Resumen por categoría (grupo)').click();
+    await expect(check).toBeVisible();
+    await check.click();
+    await expect(page.getByText('Los valores del servidor son distintos. Revisa antes de decidir.')).toBeVisible();
+    await expect(page.getByText('Competencia QA A: borrador 4.7 · servidor 4.5')).toBeVisible();
+    await expect(first).toBeDisabled();
+    await page.getByRole('button', { name: 'Usar valores del servidor' }).click();
+    await expect(first).toHaveValue('4.5');
+    expect(repeated).toBe(2);
     await page.reload();
     await page.getByRole('button',{name:displayName(fixture.users.nota)}).click();
-    await expect(first).toHaveValue('4.2');
+    await expect(first).toHaveValue('4.5');
     await expect(second).toHaveValue('3.6');
   }finally{
     releaseFirst();
@@ -333,4 +395,121 @@ test('Promedio docente ponderado, peso borrado y corte vacío sin arrastrar la d
   await page.getByLabel('Peso de Prueba B').clear();
   await expect(card).toHaveAccessibleDescription(/2\.00 · En riesgo/);
   await expect(page.getByText(/Notas sin peso positivo que no cuentan/)).toBeVisible();
+});
+
+async function syntheticAssignments(page: Page) {
+  const math = { id: 11, nombre: 'Álgebra' };
+  const art = { id: 12, nombre: 'Artes' };
+  const a = { id: 91, nombre: '8A' };
+  const b = { id: 92, nombre: '8B' };
+  const selected = { id: 93, nombre: '8C' };
+  const requests: string[] = [];
+  const records: object[] = [];
+  await page.route('**/api/rec/academic/teachers/*/assignments', route => route.fulfill({
+    json: [
+      { id: 1, group: a, subject: math },
+      { id: 2, group: b, subject: math },
+      { id: 3, group: b, subject: art },
+      { id: 4, group: selected, subject: math, curriculumActive: false },
+    ],
+  }));
+  await page.route('**/api/rec/performance/groups/*/students-academic?*', route => {
+    const path = new URL(route.request().url()).pathname;
+    requests.push(path);
+    return route.fulfill({ json: {
+      group: path.includes('/92/') ? b : a,
+      subjects: [math, art],
+      students: [
+        { student: { id: 41, nombres: 'Ana', apellidos: 'Mora' }, records },
+        { student: { id: 42, nombres: 'Leo', apellidos: 'Ríos' }, records: [] },
+      ],
+      gradingMode: 'SIMPLE',
+      academicPeriod: { id: 8, estado: 'ACTIVE', nombre: 'Período de prueba' },
+    } });
+  });
+  return { requests, records };
+}
+
+test('Notas abre la asignación elegida, conserva borradores y rechaza enlaces ajenos o incompletos', async ({ page }) => {
+  test.setTimeout(75_000);
+  const { requests } = await syntheticAssignments(page);
+  await page.goto('/docente');
+  await dismissWelcomeIfPresent(page);
+  const link = page.getByRole('link', { name: 'Notas de Artes · 8B', exact: true });
+  await expect(link).toBeVisible({ timeout: 20_000 });
+  await link.click();
+  const group = page.getByRole('combobox', { name: 'Grupo activo' });
+  await expect(group).toHaveValue('92', { timeout: 20_000 });
+  const art = page.getByRole('button', { name: 'Artes', exact: true });
+  await expect(art).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Álgebra', exact: true })).toHaveAttribute('aria-expanded', 'false');
+  expect(requests.every(path => path.includes('/92/'))).toBe(true);
+  await page.getByRole('button', { name: 'Nueva evaluación' }).click();
+  const grade = page.getByPlaceholder('Nota', { exact: true });
+  await grade.fill('0');
+  await page.getByRole('button', { name: /Ríos, Leo/ }).click();
+  await expect(grade).toHaveCount(0);
+  await page.getByRole('button', { name: /Mora, Ana/ }).click();
+  await expect(grade).toHaveValue('0');
+  await group.selectOption('91');
+  await expect(art).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Álgebra', exact: true })).toBeVisible();
+  await group.selectOption('92');
+  await art.click();
+  await expect(grade).toHaveValue('0');
+
+  for (const query of ['groupId=91&subjectId=12', 'groupId=93&subjectId=11',
+    'groupId=92&groupId=91&subjectId=11', 'subjectId=12']) {
+    const count = requests.length;
+    await page.goto('/docente/gestion-academica?' + query);
+    await expect(page.getByText(/El enlace no corresponde/)).toBeVisible();
+    await expect(group).toHaveValue('');
+    await expect(art).toHaveCount(0);
+    expect(requests).toHaveLength(count);
+  }
+  await group.selectOption('91');
+  await expect(page.getByRole('button', { name: 'Álgebra', exact: true })).toBeVisible();
+});
+
+test('Una respuesta perdida se comprueba solo con lectura y no reenvía el borrador', async ({ page }) => {
+  test.setTimeout(60_000);
+  const { records } = await syntheticAssignments(page);
+  let writes = 0;
+  await page.route('**/api/rec/performance/groups/*/students/*/subjects/*/academic', route => {
+    writes++;
+    return route.abort('failed');
+  });
+  await page.goto('/docente/gestion-academica?groupId=92&subjectId=12');
+  await dismissWelcomeIfPresent(page);
+  await page.getByRole('button', { name: 'Nueva evaluación' }).click();
+  const grade = page.getByPlaceholder('Nota', { exact: true });
+  await grade.fill('3.7');
+  const save = page.getByRole('button', { name: 'Guardar cambios' });
+  // Two submit events in one task, before disabled controls have painted.
+  await save.evaluate(node => {
+    const form = node.closest('form')!;
+    form.requestSubmit();
+    form.requestSubmit();
+  });
+  const verify = page.getByRole('button', { name: 'Comprobar guardado' });
+  await expect(verify).toBeVisible();
+  await expect(save).toBeDisabled();
+  await verify.click();
+  await expect(page.getByText(/El registro consultado no muestra cambios/)).toBeVisible();
+  await expect(grade).toHaveValue('3.7');
+  expect(writes).toBe(1);
+
+  await save.click();
+  await expect(verify).toBeVisible();
+  records.push({
+    id: 'synthetic', subjectId: 12, updatedAt: '2027-01-01T12:00:00.000Z',
+    evaluaciones: [{ evaluationId: 1, titulo: 'Taller', nota: 4, termSlot: 1 }],
+  });
+  await verify.click();
+  await expect(page.getByText(/El registro cambió en el servidor/)).toBeVisible();
+  await expect(grade).toHaveValue('3.7');
+  await expect(save).toBeDisabled();
+  await page.getByRole('button', { name: 'Descartar borrador y usar datos del servidor' }).click();
+  await expect(grade).toHaveValue('4');
+  expect(writes).toBe(2);
 });

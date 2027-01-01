@@ -162,7 +162,8 @@ export default function DocentePanel() {
                   </div>
                   <div className="flex gap-3 text-sm font-semibold">
                     <Link
-                      href="/docente/gestion-academica"
+                      href={`/docente/gestion-academica?groupId=${a.group.id}&subjectId=${a.subject.id}`}
+                      aria-label={`Notas de ${a.subject.nombre} · ${a.group.nombre}`}
                       prefetch={false}
                       className="text-rec-primary"
                     >

@@ -3,9 +3,10 @@
 import React, { useMemo, useRef, useState } from "react";
 import { FiCheck, FiLoader, FiPlus, FiXCircle } from "react-icons/fi";
 import { getErrorMessage } from "@/lib/errors";
+import { academicWriteRejected } from "@/hooks/useAcademicSave";
 import { academicApi } from "@/lib/academicApi";
 import { performanceApi, type UpsertStudentAcademicInput } from "@/lib/performanceApi";
-import type { StudentAcademicRecord } from "@/lib/performanceApi";
+import type { GroupAcademicOverview, StudentAcademicRecord } from "@/lib/performanceApi";
 import {
   COMPETENCY_LABELS,
   COMPETENCY_ORDER,
@@ -61,8 +62,11 @@ export interface CompetencyGradeViewProps {
   }>;
   /** Deshabilita edición (sin asignación o período cerrado). */
   disabled?: boolean;
-  onSaved?: (refreshTemplates?:boolean) => void | Promise<void>;
+  onSaved?: (refreshTemplates?:boolean) => Promise<GroupAcademicOverview | undefined>;
 }
+
+type UncertainCell = { evaluationId: number; key: string; title: string; raw: string };
+type UncertainRow = { cells: UncertainCell[]; server?: (number | null)[] };
 
 export default function CompetencyGradeView({
   offeringId,
@@ -80,6 +84,8 @@ export default function CompetencyGradeView({
   const [activeCat, setActiveCat] = useState<string>(COMPETENCY_ORDER[0]);
   const [draftTitle, setDraftTitle] = useState("");
   const [adding, setAdding] = useState(false);
+  const [refreshNeeded, setRefreshNeeded] = useState<"grades" | "templates" | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const [evaluationError,setEvaluationError] = useState<string|null>(null);
   const [localEvaluations,setLocalEvaluations]=useState<typeof existingEvaluations>([]);
   const evals=useMemo(()=>[...existingEvaluations,...localEvaluations.filter(ev=>!existingEvaluations.some(server=>server.id===ev.id))],[existingEvaluations,localEvaluations]);
@@ -87,6 +93,15 @@ export default function CompetencyGradeView({
   const draftRef=useRef<Record<string,string>>({});
   const dirtyRef=useRef(new Set<string>());
   const savingRows=useRef(new Set<number>());
+  const uncertainRef = useRef<Record<number, UncertainRow>>({});
+  const [uncertainRows, setUncertainRows] = useState<Record<number, UncertainRow>>({});
+  function setUncertain(studentId: number, value: UncertainRow | null) {
+    const next = { ...uncertainRef.current };
+    if (value) next[studentId] = value;
+    else delete next[studentId];
+    uncertainRef.current = next;
+    setUncertainRows(next);
+  }
   const [rowStatus, setRowStatus] = useState<
     Record<number, "idle" | "saving" | "ok" | "error">
   >({});
@@ -132,7 +147,7 @@ export default function CompetencyGradeView({
   };
 
   const saveStudentRow = async (studentId: number) => {
-    if (disabled || savingRows.current.has(studentId)) return;
+    if (disabled || retrying || savingRows.current.has(studentId) || uncertainRef.current[studentId]) return;
     const prefix=`${studentId}:`;
     const cells=evals.flatMap(ev=>{
       const key=prefix+ev.id;
@@ -156,7 +171,13 @@ export default function CompetencyGradeView({
     try {
       await performanceApi.upsertStudentAcademic(groupId,studentId,subjectId,payload);
     } catch(cause) {
-      setEvaluationError(getErrorMessage(cause,"No se pudieron guardar las notas. Revisa los datos y vuelve a intentar."));
+      if (academicWriteRejected(cause)) {
+        setEvaluationError(getErrorMessage(cause,"No se pudieron guardar las notas. Revisa los datos y vuelve a intentar."));
+      } else {
+        setUncertain(studentId, { cells: cells.map(({ ev, key, raw }) => ({
+          evaluationId: ev.id, key, title: ev.titulo, raw,
+        })) });
+      }
       setRowStatus(s=>({...s,[studentId]:"error"}));
       savingRows.current.delete(studentId);
       return;
@@ -174,13 +195,72 @@ export default function CompetencyGradeView({
         setDrafts(next);
       }
     }catch{
-      setEvaluationError("Las notas se guardaron, pero no pudimos actualizar la vista. Recarga el grupo para ver los datos confirmados.");
+      setRefreshNeeded(current => current ?? "grades");
     }finally{
       savingRows.current.delete(studentId);
       setRowStatus(s=>({...s,[studentId]:"ok"}));
       setTimeout(()=>setRowStatus(s=>s[studentId]==="ok"?{...s,[studentId]:"idle"}:s),2000);
     }
   };
+
+  function discardUncertain(studentId: number) {
+    const row = uncertainRef.current[studentId];
+    if (!row?.server || savingRows.current.has(studentId)) return;
+    const next = { ...draftRef.current };
+    for (const cell of row.cells) {
+      if (next[cell.key] === cell.raw) {
+        delete next[cell.key];
+        dirtyRef.current.delete(cell.key);
+      }
+    }
+    draftRef.current = next;
+    setDrafts(next);
+    setUncertain(studentId, null);
+    setRowStatus(status => ({ ...status, [studentId]: "idle" }));
+  }
+
+  async function verifyUncertain(studentId: number) {
+    const row = uncertainRef.current[studentId];
+    if (!row || !onSaved || savingRows.current.has(studentId) || retrying) return;
+    savingRows.current.add(studentId);
+    setEvaluationError(null);
+    setRowStatus(status => ({ ...status, [studentId]: "saving" }));
+    try {
+      const data = await onSaved(false);
+      const student = data?.students.find(entry => entry.student.id === studentId);
+      if (!data || data.group.id !== groupId || !student || !data.subjects.some(subject => subject.id === subjectId)) {
+        throw new Error("Cambió el grupo o la asignación");
+      }
+      const record = student.records.find(entry => entry.subjectId === subjectId);
+      const server = row.cells.map(cell => gradeFromEval(record?.evaluaciones?.find(
+        ev => evaluationIdFromEval(ev) === cell.evaluationId,
+      )) ?? null);
+      setUncertain(studentId, { ...row, server });
+    } catch {
+      setEvaluationError("No se pudo comprobar el registro. Conservamos las notas sin reenviarlas.");
+    } finally {
+      savingRows.current.delete(studentId);
+      setRowStatus(status => ({ ...status, [studentId]: "error" }));
+    }
+  }
+
+  async function retryRefresh() {
+    if (!onSaved || !refreshNeeded || retrying || adding || savingRows.current.size) return;
+    setRetrying(true);
+    try {
+      await onSaved(refreshNeeded === "templates");
+      // Keep unsent cells even if a different student was updated.
+      const next = Object.fromEntries(Object.entries(draftRef.current)
+        .filter(([key]) => dirtyRef.current.has(key)));
+      draftRef.current = next;
+      setDrafts(next);
+      setRefreshNeeded(null);
+    } catch {
+      // The original writes were confirmed. Leave just the read available.
+    } finally {
+      setRetrying(false);
+    }
+  }
 
   const studentCategoryAverages = useMemo(() => {
     const out: Record<number, Record<string, number | null>> = {};
@@ -263,7 +343,7 @@ export default function CompetencyGradeView({
           setLocalEvaluations(prev=>prev.filter(ev=>ev.id!==created.id));
         }
       }catch{
-        setEvaluationError("La evaluación se creó, pero no pudimos actualizar la vista. Recarga el grupo.");
+        setRefreshNeeded("templates");
       }
     } catch(cause) {
       setEvaluationError(getErrorMessage(cause,"No se pudo crear la evaluación."));
@@ -354,7 +434,7 @@ export default function CompetencyGradeView({
             </label>
             <button
               type="button"
-              disabled={disabled || adding || !draftTitle.trim()}
+              disabled={disabled || retrying || adding || !draftTitle.trim()}
               onClick={() => void addEvaluation(activeCat)}
               className="inline-flex items-center gap-1 rounded-lg bg-[color:var(--rec-primary)] px-3 py-2 text-sm font-medium text-rec-text-on-media disabled:opacity-50"
             >
@@ -365,6 +445,43 @@ export default function CompetencyGradeView({
         </div>
       </div>
 
+      {Object.entries(uncertainRows).map(([id, row]) => {
+        const studentId = Number(id);
+        const name = students.find(student => student.id === studentId)?.name ?? "Estudiante";
+        const matches = row.server?.every((value, index) => value === parseGrade(row.cells[index].raw));
+        return (
+          <div key={id} role="alert" className="rounded-xl border border-rec-warning-border bg-rec-warning-bg p-4 text-sm text-rec-warning-text space-y-2">
+            <p className="font-semibold">No se recibió confirmación de las notas de {name}.</p>
+            {row.server ? (
+              <>
+                <p>{matches ? "Los valores consultados coinciden con tu borrador." : "Los valores del servidor son distintos. Revisa antes de decidir."}</p>
+                {row.cells.map((cell, index) => (
+                  <p key={cell.key}>{cell.title}: borrador {cell.raw || "sin nota"} · servidor {row.server?.[index] ?? "sin nota"}</p>
+                ))}
+                <button type="button" className="min-h-11 underline font-semibold" onClick={() => discardUncertain(studentId)}>Usar valores del servidor</button>
+                {!matches && (
+                  <button type="button" className="min-h-11 underline font-semibold ml-3" disabled={disabled || retrying} onClick={() => {
+                    setUncertain(studentId, null);
+                    void saveStudentRow(studentId);
+                  }}>Reenviar notas revisadas</button>
+                )}
+              </>
+            ) : (
+              <button type="button" className="min-h-11 underline font-semibold" disabled={rowStatus[studentId] === "saving" || retrying} onClick={() => void verifyUncertain(studentId)}>Comprobar notas</button>
+            )}
+          </div>
+        );
+      })}
+      {refreshNeeded && (
+        <div role="alert" className="rounded-xl border border-rec-warning-border bg-rec-warning-bg px-4 py-3 text-sm text-rec-warning-text">
+          <p>Cambios guardados. No se pudo actualizar la vista.</p>
+          <button type="button" className="min-h-11 font-semibold underline"
+            disabled={retrying || adding || Object.values(rowStatus).includes("saving")}
+            onClick={() => void retryRefresh()}>
+            {retrying ? "Consultando…" : "Reintentar actualización"}
+          </button>
+        </div>
+      )}
       {evaluationError && <p role="alert" className="text-sm text-rec-danger-text">{evaluationError}</p>}
       {/* SECCIÓN C */}
       <div>
@@ -503,7 +620,7 @@ export default function CompetencyGradeView({
                               value={getCell(s.id, ev.id)}
                               onChange={(e) => setCell(s.id, ev.id, e.target.value)}
                               onBlur={() => void saveStudentRow(s.id)}
-                              disabled={disabled || rowStatus[s.id]==="saving"}
+                              disabled={disabled || retrying || !!uncertainRows[s.id] || rowStatus[s.id]==="saving"}
                               aria-label={`Nota de ${s.name} · ${ev.titulo}`}
                               className="w-16 rounded border border-rec-border-default bg-rec-bg-elevated px-1 py-1 text-center text-sm text-rec-text-primary disabled:opacity-60"
                             />
