@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { academicApi, type TeacherAssignment } from "@/lib/academicApi";
-import { performanceApi, type GradePerformance, type GradeRankingRow } from "@/lib/performanceApi";
+import { useLeagueReport } from "@/hooks/useLeagueReport";
 import {
   FiAward,
   FiBarChart2,
@@ -20,18 +20,42 @@ function valueOrNA(value: number | string | null | undefined, suffix = "") {
 
 export default function LigasDocentePage() {
   const { user } = useAuth();
-  const [assignments, setAssignments] = useState<TeacherAssignment[]>([]);
-  const [selectedGroupId, setSelectedGroupId] = useState<string>("");
-  const [stats, setStats] = useState<GradePerformance | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadingRanking, setLoadingRanking] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [ranking, setRanking] = useState<GradeRankingRow[]>([]);
+  const teacherId = Number(user?.id) || 0;
+  const [assignmentRevision, setAssignmentRevision] = useState(0);
+  const [assignmentResult, setAssignmentResult] = useState<{
+    key: string;
+    data: TeacherAssignment[];
+    error: string | null;
+  } | null>(null);
+  const [selection, setSelection] = useState<{ teacherId: number; groupId: string } | null>(null);
+  const assignmentKey = `${teacherId}:${assignmentRevision}`;
+  const currentAssignments = assignmentResult?.key === assignmentKey ? assignmentResult : null;
+  const loading = !teacherId || !currentAssignments;
+  const assignmentError = currentAssignments?.error ?? null;
+
+  useEffect(() => {
+    if (!teacherId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const run = async () => {
+      try {
+        const data = await academicApi.listTeacherAssignments(teacherId, signal);
+        if (!signal.aborted) setAssignmentResult({ key: assignmentKey, data, error: null });
+      } catch (cause: unknown) {
+        if (!signal.aborted) setAssignmentResult({
+          key: assignmentKey,
+          data: [],
+          error: getErrorMessage(cause, "No se pudieron cargar tus asignaciones"),
+        });
+      }
+    };
+    void run();
+    return () => controller.abort();
+  }, [teacherId, assignmentKey]);
 
   const groups = useMemo(() => {
     const map = new Map<number, { id: number; nombre: string; label: string; gradeId: number | null; gradeName: string }>();
-    assignments.forEach((item) => {
+    (currentAssignments?.data ?? []).forEach((item) => {
       if (!item.group?.id) return;
       map.set(item.group.id, {
         id: item.group.id,
@@ -42,63 +66,17 @@ export default function LigasDocentePage() {
       });
     });
     return Array.from(map.values());
-  }, [assignments]);
+  }, [currentAssignments]);
 
-  const selectedGroup = useMemo(
-    () => groups.find((item) => item.id === Number(selectedGroupId)) ?? null,
-    [groups, selectedGroupId],
+  const selectedGroup =
+    (selection?.teacherId === teacherId ? groups.find(group => group.id === Number(selection.groupId)) : null)
+    ?? groups[0] ?? null;
+  const selectedGroupId = selectedGroup ? String(selectedGroup.id) : "";
+  const { stats, ranking, unrankedCount, error, loading: loadingReport, refresh } = useLeagueReport(
+    teacherId,
+    selectedGroup?.id ?? null,
+    selectedGroup?.gradeId ?? null,
   );
-
-  const loadCurrentGroupStats = async (groupId: number) => {
-    const perf = await performanceApi.getByGroup(groupId);
-    setStats(perf);
-  };
-
-  const loadGradeRanking = async (gradeId: number) => {
-    setLoadingRanking(true);
-    try {
-      const rows = await performanceApi.getGradeRanking(gradeId);
-      setRanking(rows);
-    } finally {
-      setLoadingRanking(false);
-    }
-  };
-
-  useEffect(() => {
-    const run = async () => {
-      const teacherId = Number(user?.id);
-      if (!teacherId) return;
-      try {
-        setLoading(true);
-        setError(null);
-        const data = await academicApi.listTeacherAssignments(teacherId);
-        setAssignments(data);
-        const firstGroup = data[0]?.group;
-        if (firstGroup?.id) setSelectedGroupId(String(firstGroup.id));
-      } catch (cause: unknown) {
-        setError(getErrorMessage(cause, "No se pudieron cargar tus asignaciones"));
-      } finally {
-        setLoading(false);
-      }
-    };
-    void run();
-  }, [user?.id]);
-
-  useEffect(() => {
-    const run = async () => {
-      if (!selectedGroup) return;
-      try {
-        setError(null);
-        await Promise.all([
-          loadCurrentGroupStats(selectedGroup.id),
-          selectedGroup.gradeId ? loadGradeRanking(selectedGroup.gradeId) : Promise.resolve(),
-        ]);
-      } catch (cause: unknown) {
-        setError(getErrorMessage(cause, "No se pudo cargar las ligas del grupo"));
-      }
-    };
-    void run();
-  }, [selectedGroup]);
 
   const currentIndex = useMemo(() => ranking.findIndex((item) => item.groupId === Number(selectedGroupId)), [ranking, selectedGroupId]);
   const currentPosition = currentIndex >= 0 ? currentIndex + 1 : null;
@@ -139,22 +117,6 @@ export default function LigasDocentePage() {
       ]
     : [];
 
-  const onRefresh = async () => {
-    if (!selectedGroup) return;
-    try {
-      setRefreshing(true);
-      setError(null);
-      await Promise.all([
-        loadCurrentGroupStats(selectedGroup.id),
-        selectedGroup.gradeId ? loadGradeRanking(selectedGroup.gradeId) : Promise.resolve(),
-      ]);
-    } catch (cause: unknown) {
-      setError(getErrorMessage(cause, "No se pudo refrescar el reporte"));
-    } finally {
-      setRefreshing(false);
-    }
-  };
-
   return (
     <div className="space-y-0 pb-6">
       <div className="max-w-6xl mx-auto px-3 sm:px-4 lg:px-6 pt-4 sm:pt-6">
@@ -165,11 +127,11 @@ export default function LigasDocentePage() {
             <p className="mt-1 text-sm text-rec-text-muted">Cifras calculadas con gestión académica, recuperaciones y recursos. No son datos inventados.</p>
           </div>
           <button
-            onClick={onRefresh}
+            onClick={refresh}
             className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-rec-border-default px-4 text-sm font-medium text-rec-text-primary"
-            disabled={!selectedGroupId}
+            disabled={!selectedGroupId || loadingReport}
           >
-            <FiRefreshCcw className="w-4 h-4" /> {refreshing ? "Actualizando..." : "Actualizar"}
+            <FiRefreshCcw className="w-4 h-4" /> {loadingReport ? "Actualizando..." : "Actualizar"}
           </button>
         </header>
       </div>
@@ -183,12 +145,17 @@ export default function LigasDocentePage() {
           <p className="text-sm font-semibold" style={{ color: "var(--rec-title)" }}>Panel de consulta</p>
           <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-3 items-end">
             <div>
-              <label className="block text-xs font-medium text-rec-text-subtle mb-1">Grupo</label>
+              <label htmlFor="league-group" className="block text-xs font-medium text-rec-text-subtle mb-1">Grupo</label>
               <select
+                id="league-group"
+                disabled={loading || !groups.length}
                 className="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
                 style={{ borderColor: "var(--rec-soft)", background: "var(--rec-soft)" }}
                 value={selectedGroupId}
-                onChange={(event) => setSelectedGroupId(event.target.value)}
+                onChange={(event) => {
+                  setSelection({ teacherId, groupId: event.target.value });
+                  refresh();
+                }}
               >
                 {groups.map((group) => (
                   <option key={group.id} value={group.id}>
@@ -203,19 +170,24 @@ export default function LigasDocentePage() {
           </div>
         </div>
 
-        {loading ? <p className="text-sm text-rec-text-muted">Cargando…</p> : null}
-        {error ? <div className="bg-rec-danger-bg border border-rec-danger-border rounded-xl p-4 text-sm text-rec-danger-text">{error}</div> : null}
+        {loading || loadingReport ? <p role="status" className="text-sm text-rec-text-muted">Cargando reporte de ligas…</p> : null}
+        {assignmentError || error ? (
+          <div role="alert" className="bg-rec-danger-bg border border-rec-danger-border rounded-xl p-4 text-sm text-rec-danger-text">
+            <p>{assignmentError || error}</p>
+            <button type="button" className="mt-2 min-h-11 underline font-medium" onClick={assignmentError ? () => setAssignmentRevision(value => value + 1) : refresh}>Reintentar</button>
+          </div>
+        ) : null}
         <div className="rounded-xl p-4 text-xs" style={{ background: "var(--rec-soft)", border: "1px solid var(--rec-soft)", color: "var(--rec-primary-strong)" }}>
           Los valores de Ligas se calculan automáticamente con datos reales del sistema. No se editan manualmente desde esta vista.
         </div>
 
-        {!loading && !selectedGroupId ? (
+        {!loading && !assignmentError && !selectedGroupId ? (
           <div className="text-center py-12 bg-rec-bg-elevated border border-rec-border-default rounded-xl text-rec-text-subtle text-sm">
             No tienes grupos asignados.
           </div>
         ) : null}
 
-        {!loading && selectedGroupId ? (
+        {!loading && !loadingReport && !error && selectedGroupId ? (
           <>
             <p id="tour-lig-metricas" className="text-sm text-rec-text-secondary">
               Posición {currentPosition ? `#${currentPosition}` : "sin dato"} de {ranking.length || 0} · puntaje {currentScore != null ? currentScore.toFixed(1) : "sin dato"} · brecha con el líder {gapToLeader != null ? `${gapToLeader.toFixed(1)} pts` : "sin dato"}
@@ -326,9 +298,8 @@ export default function LigasDocentePage() {
                 </span>
               </div>
 
-              {loadingRanking ? (
-                <p className="text-sm text-rec-text-subtle">Calculando clasificación…</p>
-              ) : ranking.length === 0 ? (
+              {unrankedCount > 0 ? <p className="mb-3 text-xs text-rec-text-muted">{unrankedCount} {unrankedCount === 1 ? "grupo sin datos suficientes" : "grupos sin datos suficientes"} para obtener posición.</p> : null}
+              {ranking.length === 0 ? (
                 <p className="text-sm text-rec-text-subtle">Sin datos suficientes para clasificación.</p>
               ) : (
                 <div className="overflow-x-auto">
