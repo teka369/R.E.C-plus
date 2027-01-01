@@ -111,6 +111,10 @@ describe('Academic integration', () => {
       const fixtures = [
         {
           tenant: tenantA,
+          mode: 'SIMPLE' as const,
+          provisional: 2.6,
+          provisionalApproval: 0,
+          provisionalScore: 11.7,
           max: 10,
           threshold: 7,
           normalized: 40,
@@ -119,6 +123,10 @@ describe('Academic integration', () => {
         },
         {
           tenant: tenantB,
+          mode: 'COMPETENCY' as const,
+          provisional: 4.4,
+          provisionalApproval: 100,
+          provisionalScore: 64.6,
           max: 5,
           threshold: 3.5,
           normalized: 80,
@@ -134,10 +142,26 @@ describe('Academic integration', () => {
             institutionId: school,
             gradeScaleMax: fixture.max,
             passingThreshold: fixture.threshold,
+            gradingMode: fixture.mode,
+            competencyWeights: {
+              COGNITIVE: 20,
+              PROCEDURAL: 80,
+              ATTITUDINAL: 0,
+              SELF_EVAL: 0,
+              CO_EVAL: 0,
+            },
           },
           update: {
             gradeScaleMax: fixture.max,
             passingThreshold: fixture.threshold,
+            gradingMode: fixture.mode,
+            competencyWeights: {
+              COGNITIVE: 20,
+              PROCEDURAL: 80,
+              ATTITUDINAL: 0,
+              SELF_EVAL: 0,
+              CO_EVAL: 0,
+            },
           },
         });
         const grade = await prisma.grade.create({
@@ -188,7 +212,7 @@ describe('Academic integration', () => {
             role: 'ESTUDIANTE',
           },
         });
-        await prisma.studentGroup.create({
+        const enrollment = await prisma.studentGroup.create({
           data: {
             studentId: student.id,
             groupId: group.id,
@@ -236,6 +260,113 @@ describe('Academic integration', () => {
             where: { id: record.id },
           }),
         ).toEqual(record);
+
+        // A pending imported grade has evaluations but no stored final. Use
+        // identical evaluations in both tenants, different institutional modes.
+        const evaluationRows = await Promise.all(
+          [
+            {
+              title: 'A',
+              grade: 2,
+              percentage: 80,
+              category: 'COGNITIVE' as const,
+            },
+            {
+              title: 'B',
+              grade: 5,
+              percentage: 20,
+              category: 'PROCEDURAL' as const,
+            },
+          ].map(async (entry, index) => {
+            const evaluation = await prisma.academicEvaluation.create({
+              data: {
+                academicOfferingId: offering.id,
+                titulo: entry.title,
+                orden: index + 1,
+                termSlot: 1,
+                porcentaje: entry.percentage,
+                competencyCategory: entry.category,
+              },
+            });
+            return prisma.evaluationGrade.create({
+              data: {
+                academicEvaluationId: evaluation.id,
+                studentGroupId: enrollment.id,
+                nota: entry.grade,
+              },
+            });
+          }),
+        );
+        const pending = await prisma.studentAcademicRecord.update({
+          where: { id: record.id },
+          data: { notaFinal: null, finalSource: 'NONE', finalOverride: null },
+        });
+        const get = (path: string) =>
+          request(app.getHttpServer())
+            .get(path)
+            .set('Authorization', `Bearer ${token}`);
+        const [league, rankingV2, studentV2, groupV2] = await Promise.all([
+          get(`/performance/groups/${group.id}`),
+          get(`/performance/grades/${grade.id}/ranking`),
+          get(`/performance/students/${student.id}/academic?v=2`),
+          get(`/performance/groups/${group.id}/students-academic?v=2`),
+        ]);
+        expect([
+          league.status,
+          rankingV2.status,
+          studentV2.status,
+          groupV2.status,
+        ]).toEqual([200, 200, 200, 200]);
+        expect(league.body).toMatchObject({
+          promedioGeneral: fixture.provisional,
+          aprobacion: fixture.provisionalApproval,
+          leagueScore: fixture.provisionalScore,
+        });
+        expect(rankingV2.body).toEqual([
+          expect.objectContaining({
+            groupId: group.id,
+            promedioGeneral: fixture.provisional,
+            aprobacion: fixture.provisionalApproval,
+            score: fixture.provisionalScore,
+          }),
+        ]);
+        expect(studentV2.body.records[0]).toMatchObject({
+          notaFinal: null,
+          promedioMateria: fixture.provisional,
+        });
+        expect(groupV2.body.students[0].records[0]).toMatchObject({
+          notaFinal: null,
+          promedioMateria: fixture.provisional,
+        });
+        const legacy = await get(
+          `/performance/students/${student.id}/academic`,
+        );
+        expect(legacy.status).toBe(200);
+        expect(legacy.body.records[0].promedioMateria).toBe(3.5);
+        expect(
+          await prisma.studentAcademicRecord.findUnique({
+            where: { id: record.id },
+          }),
+        ).toEqual(pending);
+        for (const row of evaluationRows) {
+          expect(
+            await prisma.evaluationGrade.findUnique({ where: { id: row.id } }),
+          ).toEqual(row);
+        }
+
+        // Stored zero is a real final/override and must not use the fallback.
+        const zero = await prisma.studentAcademicRecord.update({
+          where: { id: record.id },
+          data: { notaFinal: 0, finalSource: 'OVERRIDE', finalOverride: 0 },
+        });
+        expect(
+          (await get(`/performance/groups/${group.id}`)).body,
+        ).toMatchObject({ promedioGeneral: 0, aprobacion: 0, leagueScore: 0 });
+        expect(
+          await prisma.studentAcademicRecord.findUnique({
+            where: { id: record.id },
+          }),
+        ).toEqual(zero);
       }
     });
 

@@ -167,14 +167,14 @@ export default function EstudianteGestionAcademicaPage() {
   const promedioFiltrado = useMemo(
     () =>
       computeAverage(
-        recordsWithEvals.map(({ record, evals }) => displayAverage(record, termSlotFilter, evals)),
+        recordsWithEvals.map(({ record, evals }) => displayAverage(record, termSlotFilter, evals, data)),
       ),
-    [recordsWithEvals, termSlotFilter],
+    [recordsWithEvals, termSlotFilter, data],
   );
 
   const materiasConRegistroFiltradas = useMemo(
-    () => recordsWithEvals.filter(({ record, evals }) => displayAverage(record, termSlotFilter, evals) != null).length,
-    [recordsWithEvals, termSlotFilter],
+    () => recordsWithEvals.filter(({ record, evals }) => displayAverage(record, termSlotFilter, evals, data) != null).length,
+    [recordsWithEvals, termSlotFilter, data],
   );
 
   const periodProgress = useMemo(() => {
@@ -330,11 +330,12 @@ export default function EstudianteGestionAcademicaPage() {
                 subjects={records.map((record) => ({
                   subjectName: record.subject.nombre,
                   evaluations: mapCompetencyEvaluations(record, termSlotFilter),
-                  notaFinal: record.notaFinal,
+                  notaFinal: termSlotFilter === "all" ? record.notaFinal : null,
                   passingThreshold,
                 }))}
                 competencyWeights={data.competencyWeights ?? {}}
                 gradePeriodName={data.academicPeriod?.nombre}
+                cutSelected={termSlotFilter !== "all"}
                 gradeScaleMax={gradeScaleMax}
               />
             ) : (

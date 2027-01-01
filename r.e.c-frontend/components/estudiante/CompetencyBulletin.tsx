@@ -20,6 +20,7 @@ export interface CompetencyBulletinProps {
   }>;
   competencyWeights: Record<string, number>;
   gradePeriodName?: string;
+  cutSelected?: boolean;
   /** Escala máxima de notas (por defecto 5.0). */
   gradeScaleMax?: number;
 }
@@ -50,6 +51,7 @@ export default function CompetencyBulletin({
   competencyWeights,
   gradePeriodName,
   gradeScaleMax = 5,
+  cutSelected = false,
 }: CompetencyBulletinProps) {
   const scale = gradeScaleMax > 0 ? gradeScaleMax : 5;
 
@@ -71,6 +73,7 @@ export default function CompetencyBulletin({
             subject={subject}
             competencyWeights={competencyWeights}
             gradeScaleMax={scale}
+            cutSelected={cutSelected}
           />
         ))}
       </div>
@@ -82,10 +85,12 @@ function SubjectCompetencyCard({
   subject,
   competencyWeights,
   gradeScaleMax,
+  cutSelected,
 }: {
   subject: CompetencyBulletinProps["subjects"][number];
   competencyWeights: Record<string, number>;
   gradeScaleMax: number;
+  cutSelected: boolean;
 }) {
   const { subjectName, evaluations, notaFinal, passingThreshold } = subject;
 
@@ -105,7 +110,8 @@ function SubjectCompetencyCard({
     [gradesForFinal, competencyWeights],
   );
 
-  const displayFinal = notaFinal ?? computedFinal;
+  const displayFinal = cutSelected ? computedFinal : notaFinal ?? computedFinal;
+  const resultLabel = cutSelected ? "Promedio del corte" : notaFinal != null ? "Nota final" : "Promedio provisional";
 
   const footerLines = useMemo(() => {
     const filled = COMPETENCY_ORDER.filter((cat) => averageInCategory(evaluations, cat) != null);
@@ -141,7 +147,7 @@ function SubjectCompetencyCard({
         <span
           className={`inline-flex items-center rounded-full px-3 py-1 text-sm font-bold tabular-nums ${finalChipClass(displayFinal, passingThreshold)}`}
         >
-          Nota final: {displayFinal != null ? displayFinal.toFixed(2) : "—"}
+          {resultLabel}: {displayFinal != null ? displayFinal.toFixed(2) : "—"}
         </span>
       </header>
 
@@ -214,7 +220,7 @@ function SubjectCompetencyCard({
             </p>
           ))}
           <p className="text-sm font-bold text-rec-text-primary pt-1">
-            Nota final: {displayFinal != null ? displayFinal.toFixed(2) : "—"}
+            {resultLabel}: {displayFinal != null ? displayFinal.toFixed(2) : "—"}
           </p>
         </footer>
       )}

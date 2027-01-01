@@ -280,3 +280,43 @@ test('Cortes sin notas, ajuste manual y máximo real con una actividad pendiente
   await expect(card).toHaveAccessibleDescription(/3\.70/);
   await expect(page.getByText('Promedio simulado')).toHaveCount(0);
 });
+
+test('P0 competencias: cabecera y boletín respetan pesos, corte vacío y definitiva cero', async ({ page }) => {
+  await page.route(/\/performance\/students\/\d+\/academic\?v=2$/, async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBeTruthy();
+    const body = await response.json();
+    await route.fulfill({ response, json: {
+      ...body,
+      gradingMode: 'COMPETENCY',
+      competencyWeights: { COGNITIVE: 20, PROCEDURAL: 80, ATTITUDINAL: 0, SELF_EVAL: 0, CO_EVAL: 0 },
+      summary: { ...body.summary, promedioGeneral: 0, materiasConRegistro: 1 },
+      records: [{
+        ...body.records[0],
+        subject: { id: 987, nombre: 'Competencias QA' },
+        notaFinal: 0, promedioMateria: 4.4, finalSource: 'OVERRIDE', finalOverride: 0,
+        evaluaciones: [
+          { title: 'Cognitivo QA', orden: 1, termSlot: 1, grade: 2, weight: 80, competencyCategory: 'COGNITIVE' },
+          { title: 'Procedimental QA', orden: 2, termSlot: 1, grade: 5, weight: 20, competencyCategory: 'PROCEDURAL' },
+          { title: 'Sin categoría QA', orden: 3, termSlot: 2, grade: 5, weight: 100, competencyCategory: null },
+        ],
+      }],
+    } });
+  });
+  await page.goto('/estudiante/gestion-academica');
+  await dismissWelcomeIfPresent(page);
+  const card = page.locator('article').filter({ has: page.getByRole('heading', { name: 'Competencias QA' }) });
+  const filter = page.getByLabel('Corte (filtro)');
+  const kpis = page.locator('#tour-est-ges-kpis');
+  await expect(card.locator('header')).toContainText('Nota final: 0.00');
+  await expect(kpis).toContainText('Promedio general 0.00');
+  await filter.selectOption('1');
+  await expect(card.locator('header')).toContainText('Promedio del corte: 4.40');
+  await expect(kpis).toContainText('4.40');
+  await expect(card.getByText('Nota final: 0.00')).toHaveCount(0);
+  await filter.selectOption('2');
+  await expect(card.locator('header')).toContainText('Promedio del corte: —');
+  await expect(kpis).toContainText('0 materias con nota');
+  await filter.selectOption('all');
+  await expect(card.locator('header')).toContainText('Nota final: 0.00');
+});
