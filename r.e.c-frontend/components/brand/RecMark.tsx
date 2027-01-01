@@ -1,21 +1,25 @@
 import Image from "next/image";
 
-/**
- * The mark is decorative beside the actual brand text or a named home link.
- * One SVG stays crisp at every size; never invert it for dark surfaces.
- */
-export default function RecMark({ className = "", priority = false }: {
+/** Decorative symbol next to a named home link or brand name.
+ * At 24–32px use the purpose-built micro mark; both have a visible
+ * warm rim on light and dark surfaces, with no theme inversion. */
+export default function RecMark({
+  className = "",
+  priority = false,
+  compact = false,
+}: {
   className?: string;
   priority?: boolean;
+  compact?: boolean;
 }) {
   return (
     <Image
-      src="/brand/rec-mark.svg"
+      src={compact ? "/brand/rec-favicon.svg" : "/brand/rec-mark.svg"}
       alt=""
       aria-hidden="true"
       data-rec-mark=""
-      width={160}
-      height={160}
+      width={compact ? 64 : 240}
+      height={compact ? 64 : 240}
       unoptimized
       priority={priority}
       className={`shrink-0 object-contain ${className}`}

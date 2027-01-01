@@ -46,12 +46,13 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
+    images: [{ url: "/opengraph-image.png", width: 1200, height: 630, alt: "R.E.C Education — Refuerzo Educativo Complementario" }],
     title: "Recedu — Gestión Académica para Colegios",
     description:
       "Plataforma integral de gestión académica para instituciones educativas en Colombia.",
   },
   icons: {
-    icon: { url: "/brand/rec-mark.svg", type: "image/svg+xml" },
+    icon: { url: "/brand/rec-favicon.svg", type: "image/svg+xml" },
     apple: { url: "/brand/rec-apple-touch.png", sizes: "180x180", type: "image/png" },
   },
   robots: {

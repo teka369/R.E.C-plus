@@ -1,90 +1,57 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" fill="none">
   <defs>
-    <path id="fruit-shape" d="M79 55C63 44 42 45 32 64c-11 21-1 53 17 71 10 10 19 9 30 5 10 5 21 5 31-6 17-18 28-49 18-69-10-20-32-22-49-10Z"/>
-    <clipPath id="fruit-clip"><use href="#fruit-shape"/></clipPath>
-    <linearGradient id="fruit" x1="35" y1="53" x2="128" y2="140" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#f56b59"/>
-      <stop offset=".29" stop-color="#e6493c"/>
-      <stop offset=".68" stop-color="#b92b30"/>
-      <stop offset="1" stop-color="#781d2a"/>
+    <path id="page-right" d="M124 161c19-13 39-19 60-16l3-59c-24-4-45 2-63 17v58Z"/>
+    <clipPath id="right-page"><use href="#page-right"/></clipPath>
+    <!-- A restrained shadow at the actual binding, not a plastic bevel. -->
+    <linearGradient id="left-paper" x1="54" y1="111" x2="116" y2="119" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF3D5"/>
+      <stop offset=".72" stop-color="#F8EACB"/>
+      <stop offset="1" stop-color="#DDC59A"/>
     </linearGradient>
-    <radialGradient id="fruit-light" cx="0" cy="0" r="1" gradientTransform="matrix(48 19 -14 36 54 70)" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#ffe2c9" stop-opacity=".45"/>
-      <stop offset=".43" stop-color="#ffbc9c" stop-opacity=".18"/>
-      <stop offset="1" stop-color="#ffb29a" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="fruit-shade" cx="0" cy="0" r="1" gradientTransform="matrix(35 -60 27 16 113 129)" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#5a101c" stop-opacity=".58"/>
-      <stop offset="1" stop-color="#7e1721" stop-opacity="0"/>
-    </radialGradient>
-    <radialGradient id="dimple" cx="0" cy="0" r="1" gradientTransform="matrix(20 1 -1 10 80 54)" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#8f2029" stop-opacity=".55"/>
-      <stop offset="1" stop-color="#8f2029" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="leaf" x1="77" y1="45" x2="115" y2="10" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#174431"/>
-      <stop offset=".42" stop-color="#34844f"/>
-      <stop offset="1" stop-color="#78b96e"/>
+    <linearGradient id="right-paper" x1="124" y1="111" x2="187" y2="119" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#DCC59A"/>
+      <stop offset=".25" stop-color="#FFF3D5"/>
+      <stop offset="1" stop-color="#FFEFCC"/>
     </linearGradient>
-    <linearGradient id="small-leaf" x1="48" y1="19" x2="77" y2="46" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#8bc785"/>
-      <stop offset=".55" stop-color="#41975a"/>
-      <stop offset="1" stop-color="#174832"/>
-    </linearGradient>
-    <!-- One continuous elliptical annulus, rendered once; a mask hides its far face behind the apple. -->
-    <path id="orbit" fill-rule="evenodd" d="M5 94a75 25 0 1 1 150 0 75 25 0 1 1-150 0Zm10 0a65 18 0 1 0 130 0 65 18 0 1 0-130 0Z"/>
-    <linearGradient id="bronze" x1="12" y1="72" x2="150" y2="117" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#8c6044"/>
-      <stop offset=".25" stop-color="#bf9471"/>
-      <stop offset=".48" stop-color="#a97c58"/>
-      <stop offset=".75" stop-color="#77513b"/>
-      <stop offset="1" stop-color="#aa7e5e"/>
-    </linearGradient>
-    <linearGradient id="edge" x1="10" y1="97" x2="145" y2="122" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#72503b"/>
-      <stop offset=".4" stop-color="#5a3b31"/>
-      <stop offset="1" stop-color="#3d2a25"/>
-    </linearGradient>
-    <linearGradient id="rim" x1="9" y1="75" x2="148" y2="119" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#e0b997" stop-opacity=".75"/>
-      <stop offset=".55" stop-color="#e0b997" stop-opacity=".32"/>
-      <stop offset="1" stop-color="#e0b997" stop-opacity=".65"/>
-    </linearGradient>
-    <clipPath id="near-half"><rect x="0" y="94" width="160" height="40"/></clipPath>
-    <clipPath id="far-half"><rect x="0" y="0" width="160" height="94"/></clipPath>
-    <mask id="orbit-occlusion" maskUnits="userSpaceOnUse" x="0" y="0" width="160" height="160">
-      <rect width="160" height="160" fill="#fff"/>
-      <g transform="rotate(-12 80 94)">
-        <g clip-path="url(#far-half)">
-          <use href="#fruit-shape" transform="rotate(12 80 94)" fill="#000"/>
-        </g>
-      </g>
-    </mask>
-    <filter id="contact-shadow" x="-10%" y="-30%" width="120%" height="160%">
-      <feGaussianBlur stdDeviation="2.2"/>
-    </filter>
-    <g id="continuous-orbit">
-      <use href="#orbit" transform="translate(0 3)" fill="url(#edge)"/>
-      <use href="#orbit" fill="url(#bronze)"/>
-      <ellipse cx="80" cy="94" rx="74.3" ry="24.3" stroke="url(#rim)" stroke-width="1.1"/>
-    </g>
   </defs>
-  <path d="M79 44C80 23 95 9 119 9c-3 23-16 36-40 35Z" fill="url(#leaf)"/>
-  <path d="M79 44c12-13 23-23 40-35" stroke="#2d653f" stroke-opacity=".48" stroke-width="1.1" stroke-linecap="round"/>
-  <path d="M75 44C61 45 49 37 46 21c17 0 28 9 29 23Z" fill="url(#small-leaf)"/>
-  <path d="M46 21c13 10 20 16 29 23" stroke="#26643e" stroke-opacity=".43" stroke-width=".9" stroke-linecap="round"/>
-  <path d="M77 56c-1-8 0-14 4-21" stroke="#754a31" stroke-width="3.8" stroke-linecap="round"/>
-  <use href="#fruit-shape" fill="url(#fruit)"/>
-  <use href="#fruit-shape" fill="url(#fruit-light)"/>
-  <use href="#fruit-shape" fill="url(#fruit-shade)"/>
-  <g clip-path="url(#fruit-clip)">
-    <ellipse cx="80" cy="54" rx="24" ry="11" fill="url(#dimple)"/>
-    <g transform="rotate(-12 80 94)" opacity=".42" filter="url(#contact-shadow)">
-      <g clip-path="url(#near-half)"><use href="#orbit" transform="translate(0 6)" fill="#572325"/></g>
+  <!-- Carefully rounded shoulders of the institutional emblem. -->
+  <path d="M120 13c32 0 63 12 86 32 2 2 3 4 3 7v78c0 44-32 76-89 98-57-22-89-54-89-98V52c0-3 1-5 3-7 23-20 54-32 86-32Z" fill="#214F46" stroke="#DFBE77" stroke-width="1.25"/>
+  <path d="M120 23c29 0 57 11 77 28 1.4 1.2 2 2.8 2 4.5V129c0 39-28 68-79 88-51-20-79-49-79-88V55.5c0-1.7.6-3.3 2-4.5 20-17 48-28 77-28Z" stroke="#DFBE77" stroke-width="2.25" stroke-linejoin="round"/>
+  <!-- Filled rising sun, aligned to the central spine. -->
+  <path d="M89 78a31 31 0 0 1 62 0Z" fill="#DFBE77"/>
+  <path d="M120 41v-7M96 47l-5-6M144 47l5-6M81 62l-7-3M159 62l7-3" stroke="#DFBE77" stroke-width="2.75" stroke-linecap="round"/>
+  <g transform="translate(12 0) scale(.9 1)">
+    <!-- Bound cover, paper block, and fore-edge. All curves share the same perspective. -->
+    <path d="M120 181c-21-17-44-25-72-23l-3-61c31-4 57 3 75 21 18-18 44-25 75-21l-3 61c-28-2-51 6-72 23Z" fill="#82B29E"/>
+    <path d="M120 173c-19-15-43-22-67-19l-4-62c26-5 51 2 71 17 20-15 45-22 71-17l-4 62c-24-3-48 4-67 19Z" fill="#BDA478"/>
+    <path d="M116 166c-17-13-39-19-61-17l-3-59c23-5 45 2 64 17v59Z" fill="#E8D3A4"/>
+    <path d="M124 166c17-13 39-19 61-17l3-59c-23-5-45 2-64 17v59Z" fill="#E0C696"/>
+    <path d="M55.5 147c22-2 43 4 60.5 17M124 164c17.5-13 38.5-19 60.5-17" stroke="#B79D71" stroke-width="1.1" stroke-linecap="round"/>
+    <!-- Turned pages, with softly curved sides and a believable gutter. -->
+    <path d="M116 161c-19-13-39-19-60-16l-3-59c24-4 45 2 63 17v58Z" fill="url(#left-paper)"/>
+    <use href="#page-right" fill="url(#right-paper)"/>
+    <path d="M56 89c23-3 43 4 57 15M127 104c14-11 34-18 57-15" stroke="#FFF7E6" stroke-width="1.1" stroke-linecap="round"/>
+    <path d="M62 100c16-1 32 3 44 12M63 112c16-1 31 3 43 11M64 124c14-1 27 2 40 10" stroke="#739B8B" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M134 110c12-8 27-12 43-11M133 123c12-8 26-12 42-11M135 137c11-7 22-10 38-10" stroke="#AC9468" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M120 108c0 15-.4 36 0 57" stroke="#315C52" stroke-width="3.1" stroke-linecap="round"/>
+    <path d="M116.5 164h9v24l-4.5-3.7-4.5 3.7v-24Z" fill="#C86750"/>
+    <path d="M116.5 164h3v22l-3 2v-24Z" fill="#D28367"/>
+    <!-- The pencil casts a narrow contact shadow only on the page it touches. -->
+    <g clip-path="url(#right-page)" opacity=".23">
+      <path d="M145 131 179 84l7 5-38 43-3-1Z" fill="#725A37"/>
     </g>
-  </g>
-  <!-- Paint the complete ring once; only its occluded back is hidden. -->
-  <g mask="url(#orbit-occlusion)">
-    <g transform="rotate(-12 80 94)"><use href="#continuous-orbit"/></g>
+    <g transform="translate(143 127) rotate(37)">
+      <!-- Wood, graphite, two flat facets, ferrule, and eraser. No gloss. -->
+      <path d="M-7.1-67c0-4 3.2-7.2 7.1-7.2s7.1 3.2 7.1 7.2v54L0 0-7.1-13v-54Z" fill="#214F46"/>
+      <path d="M-4.9-63H4.9v49h-9.8Z" fill="#D6A44F"/>
+      <path d="M-4.9-63h3.25v49h-3.25Z" fill="#F0D38C"/>
+      <path d="M1.7-63h3.2v49H1.7Z" fill="#B7803C"/>
+      <path d="M-4.9-14H4.9L0-2.8-4.9-14Z" fill="#EEC7A0"/>
+      <path d="M-4.9-14-1.6-11 0-2.8 1.8-10 4.9-14H-4.9Z" fill="#D8A878" opacity=".75"/>
+      <path d="M-1.8-7.1h3.6L0-2.8-1.8-7.1Z" fill="#214F46"/>
+      <path d="M-4.9-63v-5.6a4.9 4.9 0 1 1 9.8 0v5.6h-9.8Z" fill="#C86750"/>
+      <path d="M-4.9-63h9.8v6.3h-9.8Z" fill="#BFD5C1"/>
+      <path d="M-4.9-61.2h9.8M-4.9-58.3h9.8" stroke="#719581" stroke-width=".75"/>
+    </g>
   </g>
 </svg>

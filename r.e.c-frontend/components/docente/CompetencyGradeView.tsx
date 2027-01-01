@@ -436,7 +436,7 @@ export default function CompetencyGradeView({
               type="button"
               disabled={disabled || retrying || adding || !draftTitle.trim()}
               onClick={() => void addEvaluation(activeCat)}
-              className="inline-flex items-center gap-1 rounded-lg bg-[color:var(--rec-primary)] px-3 py-2 text-sm font-medium text-rec-text-on-media disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-lg bg-[color:var(--rec-primary)] px-3 py-2 text-sm font-medium text-rec-text-on-primary disabled:opacity-50"
             >
               <FiPlus className="h-4 w-4" />
               Agregar evaluación

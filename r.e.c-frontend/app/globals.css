@@ -18,6 +18,7 @@
 	--color-rec-text-muted: var(--rec-text-muted);
 	--color-rec-text-subtle: var(--rec-text-subtle);
 	--color-rec-text-on-primary: var(--rec-text-on-primary);
+	--color-rec-text-on-cta: var(--rec-text-on-cta);
 	--color-rec-text-on-media: var(--rec-text-on-media);
 	--color-rec-text-on-inverse: var(--rec-text-on-inverse);
 

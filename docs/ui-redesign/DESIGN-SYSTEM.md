@@ -1,14 +1,16 @@
 # Dirección visual
 
-## Logo
+## Logo — Bitácora, identidad REC Education
 
-La identidad R.E.C Education conserva la manzana roja, las dos hojas verdes y la órbita tierra del logo original. La dirección elegida por el propietario en el ciclo 54 recupera el símbolo dimensional: manzana con iluminación suave y sombra natural, hojas con venas sutiles, órbita tierra de sección continua con oclusión real detrás de la fruta, sin uniones entre mitades ni brillo artificial exagerado. La firma completa vuelve a incluir **R·E·C / EDUCATION**; no sustituirla por sólo R.E.C.
+La identidad seleccionada por el propietario el 1 ene 2027 a las 00:28 COT **reemplaza por completo la antigua manzana**. Un emblema académico contiene un cuaderno abierto (aprendizaje continuo y acompañamiento), lápiz escribiendo (esfuerzo y progreso) y amanecer dorado (nuevas oportunidades). No hay iconos humanos, símbolos de manzana ni efectos plásticos. Proporciones simétricas del escudo y su margen interior, lápiz con mina, madera, caras, férula y goma, continuidad de capas de papel y sombra discreta en el lomo; el sol relleno mejora reconocimiento, revisado frente a su variante de contorno.
 
-- Maestro vectorial del símbolo: `r.e.c-frontend/public/brand/rec-mark.svg`. No aplicar inversión, hue-rotate ni filtros de tema. Favicon y apple touch se derivan de este mismo símbolo.
-- `components/brand/RecMark.tsx` + `RecWordmark.tsx`: firma de texto real con proporción y espaciado coherentes. En la portada el nombre queda debajo de la manzana; en navbar, drawer y footer, composición horizontal y nombre en dos líneas. Usar los tokens `--rec-title` y `--rec-footer-fg` para contraste. El texto accesible es R.E.C Education; la imagen es decorativa junto al nombre o enlace Inicio.
-- Archivos completos autónomos en `public/brand/rec-education.svg` (fondos claros) y `rec-education-dark.svg` (fondos oscuros), fondo transparente y wordmark convertido a curvas de Inter Bold, sin dependencia de fuentes. Son exportaciones derivadas del maestro y deben actualizarse conjuntamente si éste cambia; no se descargan en las vistas normales.
-- Tamaños del símbolo: 24 px en sidebar colapsado, 32 px expandido (función Inicio), 44–48 px en navbar, 128–144 px en la firma pública. En iconos utilitarios pequeños, no comprimir el texto hasta hacerlo ilegible. Los originales WebP permanecen como referencia.
-- Identidad dimensional con órbita continua aprobada visualmente por el propietario el 31 dic 2026 a las 23:49 COT. Integrar únicamente en el corte técnico validado; no confundir aprobación de marca con QA de producción.
+- Símbolo vectorial universal `r.e.c-frontend/public/brand/rec-mark.svg`, con filete dorado visible en claro y oscuro; no invertir ni recolorear. Microemblema `rec-favicon.svg` para 16–32px; conserva escudo, amanecer, cuaderno y lápiz, reduce reglas y detalles de papel. Icono apple touch 180×180 derivado del maestro, no es una manzana.
+- Firma completa R·E·C / EDUCATION: Fraunces Bold y Manrope Bold (subsets WOFF sólo los glifos requeridos, licencias SIL OFL 1.1 incluidas en `public/brand/fonts`, sin CDN). `RecWordmark` conserva texto real y nombre accesible R.E.C Education. Portada en composición apilada, navbar/drawer y footer horizontales; marca decorativa con alt vacío junto a un nombre o enlace accesible. Sidebar usa microemblema junto a Inicio, no palabra minúscula ilegible.
+- Color de marca: bosque `#214F46`, dorado `#DFBE77`, crema papel `#FFF3D5`, salvia `#82B29E`, coral separador `#C86750`. Wordmark verde bosque en superficies claras y crema `#FFF2D5` sobre oscuro; footer conserva su token de contraste. El propietario confirmó la identidad y los colores como predeterminados el 1 ene 00:36 COT: primitivas exactas de marca y tokens semánticos claros/oscuros derivados de Bitácora. Superficies crema/salvia suaves, fondo bosque oscuro, grises de lectura de alto contraste; acentos de error/aviso/info siguen semánticos, no se cambian flujos. Contraste de texto sobre primario y CTA se elige por tema, no se fuerza blanco sobre salvia oscura.
+- Exportación vectorial completa autónoma `public/brand/rec-education.svg` y `rec-education-dark.svg`, fondo transparente con wordmark de curvas, sin fuentes externas. Dejar aire en los márgenes, no deformar ni añadir textura/glow o sombras de fantasía. Favicon micro y social estático `app/opengraph-image.png` 1200×630 con el emblema y nombre, compartido por OpenGraph y Twitter. La escena de recorrido académico reutiliza el mismo símbolo decorativo, sin antigua manzana, con movimiento progresivo y reduced-motion.
+- Criterio investigado: [Adobe: diseño de logos](https://www.adobe.com/express/learn/blog/how-to-design-a-logo) (proporción, balance, tamaño y vector), [ZEISS: lenguaje visual](https://brand.zeiss.com/en/brand-design-elements/iconography/visual-language) (coherencia de formas y grosor, contraste óptico), [Apple: iconos de aplicación](https://developer.apple.com/design/human-interface-guidelines/app-icons/) (reconocimiento a distintas escalas, consistencia de apariencia). Referencias de identidad educativa [Aula](https://www.aula.education/blog/a-new-look-for-aula), [Khan Academy](https://blog.khanacademy.org/have-you-seen-our-new-look/) y [Renaissance](https://www.pentagram.com/work/renaissance) orientan calidez, madurez y comunidad; no se copió ningún logo. Los WebP de manzana históricos quedan sólo como referencia recuperable y no se cargan en UI.
+- El diseño final fue aprobado expresamente por el propietario a las 00:36 COT y se integra al borrador; corte técnico únicamente con CI exacta completa, sin publicación de producción.
+
 
 ## Decisión
 
@@ -17,7 +19,7 @@ Perfeccionar la paleta existente y quitar decoración que no ayuda a leer notas,
 - Fondo de trabajo: `--rec-bg-base` plano.
 - Superficie: blanco `--rec-bg-elevated`.
 - Acento de acción institucional: verde de hoja.
-- Acción destructiva o llamada fuerte: rojo de la manzana, no un rojo genérico nuevo.
+- Acción destructiva o llamada fuerte: rojo semántico existente, no un rojo genérico nuevo.
 - Texto: `--rec-ink` `#18241b`.
 
 ## Tokens añadidos

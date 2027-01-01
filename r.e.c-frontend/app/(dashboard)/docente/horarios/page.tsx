@@ -392,7 +392,7 @@ function TeacherSchedule({ teacherId }: { teacherId: number }) {
               }}
               className={`px-4 py-2 rounded-full text-sm font-medium transition-all ${
                 group.id === selectedGroupId
-                  ? "bg-rec-primary text-rec-text-on-media shadow"
+                  ? "bg-rec-primary text-rec-text-on-primary shadow"
                   : "bg-rec-bg-muted text-rec-text-secondary hover:bg-rec-bg-subtle"
               }`}
             >
@@ -711,7 +711,7 @@ function TeacherSchedule({ teacherId }: { teacherId: number }) {
                       <button
                         type="submit"
                         disabled={saving}
-                        className="px-5 py-2.5 rounded-xl bg-rec-primary text-rec-text-on-media text-sm font-medium hover:bg-rec-primary-strong disabled:opacity-50"
+                        className="px-5 py-2.5 rounded-xl bg-rec-primary text-rec-text-on-primary text-sm font-medium hover:bg-rec-primary-strong disabled:opacity-50"
                       >
                         {saving ? "Guardando..." : "Guardar entrada"}
                       </button>
@@ -756,7 +756,7 @@ function TeacherSchedule({ teacherId }: { teacherId: number }) {
                       <button
                         type="submit"
                         disabled={saving}
-                        className="px-5 py-2.5 rounded-xl bg-rec-primary text-rec-text-on-media text-sm font-medium hover:bg-rec-primary-strong disabled:opacity-50"
+                        className="px-5 py-2.5 rounded-xl bg-rec-primary text-rec-text-on-primary text-sm font-medium hover:bg-rec-primary-strong disabled:opacity-50"
                       >
                         {saving ? "Guardando..." : "Crear evento"}
                       </button>
@@ -785,7 +785,7 @@ function TeacherSchedule({ teacherId }: { teacherId: number }) {
                       <button
                         type="submit"
                         disabled={saving || !noteContent.trim()}
-                        className="px-5 py-2.5 rounded-xl bg-rec-primary text-rec-text-on-media text-sm font-medium hover:bg-rec-primary-strong disabled:opacity-50"
+                        className="px-5 py-2.5 rounded-xl bg-rec-primary text-rec-text-on-primary text-sm font-medium hover:bg-rec-primary-strong disabled:opacity-50"
                       >
                         {saving ? "Publicando..." : "Publicar nota"}
                       </button>

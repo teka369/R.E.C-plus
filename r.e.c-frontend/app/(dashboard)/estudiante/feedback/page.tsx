@@ -303,7 +303,7 @@ export default function FeedbackEstudiantePage() {
             <div className="px-4 sm:px-6 py-4 border-t border-rec-border-subtle flex justify-end">
               <button
                 onClick={() => setDetailFeedback(null)}
-                className="px-4 py-2 text-sm bg-rec-primary text-rec-text-on-media rounded-lg hover:bg-rec-primary-strong transition-colors"
+                className="px-4 py-2 text-sm bg-rec-primary text-rec-text-on-primary rounded-lg hover:bg-rec-primary-strong transition-colors"
               >
                 Cerrar
               </button>

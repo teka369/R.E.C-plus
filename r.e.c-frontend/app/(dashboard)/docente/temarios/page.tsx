@@ -981,7 +981,7 @@ function TeacherSyllabi({ teacherId }: { teacherId: number }) {
               <button className="px-4 py-2 rounded-lg border border-rec-border-strong text-sm" onClick={() => setEditing(null)} disabled={saving}>
                 Cancelar
               </button>
-              <button className="px-4 py-2 rounded-lg text-rec-text-on-media text-sm font-semibold disabled:opacity-50 hover:opacity-90" style={{ background: "var(--rec-primary)" }} onClick={() => void onSaveEdit()} disabled={saving}>
+              <button className="px-4 py-2 rounded-lg text-rec-text-on-primary text-sm font-semibold disabled:opacity-50 hover:opacity-90" style={{ background: "var(--rec-primary)" }} onClick={() => void onSaveEdit()} disabled={saving}>
                 {saving ? "Guardando..." : "Guardar cambios"}
               </button>
             </div>

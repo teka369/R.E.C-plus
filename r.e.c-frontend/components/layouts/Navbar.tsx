@@ -285,7 +285,7 @@ export default function Navbar() {
           {!token ? (
             <>
               <Link href="/login" prefetch={false} className="px-3 py-2 rounded-full border border-[color:var(--rec-primary)] text-[color:var(--rec-primary)] text-sm hover:bg-[color:var(--rec-soft)]">Ingresar</Link>
-              <Link href="/acceso-secretaria" prefetch={false} className="px-3 py-2 rounded-full bg-[color:var(--rec-primary)] text-rec-text-on-media text-sm hover:bg-[color:var(--rec-primary-strong)]">Acceso Secretaría</Link>
+              <Link href="/acceso-secretaria" prefetch={false} className="px-3 py-2 rounded-full bg-[color:var(--rec-primary)] text-rec-text-on-primary text-sm hover:bg-[color:var(--rec-primary-strong)]">Acceso Secretaría</Link>
             </>
           ) : (
             <div
@@ -295,7 +295,7 @@ export default function Navbar() {
               onMouseLeave={() => { if (!profileLocked) setProfileOpen(false); }}
               onClick={() => { setProfileLocked((v) => !v); setProfileOpen(true); }}
             >
-              <div className="w-8 h-8 rounded-full bg-[color:var(--rec-primary)] text-rec-text-on-media flex items-center justify-center font-semibold">
+              <div className="w-8 h-8 rounded-full bg-[color:var(--rec-primary)] text-rec-text-on-primary flex items-center justify-center font-semibold">
                 {initial}
               </div>
               <div className="leading-tight">
@@ -425,7 +425,7 @@ export default function Navbar() {
               {!token ? (
                 <div className="flex gap-2">
                   <Link href="/login" prefetch={false} className="flex-1 px-3 py-2 rounded-md border border-[color:var(--rec-primary)] text-[color:var(--rec-primary)] text-sm hover:bg-[color:var(--rec-soft)]" onClick={() => setMobileOpen(false)}>Ingresar</Link>
-                  <Link href="/acceso-secretaria" prefetch={false} className="flex-1 px-3 py-2 rounded-md bg-[color:var(--rec-primary)] text-rec-text-on-media text-sm hover:bg-[color:var(--rec-primary-strong)]" onClick={() => setMobileOpen(false)}>Acceso Secretaría</Link>
+                  <Link href="/acceso-secretaria" prefetch={false} className="flex-1 px-3 py-2 rounded-md bg-[color:var(--rec-primary)] text-rec-text-on-primary text-sm hover:bg-[color:var(--rec-primary-strong)]" onClick={() => setMobileOpen(false)}>Acceso Secretaría</Link>
                 </div>
               ) : (
                 <button className="w-full px-3 py-2 rounded-md text-sm text-rec-danger-text hover:bg-rec-danger-bg" onClick={logout}>Salir</button>

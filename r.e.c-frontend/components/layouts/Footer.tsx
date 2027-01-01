@@ -65,14 +65,14 @@ export default function Footer() {
               <a
                 href={REC_CONTACT_MAILTO}
                 aria-label="Correo electrónico"
-                className="h-10 w-10 rounded-lg border border-rec-footer-icon-border bg-rec-footer-icon-bg hover:bg-[color:var(--rec-cta)] transition flex items-center justify-center text-rec-footer-fg"
+                className="h-10 w-10 rounded-lg border border-rec-footer-icon-border bg-rec-footer-icon-bg hover:bg-[color:var(--rec-brand-gold)] hover:text-[color:var(--rec-brand-forest)] transition flex items-center justify-center text-rec-footer-fg"
               >
                 <FiMail className="h-4 w-4" />
               </a>
               <a
                 href={REC_CONTACT_TEL_HREF}
                 aria-label={`Teléfono ${REC_CONTACT_PHONE_DISPLAY}`}
-                className="h-10 w-10 rounded-lg border border-rec-footer-icon-border bg-rec-footer-icon-bg hover:bg-[color:var(--rec-cta)] transition flex items-center justify-center text-rec-footer-fg"
+                className="h-10 w-10 rounded-lg border border-rec-footer-icon-border bg-rec-footer-icon-bg hover:bg-[color:var(--rec-brand-gold)] hover:text-[color:var(--rec-brand-forest)] transition flex items-center justify-center text-rec-footer-fg"
               >
                 <FiPhone className="h-4 w-4" />
               </a>
@@ -81,7 +81,7 @@ export default function Footer() {
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label="WhatsApp"
-                className="h-10 w-10 rounded-lg border border-rec-footer-icon-border bg-rec-footer-icon-bg hover:bg-[color:var(--rec-cta)] transition flex items-center justify-center text-[#25D366]"
+                className="h-10 w-10 rounded-lg border border-rec-footer-icon-border bg-rec-footer-icon-bg hover:bg-[color:var(--rec-brand-gold)] hover:text-[color:var(--rec-brand-forest)] transition flex items-center justify-center text-[#25D366]"
               >
                 <FaWhatsapp className="h-4 w-4" />
               </a>
@@ -98,7 +98,7 @@ export default function Footer() {
                     <Link
                       href={link.href}
                       prefetch={false}
-                      className="text-sm text-rec-footer-link hover:text-[color:var(--rec-cta)] transition duration-200"
+                      className="text-sm text-rec-footer-link hover:text-[color:var(--rec-brand-gold)] transition duration-200"
                     >
                       {link.label}
                     </Link>
@@ -130,7 +130,7 @@ export default function Footer() {
             <Link
               href="/"
               prefetch={false}
-              className="text-rec-footer-link hover:text-[color:var(--rec-cta)] transition"
+              className="text-rec-footer-link hover:text-[color:var(--rec-brand-gold)] transition"
             >
               Inicio
             </Link>
@@ -138,7 +138,7 @@ export default function Footer() {
             <Link
               href="/tutorial"
               prefetch={false}
-              className="text-rec-footer-link hover:text-[color:var(--rec-cta)] transition"
+              className="text-rec-footer-link hover:text-[color:var(--rec-brand-gold)] transition"
             >
               Tutorial
             </Link>
@@ -146,7 +146,7 @@ export default function Footer() {
             <Link
               href="/Contacto"
               prefetch={false}
-              className="text-rec-footer-link hover:text-[color:var(--rec-cta)] transition"
+              className="text-rec-footer-link hover:text-[color:var(--rec-brand-gold)] transition"
             >
               Contacto
             </Link>

@@ -473,7 +473,7 @@ export default function Sidebar({
           className={`inline-flex items-center gap-2 py-2 rounded-md text-sm transition ${isCollapsedDesktop ? "justify-center shrink-0 px-0" : "px-2"} ${isActive("/") ? "bg-rec-success-bg text-rec-success-text ring-1 ring-rec-success-border" : "text-rec-text-secondary hover:bg-rec-bg-muted"}`}
           aria-label="Ir a inicio"
         >
-          <RecMark className={isCollapsedDesktop ? "h-6 w-6" : "h-8 w-8"} />
+          <RecMark compact className={isCollapsedDesktop ? "h-6 w-6" : "h-8 w-8"} />
           {!isCollapsedDesktop && <span>Inicio</span>}
         </Link>
         <button
@@ -656,7 +656,7 @@ export default function Sidebar({
                 className={`flex min-w-0 w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm text-rec-text-secondary transition hover:bg-rec-bg-muted ${isCollapsedDesktop ? "justify-center px-0" : "justify-start"}`}
                 aria-label={`Ir a perfil (${displayName})`}
               >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rec-primary text-xs font-semibold text-rec-text-on-media" aria-hidden>
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rec-primary text-xs font-semibold text-rec-text-on-primary" aria-hidden>
                   {initials || "•"}
                 </span>
                 {!isCollapsedDesktop && (

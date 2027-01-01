@@ -91,7 +91,7 @@ function ChapterSection({
       <div className="flex flex-col gap-4 border-b border-rec-border-subtle pb-6 md:flex-row md:items-start md:justify-between">
         <div className="min-w-0 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-rec-primary text-xs font-black text-rec-text-on-media">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-rec-primary text-xs font-black text-rec-text-on-primary">
               {String(index + 1).padStart(2, "0")}
             </span>
             <span className="text-xs font-semibold uppercase tracking-[0.2em] text-rec-text-subtle">Capítulo</span>
@@ -246,10 +246,10 @@ export default function UserManualExperience() {
 
             <div className="rounded-2xl border border-rec-border-default bg-rec-bg-elevated p-5">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex rounded-xl bg-rec-primary p-2.5 text-rec-text-on-media">
+                <div className="inline-flex rounded-xl bg-rec-primary p-2.5 text-rec-text-on-primary">
                   <FiLayers className="h-6 w-6" aria-hidden />
                 </div>
-                <span className="rounded-full bg-rec-primary px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rec-text-on-media">
+                <span className="rounded-full bg-rec-primary px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-rec-text-on-primary">
                   Aquí estás
                 </span>
               </div>
@@ -304,7 +304,7 @@ export default function UserManualExperience() {
             </button>
             <Link
               href="/login"
-              className="inline-flex items-center justify-center gap-2 rounded-2xl bg-rec-text-primary px-5 py-2.5 text-sm font-bold text-rec-text-on-media transition hover:opacity-90"
+              className="inline-flex items-center justify-center gap-2 rounded-2xl bg-rec-text-primary px-5 py-2.5 text-sm font-bold text-rec-text-on-inverse transition hover:opacity-90"
             >
               Iniciar sesión
               <FiArrowRight className="h-4 w-4" />
@@ -550,9 +550,9 @@ export default function UserManualExperience() {
           </section>
 
           {/* CTA */}
-          <section className="mt-12 overflow-hidden rounded-3xl bg-gradient-to-br from-rec-primary-strong to-rec-primary px-6 py-12 text-center text-rec-text-on-media md:px-10">
+          <section className="mt-12 overflow-hidden rounded-3xl bg-gradient-to-br from-rec-primary-strong to-rec-primary px-6 py-12 text-center text-rec-text-on-primary md:px-10">
             <h2 className="text-2xl font-bold md:text-3xl">¿Listo para aplicarlo?</h2>
-            <p className="mx-auto mt-3 max-w-md text-sm text-rec-text-on-media/85">
+            <p className="mx-auto mt-3 max-w-md text-sm text-rec-text-on-primary">
               Inicia sesión y combina este manual con el tour interactivo de tu rol.
             </p>
             <div className="mt-8 flex flex-wrap justify-center gap-3">
@@ -565,7 +565,7 @@ export default function UserManualExperience() {
               </Link>
               <Link
                 href="/Contacto"
-                className="inline-flex items-center gap-2 rounded-2xl border border-white/40 px-6 py-3 text-sm font-bold text-rec-text-on-media transition hover:bg-white/10"
+                className="inline-flex items-center gap-2 rounded-2xl border border-rec-text-on-primary/40 px-6 py-3 text-sm font-bold text-rec-text-on-primary transition hover:bg-rec-text-on-primary/10"
               >
                 Contacto
               </Link>
@@ -610,21 +610,21 @@ export default function UserManualExperience() {
                   <button
                     type="button"
                     onClick={() => setRoleWithHash("docente")}
-                    className={`rounded-lg py-2 text-left text-xs font-bold pl-2 ${role === "docente" ? "bg-rec-primary text-rec-text-on-media" : ""}`}
+                    className={`rounded-lg py-2 text-left text-xs font-bold pl-2 ${role === "docente" ? "bg-rec-primary text-rec-text-on-primary" : ""}`}
                   >
                     Docente
                   </button>
                   <button
                     type="button"
                     onClick={() => setRoleWithHash("secretaria")}
-                    className={`rounded-lg py-2 text-left text-xs font-bold pl-2 ${role === "secretaria" ? "bg-rec-primary text-rec-text-on-media" : ""}`}
+                    className={`rounded-lg py-2 text-left text-xs font-bold pl-2 ${role === "secretaria" ? "bg-rec-primary text-rec-text-on-primary" : ""}`}
                   >
                     Secretaría
                   </button>
                   <button
                     type="button"
                     onClick={() => setRoleWithHash("estudiante")}
-                    className={`rounded-lg py-2 text-left text-xs font-bold pl-2 ${role === "estudiante" ? "bg-rec-primary text-rec-text-on-media" : ""}`}
+                    className={`rounded-lg py-2 text-left text-xs font-bold pl-2 ${role === "estudiante" ? "bg-rec-primary text-rec-text-on-primary" : ""}`}
                   >
                     Estudiante
                   </button>

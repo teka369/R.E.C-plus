@@ -444,7 +444,7 @@ export default function RecoveryCountdownBanner() {
       data-recovery-countdown
       style={stylePos}
       className={`select-none shadow-xl shadow-rec-primary/25 motion-safe:transition-all motion-safe:duration-300 motion-safe:ease-out ${cursorClass} ${
-        expanded ? "w-[280px] rounded-2xl bg-rec-primary-strong text-rec-text-on-media" : "rounded-full bg-rec-primary-strong text-rec-text-on-media hover:bg-rec-primary-strong"
+        expanded ? "w-[280px] rounded-2xl bg-rec-primary-strong text-rec-text-on-primary" : "rounded-full bg-rec-primary-strong text-rec-text-on-primary hover:bg-rec-primary-strong"
       }`}
       onMouseDown={startDragMouse}
       onTouchStart={startDragTouch}
@@ -476,19 +476,19 @@ export default function RecoveryCountdownBanner() {
                 e.stopPropagation();
                 collapse();
               }}
-              className="cursor-default rounded-md p-1 text-lg leading-none text-rec-text-on-media/90 hover:bg-rec-primary/80"
+              className="cursor-default rounded-md p-1 text-lg leading-none text-rec-text-on-primary/90 hover:bg-rec-primary/80"
               aria-label="Cerrar panel"
             >
               ×
             </button>
           </div>
           <div className="px-3 py-4 text-center">
-            <div className="grid grid-cols-4 gap-1 text-rec-text-on-media">
+            <div className="grid grid-cols-4 gap-1 text-rec-text-on-primary">
               <div>
                 <div className="text-2xl font-bold tabular-nums leading-tight">
                   {String(remainingParts.days).padStart(2, "0")}
                 </div>
-                <div className="text-[10px] font-medium uppercase tracking-wide text-rec-text-on-media/90">
+                <div className="text-[10px] font-medium uppercase tracking-wide text-rec-text-on-primary/90">
                   días
                 </div>
               </div>
@@ -496,7 +496,7 @@ export default function RecoveryCountdownBanner() {
                 <div className="text-2xl font-bold tabular-nums leading-tight">
                   {String(remainingParts.hours).padStart(2, "0")}
                 </div>
-                <div className="text-[10px] font-medium uppercase tracking-wide text-rec-text-on-media/90">
+                <div className="text-[10px] font-medium uppercase tracking-wide text-rec-text-on-primary/90">
                   hrs
                 </div>
               </div>
@@ -504,7 +504,7 @@ export default function RecoveryCountdownBanner() {
                 <div className="text-2xl font-bold tabular-nums leading-tight">
                   {String(remainingParts.minutes).padStart(2, "0")}
                 </div>
-                <div className="text-[10px] font-medium uppercase tracking-wide text-rec-text-on-media/90">
+                <div className="text-[10px] font-medium uppercase tracking-wide text-rec-text-on-primary/90">
                   min
                 </div>
               </div>
@@ -512,12 +512,12 @@ export default function RecoveryCountdownBanner() {
                 <div className="text-2xl font-bold tabular-nums leading-tight">
                   {String(remainingParts.seconds).padStart(2, "0")}
                 </div>
-                <div className="text-[10px] font-medium uppercase tracking-wide text-rec-text-on-media/90">
+                <div className="text-[10px] font-medium uppercase tracking-wide text-rec-text-on-primary/90">
                   seg
                 </div>
               </div>
             </div>
-            <p className="mt-4 text-xs text-rec-text-on-media/95">
+            <p className="mt-4 text-xs text-rec-text-on-primary/95">
               Cierra el {fmtEndAt(config.endAt)}
             </p>
           </div>
@@ -530,7 +530,7 @@ export default function RecoveryCountdownBanner() {
                 e.stopPropagation();
                 goRecoveries();
               }}
-              className="w-full cursor-default rounded-xl bg-rec-bg-elevated/10 px-3 py-2 text-center text-sm font-semibold text-rec-text-on-media transition hover:bg-rec-bg-elevated/20"
+              className="w-full cursor-default rounded-xl bg-rec-bg-elevated/10 px-3 py-2 text-center text-sm font-semibold text-rec-text-on-primary transition hover:bg-rec-bg-elevated/20"
             >
               → Ver recuperaciones
             </button>
