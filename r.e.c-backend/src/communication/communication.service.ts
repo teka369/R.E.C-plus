@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import {
+  Prisma,
   FeedbackEstado as PrismaFeedbackEstado,
   FeedbackTipo as PrismaFeedbackTipo,
 } from '@prisma/client';
@@ -26,6 +27,7 @@ import {
 import { FirebaseAdminService } from '../services/firebase-admin.service';
 import { UsersService } from '../users/users.service';
 import { currentEnrollment } from '../common/current-enrollment';
+import { feedbackTenantWhere } from '../common/feedback-tenant-scope';
 import {
   hasTeacherCurriculum,
   readTeacherCurriculum,
@@ -331,6 +333,40 @@ export class CommunicationService extends TenantScopedService {
     return { deleted: true };
   }
 
+  /** The page and its total share one predicate and one read snapshot. */
+  private async feedbackPageWithParts(
+    db: Prisma.TransactionClient,
+    where: Prisma.FeedbackWhereInput,
+    pagination: PaginationQuery,
+  ) {
+    const { skip, take, page, limit } = paginateParams(pagination);
+    const [data, total] = await Promise.all([
+      db.feedback.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        include: {
+          feedbackStrengths: { orderBy: { orden: 'asc' } },
+          feedbackImprovements: { orderBy: { orden: 'asc' } },
+        },
+        skip,
+        take,
+      }),
+      db.feedback.count({ where }),
+    ]);
+    return buildPaginatedResult(
+      data.map((fb) => ({
+        ...fb,
+        strengths: { items: (fb.feedbackStrengths ?? []).map((x) => x.texto) },
+        improvements: {
+          items: (fb.feedbackImprovements ?? []).map((x) => x.texto),
+        },
+      })),
+      total,
+      page,
+      limit,
+    );
+  }
+
   async listFeedbackByGroup(
     groupId: number,
     actor: Actor,
@@ -340,81 +376,24 @@ export class CommunicationService extends TenantScopedService {
       throw new ForbiddenException(
         'El administrador de plataforma no gestiona observaciones individuales',
       );
-    const { skip, take, page, limit } = paginateParams(pagination);
-    if (actor.role === UserRole.SECRETARIA) {
-      const where = {
-        groupId,
-        group: { institutionId: this.getActorInstitutionId(actor) },
-      };
-      const [data, total] = await Promise.all([
-        this.prisma.feedback.findMany({
-          where,
-          orderBy: { createdAt: 'desc' },
-          include: {
-            feedbackStrengths: { orderBy: { orden: 'asc' } },
-            feedbackImprovements: { orderBy: { orden: 'asc' } },
-          },
-          skip,
-          take,
-        }),
-        this.prisma.feedback.count({ where }),
-      ]);
-      return buildPaginatedResult(
-        data.map((fb) => ({
-          ...fb,
-          strengths: {
-            items: (fb.feedbackStrengths ?? []).map((x) => x.texto),
-          },
-          improvements: {
-            items: (fb.feedbackImprovements ?? []).map((x) => x.texto),
-          },
-        })),
-        total,
-        page,
-        limit,
-      );
-    }
-    if (actor.role === UserRole.PROFESOR) {
-      const teaches = await hasTeacherCurriculum(
-        this.prisma,
-        this.getActorInstitutionId(actor),
-        actor.userId,
-        { groupId },
-      );
-      if (!teaches) throw new ForbiddenException('No enseña en este grupo');
-      const where = {
-        groupId,
-        group: { institutionId: this.getActorInstitutionId(actor) },
-      };
-      const [data, total] = await Promise.all([
-        this.prisma.feedback.findMany({
-          where,
-          orderBy: { createdAt: 'desc' },
-          include: {
-            feedbackStrengths: { orderBy: { orden: 'asc' } },
-            feedbackImprovements: { orderBy: { orden: 'asc' } },
-          },
-          skip,
-          take,
-        }),
-        this.prisma.feedback.count({ where }),
-      ]);
-      return buildPaginatedResult(
-        data.map((fb) => ({
-          ...fb,
-          strengths: {
-            items: (fb.feedbackStrengths ?? []).map((x) => x.texto),
-          },
-          improvements: {
-            items: (fb.feedbackImprovements ?? []).map((x) => x.texto),
-          },
-        })),
-        total,
-        page,
-        limit,
-      );
-    }
-    throw new ForbiddenException('No autorizado');
+    if (actor.role !== UserRole.SECRETARIA && actor.role !== UserRole.PROFESOR)
+      throw new ForbiddenException('No autorizado');
+    const school = this.getActorInstitutionId(actor);
+    return this.prisma.$transaction(
+      async (tx) => {
+        if (
+          actor.role === UserRole.PROFESOR &&
+          !(await hasTeacherCurriculum(tx, school, actor.userId, { groupId }))
+        )
+          throw new ForbiddenException('No enseña en este grupo');
+        return this.feedbackPageWithParts(
+          tx,
+          { groupId, ...feedbackTenantWhere(school) },
+          pagination,
+        );
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   }
 
   async listFeedbackByStudent(
@@ -426,81 +405,57 @@ export class CommunicationService extends TenantScopedService {
       throw new ForbiddenException(
         'El administrador de plataforma no gestiona observaciones individuales',
       );
-    const { skip, take, page, limit } = paginateParams(pagination);
-    if (
+    const personalHistory =
       actor.role === UserRole.SECRETARIA ||
-      (actor.role === UserRole.ESTUDIANTE && actor.userId === studentId)
-    ) {
-      const where = {
-        studentId,
-        group: { institutionId: this.getActorInstitutionId(actor) },
-      };
-      const [data, total] = await Promise.all([
-        this.prisma.feedback.findMany({
-          where,
-          orderBy: { createdAt: 'desc' },
-          include: {
-            feedbackStrengths: { orderBy: { orden: 'asc' } },
-            feedbackImprovements: { orderBy: { orden: 'asc' } },
-          },
-          skip,
-          take,
-        }),
-        this.prisma.feedback.count({ where }),
-      ]);
-      return buildPaginatedResult(
-        data.map((fb) => ({
-          ...fb,
-          strengths: {
-            items: (fb.feedbackStrengths ?? []).map((x) => x.texto),
-          },
-          improvements: {
-            items: (fb.feedbackImprovements ?? []).map((x) => x.texto),
-          },
-        })),
-        total,
-        page,
-        limit,
-      );
-    }
-    // Only teachers can inspect another student's current assigned groups.
-    // Students retain their own historical observations in the branch above.
-    if (actor.role !== UserRole.PROFESOR)
+      (actor.role === UserRole.ESTUDIANTE && actor.userId === studentId);
+    if (!personalHistory && actor.role !== UserRole.PROFESOR)
       throw new ForbiddenException('No autorizado');
-    const studentGroups = await this.prisma.studentGroup.findMany({
-      where: {
-        studentId,
-        ...currentEnrollment(this.getActorInstitutionId(actor)),
+    const school = this.getActorInstitutionId(actor);
+    return this.prisma.$transaction(
+      async (tx) => {
+        const base = { studentId, ...feedbackTenantWhere(school) };
+        if (personalHistory)
+          return this.feedbackPageWithParts(tx, base, pagination);
+
+        // Teachers can inspect another student's current assigned groups;
+        // personal/secretarial history above is not restricted to enrollment.
+        const { skip, take, page, limit } = paginateParams(pagination);
+        const studentGroups = await tx.studentGroup.findMany({
+          where: { studentId, ...currentEnrollment(school) },
+          select: { groupId: true },
+        });
+        const groupIds = studentGroups.map((g) => g.groupId);
+        if (groupIds.length === 0)
+          return buildPaginatedResult([], 0, page, limit);
+        const teacherGroups = await readTeacherCurriculum(
+          tx,
+          school,
+          actor.userId,
+          {
+            groupIds,
+          },
+        );
+        const allowedGroupIds = [
+          ...new Set(teacherGroups.map((row) => row.groupId)),
+        ];
+        if (allowedGroupIds.length === 0)
+          throw new ForbiddenException(
+            'No autorizado para ver feedback de este estudiante',
+          );
+        const where = { ...base, groupId: { in: allowedGroupIds } };
+        const [data, total] = await Promise.all([
+          tx.feedback.findMany({
+            where,
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            skip,
+            take,
+          }),
+          tx.feedback.count({ where }),
+        ]);
+        return buildPaginatedResult(data, total, page, limit);
       },
-      select: { groupId: true },
-    });
-    const groupIds = studentGroups.map((g) => g.groupId);
-    if (groupIds.length === 0) {
-      return buildPaginatedResult([], 0, page, limit);
-    }
-    const teacherGroups = await readTeacherCurriculum(
-      this.prisma,
-      this.getActorInstitutionId(actor),
-      actor.userId,
-      { groupIds },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
-    const allowedGroupIds = teacherGroups.map((row) => row.groupId);
-    if (allowedGroupIds.length === 0) {
-      throw new ForbiddenException(
-        'No autorizado para ver feedback de este estudiante',
-      );
-    }
-    const where = { studentId, groupId: { in: allowedGroupIds } };
-    const [data, total] = await Promise.all([
-      this.prisma.feedback.findMany({
-        where,
-        orderBy: { createdAt: 'desc' },
-        skip,
-        take,
-      }),
-      this.prisma.feedback.count({ where }),
-    ]);
-    return buildPaginatedResult(data, total, page, limit);
   }
 
   // Mensajes

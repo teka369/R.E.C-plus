@@ -22,6 +22,7 @@ describe('CommunicationService (unit)', () => {
       createMany: jest.fn(),
     },
     $queryRaw: jest.fn(),
+    $transaction: jest.fn(),
     group: { findFirst: jest.fn() },
     user: { findFirst: jest.fn(), findUnique: jest.fn() },
     studentGroup: {
@@ -85,6 +86,9 @@ describe('CommunicationService (unit)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prisma.$transaction.mockImplementation(
+      (callback: (tx: typeof prisma) => Promise<unknown>) => callback(prisma),
+    );
     service = new CommunicationService(
       prisma as never,
       appGatewayService as never,
@@ -276,6 +280,63 @@ describe('CommunicationService (unit)', () => {
         ForbiddenException,
       );
     });
+  });
+
+  describe('feedback tenant scope', () => {
+    const scope = {
+      group: { institutionId: 100, grade: { institutionId: 100 } },
+      student: { institutionId: 100 },
+      teacher: { institutionId: 100 },
+      OR: [{ subjectId: null }, { subject: { institutionId: 100 } }],
+    };
+
+    it.each([
+      ['group', secretariaActor],
+      ['group', profesorActor],
+      ['student', secretariaActor],
+      ['student', estudianteActor],
+      ['student', profesorActor],
+    ] as const)(
+      'uses the same coherent institutional scope for %s rows and totals (%j)',
+      async (kind, actor) => {
+        prisma.feedback.findMany.mockResolvedValue([]);
+        prisma.feedback.count.mockResolvedValue(0);
+        prisma.studentGroup.findMany.mockResolvedValue([{ groupId: 10 }]);
+        prisma.$queryRaw.mockResolvedValue([
+          { allowed: true, groupId: 10, subjectId: 3 },
+        ]);
+        const result =
+          kind === 'group'
+            ? await service.listFeedbackByGroup(10, actor, {
+                page: 2,
+                limit: 3,
+              })
+            : await service.listFeedbackByStudent(20, actor, {
+                page: 2,
+                limit: 3,
+              });
+        const where = {
+          ...scope,
+          ...(kind === 'group' ? { groupId: 10 } : { studentId: 20 }),
+          ...(kind === 'student' && actor.role === UserRole.PROFESOR
+            ? { groupId: { in: [10] } }
+            : {}),
+        };
+        expect(result.meta).toEqual({
+          total: 0,
+          page: 2,
+          limit: 3,
+          totalPages: 0,
+        });
+        expect(prisma.feedback.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({ where, skip: 3, take: 3 }),
+        );
+        expect(prisma.feedback.count).toHaveBeenCalledWith({ where });
+        expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+          isolationLevel: 'RepeatableRead',
+        });
+      },
+    );
   });
 
   describe('listFeedbackByGroup', () => {
