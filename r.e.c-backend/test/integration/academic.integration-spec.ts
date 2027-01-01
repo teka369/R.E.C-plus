@@ -106,6 +106,273 @@ describe('Academic integration', () => {
     await app?.close();
   });
 
+  describe('P0 league snapshots', () => {
+    it('keeps detail and ranking stable under concurrent reads and rolls back a failed top-student sync', async () => {
+      const school = tenantA.institution.id;
+      const grade = await prisma.grade.create({
+        data: { institutionId: school, nombre: 'Grado liga C56' },
+      });
+      const group = await prisma.group.create({
+        data: {
+          institutionId: school,
+          gradeId: grade.id,
+          nombre: 'Refuerzo',
+          directorId: tenantA.profesor.id,
+        },
+      });
+      const peer = await prisma.group.create({
+        data: {
+          institutionId: school,
+          gradeId: grade.id,
+          nombre: 'Sin registros',
+        },
+      });
+      const subject = await prisma.subject.create({
+        data: { institutionId: school, nombre: 'Materia liga' },
+      });
+      const period = await prisma.academicPeriod.create({
+        data: {
+          institutionId: school,
+          nombre: 'P1 liga',
+          codigo: 'LIGA-C56',
+          estado: 'ACTIVE',
+          fechaInicio: new Date('2027-01-01'),
+          fechaFin: new Date('2027-12-31'),
+        },
+      });
+      const link = await prisma.groupSubject.create({
+        data: {
+          groupId: group.id,
+          subjectId: subject.id,
+          academicPeriodId: period.id,
+        },
+      });
+      const offering = await prisma.academicOffering.create({
+        data: {
+          groupId: group.id,
+          subjectId: subject.id,
+          academicPeriodId: period.id,
+          groupSubjectId: link.id,
+        },
+      });
+      const student = await prisma.user.create({
+        data: {
+          institutionId: school,
+          nombres: 'Alumno',
+          apellidos: 'Ligas C56',
+          email: `ligas.c56.${school}@test.edu`,
+          password: HASHED_PASSWORD,
+          role: 'ESTUDIANTE',
+        },
+      });
+      await prisma.studentGroup.create({
+        data: {
+          studentId: student.id,
+          groupId: group.id,
+          academicPeriodId: period.id,
+        },
+      });
+      const record = await prisma.studentAcademicRecord.create({
+        data: {
+          studentId: student.id,
+          groupId: group.id,
+          subjectId: subject.id,
+          academicOfferingId: offering.id,
+          notaFinal: 4,
+          progresoMateria: 80,
+          inasistenciasJustificadas: 2,
+        },
+      });
+      // Legacy corruption can cross a Subject FK while the Group, student and
+      // active period are valid. The foreign subject and its grade stay out.
+      const foreignSubject = await prisma.subject.create({
+        data: {
+          institutionId: tenantB.institution.id,
+          nombre: 'Materia reservada ajena C56',
+        },
+      });
+      const foreignLink = await prisma.groupSubject.create({
+        data: {
+          groupId: group.id,
+          subjectId: foreignSubject.id,
+          academicPeriodId: period.id,
+        },
+      });
+      const foreignOffering = await prisma.academicOffering.create({
+        data: {
+          groupId: group.id,
+          subjectId: foreignSubject.id,
+          academicPeriodId: period.id,
+          groupSubjectId: foreignLink.id,
+        },
+      });
+      const foreignRecord = await prisma.studentAcademicRecord.create({
+        data: {
+          studentId: student.id,
+          groupId: group.id,
+          subjectId: foreignSubject.id,
+          academicOfferingId: foreignOffering.id,
+          notaFinal: 10,
+          progresoMateria: 100,
+        },
+      });
+      const previous = await prisma.gradePerformance.create({
+        data: {
+          groupId: group.id,
+          academicPeriodId: period.id,
+          promedioGeneral: 3,
+          aprobacion: 50,
+          inasistenciasJustificadas: 4,
+          inasistenciasInjustificadas: 0,
+          topStudents: {
+            create: { fullName: 'Anterior sintético', average: 3, rank: 1 },
+          },
+        },
+      });
+      const studentToken = await loginUser(app!, student.email);
+      const detail = (groupId = group.id, token = tenantA.secretariaToken) =>
+        request(app!.getHttpServer())
+          .get(`/performance/groups/${groupId}`)
+          .set('Authorization', `Bearer ${token}`);
+      const ranking = (token = tenantA.secretariaToken) =>
+        request(app!.getHttpServer())
+          .get(`/performance/grades/${grade.id}/ranking`)
+          .set('Authorization', `Bearer ${token}`);
+
+      // Simultaneous detail/ranking for an existing row and simultaneous first
+      // materialization of the peer. A conflict must retry the entire snapshot.
+      // Delay only this synthetic first aggregate update so overlapping HTTP
+      // requests see the same older snapshot and contend on the root row.
+      await prisma.$executeRaw`CREATE FUNCTION rec56_delay_refresh() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD."promedioGeneral" = 3 AND NEW."promedioGeneral" = 4 THEN PERFORM pg_sleep(0.18); END IF; RETURN NEW; END $$`;
+      const concurrent = await (async () => {
+        try {
+          await prisma.$executeRaw`CREATE TRIGGER rec56_delay_refresh BEFORE UPDATE ON "GradePerformance" FOR EACH ROW EXECUTE FUNCTION rec56_delay_refresh()`;
+          return await Promise.all([
+            detail(),
+            ranking(),
+            detail(group.id, studentToken),
+            detail(peer.id),
+          ]);
+        } finally {
+          await prisma.$executeRaw`DROP TRIGGER IF EXISTS rec56_delay_refresh ON "GradePerformance"`;
+          await prisma.$executeRaw`DROP FUNCTION IF EXISTS rec56_delay_refresh()`;
+        }
+      })();
+      const [direct, ranked, own, peerFirst] = concurrent;
+      expect([
+        direct.status,
+        ranked.status,
+        own.status,
+        peerFirst.status,
+      ]).toEqual([200, 200, 200, 200]);
+      const expected = {
+        promedioGeneral: 4,
+        asistenciaPromedio: 80,
+        aprobacion: 100,
+        reduccionAusencias: 50,
+        variacionPromedio: 1,
+        variacionAprobacion: 50,
+        tendenciaGeneral: 'POSITIVA',
+        leagueScore: 83.5,
+      };
+      expect(direct.body).toMatchObject({
+        ...expected,
+        mejorAsignatura: subject.nombre,
+      });
+      expect(JSON.stringify(direct.body)).not.toContain(foreignSubject.nombre);
+      expect(own.body).toMatchObject(expected);
+      expect(direct.body).not.toHaveProperty('topStudents');
+      expect(own.body).not.toHaveProperty('topStudents');
+      expect(JSON.stringify(own.body)).not.toContain('Alumno Ligas C56');
+      expect(ranked.body).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            groupId: group.id,
+            score: 83.5,
+            hasStats: true,
+          }),
+          expect.objectContaining({ groupId: peer.id, hasStats: false }),
+        ]),
+      );
+      expect(
+        await prisma.gradePerformance.count({
+          where: { groupId: peer.id, academicPeriodId: period.id },
+        }),
+      ).toBe(1);
+      const persisted = async () =>
+        prisma.gradePerformance.findUniqueOrThrow({
+          where: { id: previous.id },
+          include: { topStudents: { orderBy: { rank: 'asc' } } },
+        });
+      const before = await persisted();
+      expect(before.topStudents).toHaveLength(1);
+      expect(before.topStudents[0]).toMatchObject({
+        fullName: 'Alumno Ligas C56',
+        rank: 1,
+        average: 4,
+      });
+
+      for (let iteration = 0; iteration < 2; iteration++) {
+        const [repeat, again] = await Promise.all([
+          detail(),
+          ranking(studentToken),
+        ]);
+        expect([repeat.status, again.status]).toEqual([200, 200]);
+        expect(repeat.body).toMatchObject(expected);
+        expect(again.body).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ groupId: group.id, score: 83.5 }),
+          ]),
+        );
+      }
+      // Not just equal scores: full root timestamp and child IDs are unchanged.
+      expect(await persisted()).toEqual(before);
+      expect((await detail(peer.id, studentToken)).status).toBe(403);
+      expect((await detail(group.id, tenantB.secretariaToken)).status).toBe(
+        403,
+      );
+      expect((await ranking(tenantB.secretariaToken)).status).toBe(403);
+
+      // Real write changes one fact; a synthetic child failure rolls back both
+      // root and old children. No partial snapshot is announced.
+      await prisma.studentAcademicRecord.update({
+        where: { id: record.id },
+        data: { notaFinal: 3.5 },
+      });
+      await prisma.$executeRaw`CREATE FUNCTION rec56_fail_top_sync() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."fullName" = 'Alumno Ligas C56' THEN RAISE EXCEPTION 'synthetic league child write failure'; END IF; RETURN NEW; END $$`;
+      try {
+        await prisma.$executeRaw`CREATE TRIGGER rec56_fail_top_sync BEFORE INSERT ON "PerformanceTopStudent" FOR EACH ROW EXECUTE FUNCTION rec56_fail_top_sync()`;
+        expect((await detail()).status).toBe(500);
+        expect(await persisted()).toEqual(before);
+      } finally {
+        await prisma.$executeRaw`DROP TRIGGER IF EXISTS rec56_fail_top_sync ON "PerformanceTopStudent"`;
+        await prisma.$executeRaw`DROP FUNCTION IF EXISTS rec56_fail_top_sync()`;
+      }
+      const changed = await detail();
+      expect(changed.status).toBe(200);
+      expect(changed.body).toMatchObject({
+        promedioGeneral: 3.5,
+        variacionPromedio: -0.5,
+        variacionAprobacion: 50,
+        reduccionAusencias: 50,
+        leagueScore: 79,
+      });
+      const committed = await persisted();
+      expect(committed.topStudents).toHaveLength(1);
+      expect(committed.topStudents[0].average).toBe(3.5);
+      expect((await detail()).body).toMatchObject({
+        leagueScore: 79,
+        reduccionAusencias: 50,
+      });
+      expect(await persisted()).toEqual(committed);
+      expect(
+        await prisma.studentAcademicRecord.findUnique({
+          where: { id: foreignRecord.id },
+        }),
+      ).toEqual(foreignRecord);
+    });
+  });
+
   describe('P0 academic catalog deletion preserves history', () => {
     it('preserves enrollment, notes and archived content on DELETE; only unused configuration is disposable', async () => {
       const school = tenantA.institution.id;

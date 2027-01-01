@@ -97,21 +97,34 @@ export class PerformanceService extends TenantScopedService {
     super();
   }
 
-  private async findGroupByGradeName(actor: Actor, grade: string) {
-    const group = await this.prisma.group.findFirst({
+  private async findGroupByGradeName(
+    actor: Actor,
+    grade: string,
+    db: Prisma.TransactionClient,
+  ) {
+    const group = await db.group.findFirst({
       where: {
         nombre: grade,
         institutionId: this.getActorInstitutionId(actor),
+        grade: { institutionId: this.getActorInstitutionId(actor) },
       },
     });
     if (!group) throw new NotFoundException('Grado/Grupo no encontrado');
     return group;
   }
 
-  private async ensureWriteAccess(actor: Actor, groupId: number) {
+  private async ensureWriteAccess(
+    actor: Actor,
+    groupId: number,
+    db: Prisma.TransactionClient,
+  ) {
     if (actor.role === UserRole.SECRETARIA) {
-      const group = await this.prisma.group.findFirst({
-        where: { id: groupId, ...this.scopeToInstitution(actor) },
+      const group = await db.group.findFirst({
+        where: {
+          id: groupId,
+          institutionId: this.getActorInstitutionId(actor),
+          grade: { institutionId: this.getActorInstitutionId(actor) },
+        },
         select: { id: true },
       });
       if (!group) throw new ForbiddenException('Grupo fuera de su institucion');
@@ -119,17 +132,18 @@ export class PerformanceService extends TenantScopedService {
     }
 
     if (actor.role === UserRole.PROFESOR) {
-      const isDirector = await this.prisma.group.findFirst({
+      const isDirector = await db.group.findFirst({
         where: {
           id: groupId,
           directorId: actor.userId,
-          ...this.scopeToInstitution(actor),
+          institutionId: this.getActorInstitutionId(actor),
+          grade: { institutionId: this.getActorInstitutionId(actor) },
         },
       });
       if (isDirector) return;
 
       const assign = await hasTeacherCurriculum(
-        this.prisma,
+        db,
         this.getActorInstitutionId(actor),
         actor.userId,
         { groupId },
@@ -142,10 +156,18 @@ export class PerformanceService extends TenantScopedService {
     );
   }
 
-  private async ensureCanViewGroupPerformance(actor: Actor, groupId: number) {
+  private async ensureCanViewGroupPerformance(
+    actor: Actor,
+    groupId: number,
+    db: Prisma.TransactionClient,
+  ) {
     if (actor.role === UserRole.SECRETARIA) {
-      const group = await this.prisma.group.findFirst({
-        where: { id: groupId, ...this.scopeToInstitution(actor) },
+      const group = await db.group.findFirst({
+        where: {
+          id: groupId,
+          institutionId: this.getActorInstitutionId(actor),
+          grade: { institutionId: this.getActorInstitutionId(actor) },
+        },
         select: { id: true },
       });
       if (!group) throw new ForbiddenException('Grupo fuera de su institucion');
@@ -153,18 +175,19 @@ export class PerformanceService extends TenantScopedService {
     }
 
     if (actor.role === UserRole.PROFESOR) {
-      const isDirector = await this.prisma.group.findFirst({
+      const isDirector = await db.group.findFirst({
         where: {
           id: groupId,
           directorId: actor.userId,
-          ...this.scopeToInstitution(actor),
+          institutionId: this.getActorInstitutionId(actor),
+          grade: { institutionId: this.getActorInstitutionId(actor) },
         },
         select: { id: true },
       });
       if (isDirector) return;
 
       const assignment = await hasTeacherCurriculum(
-        this.prisma,
+        db,
         this.getActorInstitutionId(actor),
         actor.userId,
         { groupId },
@@ -173,10 +196,14 @@ export class PerformanceService extends TenantScopedService {
     }
 
     if (actor.role === UserRole.ESTUDIANTE) {
-      const studentGroup = await this.prisma.studentGroup.findFirst({
+      const studentGroup = await db.studentGroup.findFirst({
         where: {
           studentId: actor.userId,
           ...currentEnrollment(this.getActorInstitutionId(actor)),
+          group: {
+            institutionId: this.getActorInstitutionId(actor),
+            grade: { institutionId: this.getActorInstitutionId(actor) },
+          },
         },
         select: { groupId: true },
       });
@@ -186,10 +213,18 @@ export class PerformanceService extends TenantScopedService {
     throw new ForbiddenException('No autorizado');
   }
 
-  private async ensureCanViewGradePerformance(actor: Actor, gradeId: number) {
+  private async ensureCanViewGradePerformance(
+    actor: Actor,
+    gradeId: number,
+    db: Prisma.TransactionClient,
+  ) {
     if (actor.role === UserRole.SECRETARIA) {
-      const exists = await this.prisma.group.findFirst({
-        where: { gradeId, ...this.scopeToInstitution(actor) },
+      const exists = await db.group.findFirst({
+        where: {
+          gradeId,
+          institutionId: this.getActorInstitutionId(actor),
+          grade: { institutionId: this.getActorInstitutionId(actor) },
+        },
         select: { id: true },
       });
       if (!exists) throw new ForbiddenException('No autorizado');
@@ -197,18 +232,19 @@ export class PerformanceService extends TenantScopedService {
     }
 
     if (actor.role === UserRole.PROFESOR) {
-      const directorGroup = await this.prisma.group.findFirst({
+      const directorGroup = await db.group.findFirst({
         where: {
           gradeId,
           directorId: actor.userId,
-          ...this.scopeToInstitution(actor),
+          institutionId: this.getActorInstitutionId(actor),
+          grade: { institutionId: this.getActorInstitutionId(actor) },
         },
         select: { id: true },
       });
       if (directorGroup) return;
 
       const assignment = await hasTeacherCurriculum(
-        this.prisma,
+        db,
         this.getActorInstitutionId(actor),
         actor.userId,
         { gradeId },
@@ -217,10 +253,14 @@ export class PerformanceService extends TenantScopedService {
     }
 
     if (actor.role === UserRole.ESTUDIANTE) {
-      const studentGroup = await this.prisma.studentGroup.findFirst({
+      const studentGroup = await db.studentGroup.findFirst({
         where: {
           studentId: actor.userId,
           ...currentEnrollment(this.getActorInstitutionId(actor)),
+          group: {
+            institutionId: this.getActorInstitutionId(actor),
+            grade: { institutionId: this.getActorInstitutionId(actor) },
+          },
         },
         include: { group: true },
       });
@@ -332,100 +372,190 @@ export class PerformanceService extends TenantScopedService {
     };
   }
 
-  private async getPersistedGroupPerformance(
-    groupId: number,
-    academicPeriodId: number,
+  /** Re-evaluate the complete permission + facts + persistence unit after a
+   * serialization race. Never return a rolled-back candidate or retry unrelated errors.
+   * No explicit school/academic row locks: only changing the derived snapshot contends. */
+  private async withLeagueSnapshot<T>(
+    operation: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this.prisma.$transaction(operation, {
+          isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+        });
+      } catch (error) {
+        // The only unique write in this transaction is the derived (group,
+        // period) row; a concurrent first materialization can also return P2002.
+        if (
+          !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+          (error.code !== 'P2034' && error.code !== 'P2002')
+        )
+          throw error;
+        if (attempt >= 2)
+          throw new ConflictException(
+            'Las estadísticas se están actualizando. Intenta de nuevo.',
+          );
+        await new Promise((resolve) => setTimeout(resolve, 12 * (attempt + 1)));
+      }
+    }
+  }
+
+  private async activeLeaguePeriod(
+    db: Prisma.TransactionClient,
+    school: number,
   ) {
-    return this.prisma.gradePerformance.findUnique({
-      where: { groupId_academicPeriodId: { groupId, academicPeriodId } },
+    const period = await db.academicPeriod.findFirst({
+      where: { estado: 'ACTIVE', institutionId: school },
+      select: { id: true },
     });
+    if (!period)
+      throw new NotFoundException(
+        'No hay período académico activo. Contacta a Secretaría.',
+      );
+    return period.id;
+  }
+
+  /** Retain the last observed change for each metric independently. A GET with
+   * unchanged source values must not manufacture a new zero delta. */
+  private lastChange(
+    current: number | null,
+    previous: number | null | undefined,
+    savedDelta: number | null | undefined,
+  ) {
+    if (current == null || previous == null) return null;
+    return current === previous
+      ? (savedDelta ?? null)
+      : Number((current - previous).toFixed(2));
   }
 
   private async recomputeGroupPerformance(
+    db: Prisma.TransactionClient,
     groupId: number,
+    school: number,
+    expected?: { gradeId: number; periodId: number },
   ): Promise<RecomputedGradePerformance> {
-    const group = await this.prisma.group.findUnique({
-      where: { id: groupId },
-      include: {
-        grade: true,
-        subjects: {
-          where: { isActive: true, subject: { deletedAt: null } },
-          include: { subject: true },
+    const group = await db.group.findUnique({
+      where: {
+        id: groupId,
+        institutionId: school,
+        grade: { institutionId: school },
+        ...(expected ? { gradeId: expected.gradeId } : {}),
+      },
+      select: {
+        id: true,
+        institutionId: true,
+        _count: {
+          select: {
+            subjects: {
+              where: {
+                isActive: true,
+                subject: { institutionId: school, deletedAt: null },
+              },
+            },
+          },
         },
       },
     });
     if (!group) throw new NotFoundException('Grupo no encontrado');
 
-    const activePeriod = await this.prisma.academicPeriod.findFirst({
-      where: { estado: 'ACTIVE', institutionId: group.institutionId },
-      select: { id: true },
-    });
-    if (!activePeriod) {
-      throw new NotFoundException(
-        'No hay período académico activo. Contacta a Secretaría.',
+    const periodId = await this.activeLeaguePeriod(db, school);
+    if (expected && periodId !== expected.periodId)
+      throw new ConflictException(
+        'El período académico cambió. Actualiza las ligas.',
       );
-    }
-    const previous = await this.getPersistedGroupPerformance(
-      groupId,
-      activePeriod.id,
-    );
 
-    const records = await this.prisma.studentAcademicRecord.findMany({
+    const previousWithTop = await db.gradePerformance.findUnique({
+      where: {
+        groupId_academicPeriodId: { groupId, academicPeriodId: periodId },
+      },
+      include: {
+        topStudents: {
+          select: { fullName: true, average: true, rank: true },
+          orderBy: [{ rank: 'asc' }, { id: 'asc' }],
+        },
+      },
+    });
+    // Keep individual names out of the aggregate response, even on a no-op.
+    const previous = previousWithTop
+      ? (({ topStudents, ...row }) => ({ row, topStudents }))(previousWithTop)
+      : null;
+    const previousRow = previous?.row ?? null;
+
+    const records = await db.studentAcademicRecord.findMany({
       where: {
         groupId,
+        // A corrupt legacy offering can still have a foreign subject FK.
+        // It must never contribute grade facts or another school’s subject name.
+        subject: { institutionId: school },
         academicOffering: {
-          academicPeriodId: activePeriod.id,
+          academicPeriodId: periodId,
           deletedAt: null,
         },
         student: {
           studentGroups: {
             some: {
+              ...currentEnrollment(school),
               groupId,
-              ...currentEnrollment(group.institutionId),
-              academicPeriodId: activePeriod.id,
+              academicPeriodId: periodId,
             },
           },
         },
       },
-      include: {
-        subject: true,
-        student: {
-          select: {
-            id: true,
-            nombres: true,
-            apellidos: true,
-          },
-        },
+      select: {
+        studentId: true,
+        subjectId: true,
+        academicOfferingId: true,
+        notaFinal: true,
+        progresoMateria: true,
+        inasistenciasJustificadas: true,
+        inasistenciasInjustificadas: true,
+        subject: { select: { nombre: true } },
+        student: { select: { nombres: true, apellidos: true } },
       },
+      orderBy: [{ studentId: 'asc' }, { subjectId: 'asc' }, { id: 'asc' }],
     });
 
-    // Batch-fetch evaluation grades para calcular promedios (reemplaza parcial1-4)
-    const studentGroups = await this.prisma.studentGroup.findMany({
-      where: {
-        groupId,
-        ...currentEnrollment(group.institutionId),
-        academicPeriodId: activePeriod.id,
-      },
-      select: { id: true, studentId: true },
-    });
+    // Final grades are already authoritative. Only load fallback evaluations
+    // for records with no final grade, avoiding a whole extra enrollment and
+    // evaluation read for a fully finalized group (zero counts as final).
+    const fallbackRecords = records.filter(
+      (record) => record.notaFinal == null && record.academicOfferingId != null,
+    );
+    const fallbackStudentIds = [
+      ...new Set(fallbackRecords.map((record) => record.studentId)),
+    ];
+    const studentGroups =
+      fallbackStudentIds.length > 0
+        ? await db.studentGroup.findMany({
+            where: {
+              groupId,
+              studentId: { in: fallbackStudentIds },
+              ...currentEnrollment(school),
+              academicPeriodId: periodId,
+            },
+            select: { id: true, studentId: true },
+          })
+        : [];
     const sgByStudentId = new Map(
       studentGroups.map((sg) => [sg.studentId, sg.id]),
     );
-    const offeringIds = Array.from(
-      new Set(
-        records
-          .map((r) => r.academicOfferingId)
+    const offeringIds = [
+      ...new Set(
+        fallbackRecords
+          .map((record) => record.academicOfferingId)
           .filter((id): id is number => id != null),
       ),
-    );
+    ];
     const allEvalGrades =
-      offeringIds.length > 0
-        ? await this.prisma.evaluationGrade.findMany({
+      offeringIds.length > 0 && studentGroups.length > 0
+        ? await db.evaluationGrade.findMany({
             where: {
               studentGroupId: { in: studentGroups.map((sg) => sg.id) },
               academicEvaluation: { academicOfferingId: { in: offeringIds } },
             },
-            include: {
+            select: {
+              studentGroupId: true,
+              nota: true,
               academicEvaluation: { select: { academicOfferingId: true } },
             },
           })
@@ -438,34 +568,30 @@ export class PerformanceService extends TenantScopedService {
       evalGradesIndex.set(key, list);
     });
 
-    const materialsCount = await this.prisma.studyMaterial.count({
+    const materialsCount = await db.studyMaterial.count({
       where: { groupId },
     });
-    const activeSyllabiCount = await this.prisma.syllabus.count({
+    const activeSyllabiCount = await db.syllabus.count({
       where: { groupId, status: SyllabusStatus.ACTIVO },
     });
-    const recoveryRows = await this.prisma.recoveryRequest.findMany({
+    const recoveryCounts = await db.recoveryRequest.groupBy({
+      by: ['status'],
       where: { groupId },
-      select: { status: true },
+      _count: { _all: true },
     });
 
     const normalized = records.map((record) => {
+      if (record.notaFinal != null)
+        return { record, gradeValue: record.notaFinal };
       const sgId = sgByStudentId.get(record.studentId);
       const offeringId = record.academicOfferingId;
       const evalGrades =
         sgId != null && offeringId != null
           ? (evalGradesIndex.get(`${sgId}_${offeringId}`) ?? [])
           : [];
-      const promedioMateria = this.computePromedioFromEvalGrades(evalGrades);
-      const gradeValue =
-        record.notaFinal != null ? record.notaFinal : promedioMateria;
-      const ausenciasTotal =
-        record.inasistenciasJustificadas + record.inasistenciasInjustificadas;
       return {
         record,
-        gradeValue,
-        promedioMateria,
-        ausenciasTotal,
+        gradeValue: this.computePromedioFromEvalGrades(evalGrades),
       };
     });
 
@@ -473,7 +599,9 @@ export class PerformanceService extends TenantScopedService {
       .map((item) => item.gradeValue)
       .filter((v): v is number => typeof v === 'number');
     const maxObservedGrade =
-      gradeValues.length > 0 ? Math.max(...gradeValues) : 10;
+      gradeValues.length > 0
+        ? gradeValues.reduce((max, value) => Math.max(max, value), -Infinity)
+        : 10;
     const passingThreshold = maxObservedGrade <= 5 ? 3 : 7;
 
     const promedioGeneral = this.average(gradeValues);
@@ -528,15 +656,20 @@ export class PerformanceService extends TenantScopedService {
     let mejorAsignaturaAvg: number | null = null;
     let porcentajeCursoMayorAsistencia: number | null = null;
 
-    bySubject.forEach((entry) => {
+    let bestSubjectId: number | null = null;
+    bySubject.forEach((entry, subjectId) => {
       const avgGrade = this.average(entry.grades);
       const avgProgress = this.average(entry.progress);
       if (
         avgGrade != null &&
-        (mejorAsignaturaAvg == null || avgGrade > mejorAsignaturaAvg)
+        (mejorAsignaturaAvg == null ||
+          avgGrade > mejorAsignaturaAvg ||
+          (avgGrade === mejorAsignaturaAvg &&
+            (bestSubjectId == null || subjectId < bestSubjectId)))
       ) {
         mejorAsignaturaAvg = avgGrade;
         mejorAsignatura = entry.name;
+        bestSubjectId = subjectId;
       }
       if (
         avgProgress != null &&
@@ -560,50 +693,68 @@ export class PerformanceService extends TenantScopedService {
       byStudent.set(studentId, existing);
     });
 
-    const topStudents = Array.from(byStudent.values())
-      .map((entry) => ({
+    const topStudents = Array.from(byStudent.entries())
+      .map(([studentId, entry]) => ({
+        studentId,
         fullName: entry.fullName,
         average: this.average(entry.grades),
       }))
       .filter(
-        (entry): entry is { fullName: string; average: number } =>
+        (
+          entry,
+        ): entry is { studentId: number; fullName: string; average: number } =>
           typeof entry.average === 'number',
       )
-      .sort((a, b) => b.average - a.average)
-      .slice(0, 3);
+      .sort((a, b) => b.average - a.average || a.studentId - b.studentId)
+      .slice(0, 3)
+      .map(({ fullName, average }, index) => ({
+        fullName,
+        average,
+        rank: index + 1,
+      }));
 
-    const variacionPromedio =
-      previous?.promedioGeneral != null && promedioGeneral != null
-        ? Number((promedioGeneral - previous.promedioGeneral).toFixed(2))
-        : null;
-
-    const variacionAprobacion =
-      previous?.aprobacion != null && aprobacion != null
-        ? Number((aprobacion - previous.aprobacion).toFixed(2))
-        : null;
-
+    const variacionPromedio = this.lastChange(
+      promedioGeneral,
+      previousRow?.promedioGeneral,
+      previousRow?.variacionPromedio,
+    );
+    const variacionAprobacion = this.lastChange(
+      aprobacion,
+      previousRow?.aprobacion,
+      previousRow?.variacionAprobacion,
+    );
     const previousTotalAusencias =
-      (previous?.inasistenciasJustificadas ?? 0) +
-      (previous?.inasistenciasInjustificadas ?? 0);
+      (previousRow?.inasistenciasJustificadas ?? 0) +
+      (previousRow?.inasistenciasInjustificadas ?? 0);
     const reduccionAusencias =
-      previous != null && previousTotalAusencias > 0
-        ? Number(
-            (
-              ((previousTotalAusencias - totalAusencias) /
-                previousTotalAusencias) *
-              100
-            ).toFixed(2),
-          )
-        : null;
+      previousRow == null ||
+      (previousRow.inasistenciasJustificadas == null &&
+        previousRow.inasistenciasInjustificadas == null)
+        ? null
+        : previousTotalAusencias === totalAusencias
+          ? (previousRow.reduccionAusencias ?? null)
+          : previousTotalAusencias > 0
+            ? Number(
+                (
+                  ((previousTotalAusencias - totalAusencias) /
+                    previousTotalAusencias) *
+                  100
+                ).toFixed(2),
+              )
+            : null;
 
-    const completedRecoveries = recoveryRows.filter(
-      (row) => row.status === 'COMPLETED',
-    ).length;
+    const recoveryTotal = recoveryCounts.reduce(
+      (total, row) => total + row._count._all,
+      0,
+    );
+    const completedRecoveries =
+      recoveryCounts.find((row) => row.status === 'COMPLETED')?._count._all ??
+      0;
     const recoveryCompletionRate =
-      recoveryRows.length > 0
-        ? Number(((completedRecoveries / recoveryRows.length) * 100).toFixed(2))
+      recoveryTotal > 0
+        ? Number(((completedRecoveries / recoveryTotal) * 100).toFixed(2))
         : null;
-    const subjectsCount = Math.max(1, group.subjects.length);
+    const subjectsCount = Math.max(1, group._count.subjects);
     const resourcesPerSubject = Number(
       (materialsCount / subjectsCount).toFixed(2),
     );
@@ -612,9 +763,9 @@ export class PerformanceService extends TenantScopedService {
     );
 
     const trendSignals = [
-      variacionPromedio != null ? (variacionPromedio > 0 ? 1 : -1) : 0,
-      variacionAprobacion != null ? (variacionAprobacion > 0 ? 1 : -1) : 0,
-      reduccionAusencias != null ? (reduccionAusencias > 0 ? 1 : -1) : 0,
+      Math.sign(variacionPromedio ?? 0),
+      Math.sign(variacionAprobacion ?? 0),
+      Math.sign(reduccionAusencias ?? 0),
       recoveryCompletionRate != null
         ? recoveryCompletionRate >= 60
           ? 1
@@ -632,59 +783,65 @@ export class PerformanceService extends TenantScopedService {
             ? 'EN_RIESGO'
             : 'MIXTA';
 
-    const updated = await this.prisma.gradePerformance.upsert({
-      where: {
-        groupId_academicPeriodId: {
-          groupId,
-          academicPeriodId: activePeriod.id,
-        },
-      },
-      update: {
-        promedioGeneral,
-        asistenciaPromedio,
-        aprobacion,
-        mejorAsignatura,
-        inasistenciasJustificadas,
-        inasistenciasInjustificadas,
-        porcentajeCursoMayorAsistencia,
-        variacionPromedio,
-        variacionAprobacion,
-        reduccionAusencias,
-        tendenciaGeneral,
-      },
-      create: {
-        groupId,
-        academicPeriodId: activePeriod.id,
-        promedioGeneral,
-        asistenciaPromedio,
-        aprobacion,
-        mejorAsignatura,
-        inasistenciasJustificadas,
-        inasistenciasInjustificadas,
-        porcentajeCursoMayorAsistencia,
-        variacionPromedio,
-        variacionAprobacion,
-        reduccionAusencias,
-        tendenciaGeneral,
-      },
-    });
-
-    // Sincronizar PerformanceTopStudent
-    await this.prisma.performanceTopStudent.deleteMany({
-      where: { gradePerformanceId: updated.id },
-    });
-    if (topStudents.length > 0) {
-      await this.prisma.performanceTopStudent.createMany({
-        data: topStudents.map((entry, index) => ({
-          gradePerformanceId: updated.id,
-          fullName: entry.fullName,
-          average: entry.average,
-          rank: index + 1,
-        })),
+    const values = {
+      promedioGeneral,
+      asistenciaPromedio,
+      aprobacion,
+      mejorAsignatura,
+      inasistenciasJustificadas,
+      inasistenciasInjustificadas,
+      porcentajeCursoMayorAsistencia,
+      variacionPromedio,
+      variacionAprobacion,
+      reduccionAusencias,
+      tendenciaGeneral,
+    };
+    const persistedTop = previous?.topStudents ?? [];
+    const topChanged =
+      persistedTop.length !== topStudents.length ||
+      topStudents.some((entry, index) => {
+        const stored = persistedTop[index];
+        return (
+          !stored ||
+          stored.fullName !== entry.fullName ||
+          stored.average !== entry.average ||
+          stored.rank !== entry.rank
+        );
       });
-    }
+    const unchanged =
+      previousRow != null &&
+      (Object.keys(values) as (keyof typeof values)[]).every(
+        (key) => previousRow[key] === values[key],
+      );
 
-    const row = updated;
+    let row: GradePerformanceRow;
+    if (unchanged && !topChanged) {
+      // No upsert, updatedAt churn or deleted/reinserted children for an identical read.
+      row = previousRow;
+    } else {
+      // Even if only the children changed, write the root first. Its unique
+      // (group, period) row serializes conflicting refreshes under RepeatableRead.
+      row = await db.gradePerformance.upsert({
+        where: {
+          groupId_academicPeriodId: { groupId, academicPeriodId: periodId },
+        },
+        update: values,
+        create: { groupId, academicPeriodId: periodId, ...values },
+      });
+      if (topChanged) {
+        if (persistedTop.length > 0)
+          await db.performanceTopStudent.deleteMany({
+            where: { gradePerformanceId: row.id },
+          });
+        if (topStudents.length > 0)
+          await db.performanceTopStudent.createMany({
+            data: topStudents.map((entry) => ({
+              gradePerformanceId: row.id,
+              ...entry,
+            })),
+          });
+      }
+    }
     const scoreBreakdown = this.buildScoreBreakdown({
       promedioGeneral: row.promedioGeneral,
       asistenciaPromedio: row.asistenciaPromedio,
@@ -870,14 +1027,20 @@ export class PerformanceService extends TenantScopedService {
   }
 
   async getByGrade(actor: Actor, grade: string) {
-    const group = await this.findGroupByGradeName(actor, grade);
-    await this.ensureCanViewGroupPerformance(actor, group.id);
-    return this.recomputeGroupPerformance(group.id);
+    const school = this.getActorInstitutionId(actor);
+    return this.withLeagueSnapshot(async (tx) => {
+      const group = await this.findGroupByGradeName(actor, grade, tx);
+      await this.ensureCanViewGroupPerformance(actor, group.id, tx);
+      return this.recomputeGroupPerformance(tx, group.id, school);
+    });
   }
 
   async getByGroup(actor: Actor, groupId: number) {
-    await this.ensureCanViewGroupPerformance(actor, groupId);
-    return this.recomputeGroupPerformance(groupId);
+    const school = this.getActorInstitutionId(actor);
+    return this.withLeagueSnapshot(async (tx) => {
+      await this.ensureCanViewGroupPerformance(actor, groupId, tx);
+      return this.recomputeGroupPerformance(tx, groupId, school);
+    });
   }
 
   async upsertByGrade(
@@ -886,45 +1049,81 @@ export class PerformanceService extends TenantScopedService {
     dto: UpsertGradePerformanceDto,
   ) {
     void dto;
-    const group = await this.findGroupByGradeName(actor, grade);
-    await this.ensureWriteAccess(actor, group.id);
-    return this.recomputeGroupPerformance(group.id);
+    const school = this.getActorInstitutionId(actor);
+    return this.withLeagueSnapshot(async (tx) => {
+      const group = await this.findGroupByGradeName(actor, grade, tx);
+      await this.ensureWriteAccess(actor, group.id, tx);
+      return this.recomputeGroupPerformance(tx, group.id, school);
+    });
   }
 
   async getGradeRanking(actor: Actor, gradeId: number) {
-    await this.ensureCanViewGradePerformance(actor, gradeId);
-
-    const groups = await this.prisma.group.findMany({
-      where: { gradeId, ...this.scopeToInstitution(actor) },
-      include: { grade: true },
-      orderBy: { nombre: 'asc' },
+    const school = this.getActorInstitutionId(actor);
+    const { groups, periodId } = await this.withLeagueSnapshot(async (tx) => {
+      await this.ensureCanViewGradePerformance(actor, gradeId, tx);
+      const groups = await tx.group.findMany({
+        where: {
+          gradeId,
+          institutionId: school,
+          grade: { institutionId: school },
+        },
+        select: {
+          id: true,
+          nombre: true,
+          gradeId: true,
+          grade: { select: { nombre: true } },
+        },
+        orderBy: [{ nombre: 'asc' }, { id: 'asc' }],
+      });
+      return {
+        groups,
+        periodId: groups.length
+          ? await this.activeLeaguePeriod(tx, school)
+          : null,
+      };
     });
 
-    const rows: GradeRankingRow[] = await Promise.all(
-      groups.map(async (group) => {
-        const perf = await this.recomputeGroupPerformance(group.id);
-        return {
-          groupId: group.id,
-          groupName: group.nombre,
-          gradeId: group.gradeId,
-          gradeName: group.grade.nombre,
-          score: perf.leagueScore,
-          promedioGeneral: perf.promedioGeneral,
-          asistenciaPromedio: perf.asistenciaPromedio,
-          aprobacion: perf.aprobacion,
-          hasStats: perf.promedioGeneral != null || perf.aprobacion != null,
-          scoreBreakdown: perf.scoreBreakdown ?? this.buildEmptyBreakdown(),
-          derivedSignals: perf.derivedSignals ?? this.buildDefaultSignals(),
-        };
-      }),
-    );
+    if (periodId == null) return [];
+    const rows: GradeRankingRow[] = [];
+    // Bound the per-request connection fan-out; an independent transaction for
+    // each group avoids locking or rewriting the entire grade as one operation.
+    const batchSize = 4;
+    for (let index = 0; index < groups.length; index += batchSize) {
+      const batch = await Promise.all(
+        groups.slice(index, index + batchSize).map(async (group) => {
+          const perf = await this.withLeagueSnapshot(async (tx) => {
+            // A grade-level ranking deliberately includes its groups, but a revoked
+            // enrollment/assignment between batches must not grant further reads.
+            await this.ensureCanViewGradePerformance(actor, gradeId, tx);
+            return this.recomputeGroupPerformance(tx, group.id, school, {
+              gradeId,
+              periodId,
+            });
+          });
+          return {
+            groupId: group.id,
+            groupName: group.nombre,
+            gradeId: group.gradeId,
+            gradeName: group.grade.nombre,
+            score: perf.leagueScore,
+            promedioGeneral: perf.promedioGeneral,
+            asistenciaPromedio: perf.asistenciaPromedio,
+            aprobacion: perf.aprobacion,
+            hasStats: perf.promedioGeneral != null || perf.aprobacion != null,
+            scoreBreakdown: perf.scoreBreakdown ?? this.buildEmptyBreakdown(),
+            derivedSignals: perf.derivedSignals ?? this.buildDefaultSignals(),
+          };
+        }),
+      );
+      rows.push(...batch);
+    }
 
     rows.sort(
       (a, b) =>
         b.score - a.score ||
-        a.groupName.localeCompare(b.groupName, 'es', { sensitivity: 'base' }),
+        a.groupName.localeCompare(b.groupName, 'es', { sensitivity: 'base' }) ||
+        a.groupId - b.groupId,
     );
-
     return rows;
   }
 

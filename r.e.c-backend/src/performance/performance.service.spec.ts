@@ -72,7 +72,9 @@ describe('PerformanceService', () => {
       evaluationGrade: { upsert: jest.fn(), findMany: jest.fn() },
       $executeRaw: jest.fn(),
       $queryRaw: jest.fn(),
-      $transaction: jest.fn(),
+      $transaction: jest
+        .fn()
+        .mockImplementation((operation) => operation(prisma)),
     };
 
     service = new PerformanceService(prisma as unknown as PrismaService);
@@ -159,7 +161,7 @@ describe('PerformanceService', () => {
 
     expect(result).toBeTruthy();
     expect(result?.groupId).toBe(1);
-    expect(recomputeSpy).toHaveBeenCalledWith(1);
+    expect(recomputeSpy).toHaveBeenCalledWith(prisma, 1, 10);
   });
 
   it('denies cross-tenant grade tampering before recompute or persistence', async () => {
@@ -175,7 +177,7 @@ describe('PerformanceService', () => {
       .mockResolvedValueOnce(targetGroup)
       // Authorization check stage (teacher is not director in target group).
       .mockResolvedValueOnce(null);
-    prisma.teacherAssignment.findFirst.mockResolvedValue(null);
+    prisma.$queryRaw.mockResolvedValue([{ allowed: false }]);
 
     const recomputeSpy = jest
       .spyOn(service, 'recomputeGroupPerformance')
@@ -191,7 +193,7 @@ describe('PerformanceService', () => {
 
     // Read happens, write path must never start.
     expect(prisma.group.findFirst).toHaveBeenCalledTimes(2);
-    expect(prisma.teacherAssignment.findFirst).toHaveBeenCalledTimes(1);
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
 
     expect(recomputeSpy).not.toHaveBeenCalled();
     expect(prisma.gradePerformance.upsert).not.toHaveBeenCalled();
@@ -200,7 +202,8 @@ describe('PerformanceService', () => {
     expect(prisma.studentAcademicRecord.upsert).not.toHaveBeenCalled();
     expect(prisma.studentAcademicRecord.update).not.toHaveBeenCalled();
     expect(prisma.evaluationGrade.upsert).not.toHaveBeenCalled();
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    // Authorization is now inside the read snapshot; no persistence on denial.
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(prisma.$executeRaw).not.toHaveBeenCalled();
 
     // Structural integrity: no silent in-memory mutation.

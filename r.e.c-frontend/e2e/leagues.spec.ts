@@ -41,7 +41,7 @@ test('ligas docente: descarta respuestas antiguas, reintenta sin datos ajenos y 
       settled++;
       return;
     }
-    await route.fulfill({ json: { groupId: id, promedioGeneral: 4.56 } });
+    await route.fulfill({ json: { groupId: id, promedioGeneral: 4.56, variacionPromedio: 1, variacionAprobacion: 50, reduccionAusencias: 50 } });
   });
   await page.route('**/api/rec/performance/grades/*/ranking', async route => {
     const id = Number(new URL(route.request().url()).pathname.split('/').at(-2));
@@ -71,6 +71,8 @@ test('ligas docente: descarta respuestas antiguas, reintenta sin datos ajenos y 
     await select.selectOption('9002');
     await expect(page.locator('#tour-lig-metricas')).toContainText('Posición #1 de 1');
     await expect(page.getByText('4.56', { exact: true })).toBeVisible();
+    await expect(page.getByText('50 pp', { exact: true })).toBeVisible();
+    await expect(page.getByText('Último cambio observado de cada indicador del período activo. Recargar no reinicia las variaciones. pp = puntos porcentuales.')).toBeVisible();
     await expect(page.getByText('1 grupo sin datos suficientes para obtener posición.')).toBeVisible();
     await expect(page.getByRole('row').filter({ hasText: 'Grupo sin notas' })).toHaveCount(0);
     release();
@@ -84,6 +86,7 @@ test('ligas docente: descarta respuestas antiguas, reintenta sin datos ajenos y 
     await expect(page.locator('#tour-lig-metricas')).toHaveCount(0);
     await page.getByRole('button', { name: 'Reintentar', exact: true }).click();
     await expect(page.locator('#tour-lig-metricas')).toContainText('Posición #1 de 1');
+    await expect(page.getByText('50 pp', { exact: true })).toBeVisible();
     await select.selectOption('9003');
     await expect(page.locator('#tour-lig-metricas')).toContainText('Posición sin dato de 0');
     await expect(page.getByRole('row').filter({ hasText: 'Grupo actual' })).toHaveCount(0);
@@ -116,4 +119,5 @@ test('ligas estudiante: fallo de ranking permite reintentar, sin posición ficti
   await expect(page.locator('#tour-est-lig-posicion')).toContainText('Posición sin dato de 1');
   await expect(page.getByRole('row').filter({ hasText: 'Grupo con notas' })).toBeVisible();
   await expect(page.getByText('1 grupo sin datos suficientes para obtener posición.')).toBeVisible();
+  await expect(page.getByText('Último cambio observado de cada indicador del período activo. Recargar no reinicia las variaciones. pp = puntos porcentuales.')).toBeVisible();
 });

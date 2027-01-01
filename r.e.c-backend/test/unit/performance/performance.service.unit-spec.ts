@@ -1,4 +1,9 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PerformanceService } from '../../../src/performance/performance.service';
 import { UserRole } from '../../../src/users/dto/user-role.enum';
 import type { Actor } from '../../../src/common/tenant';
@@ -38,7 +43,7 @@ describe('PerformanceService (unit)', () => {
     },
     studyMaterial: { count: jest.fn() },
     syllabus: { count: jest.fn() },
-    recoveryRequest: { findMany: jest.fn() },
+    recoveryRequest: { findMany: jest.fn(), groupBy: jest.fn() },
     performanceTopStudent: {
       deleteMany: jest.fn(),
       createMany: jest.fn(),
@@ -79,6 +84,11 @@ describe('PerformanceService (unit)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    prisma.$transaction
+      .mockReset()
+      .mockImplementation((callback: (tx: typeof prisma) => Promise<unknown>) =>
+        callback(prisma),
+      );
     service = new PerformanceService(prisma as never);
   });
 
@@ -212,6 +222,204 @@ describe('PerformanceService (unit)', () => {
   // ─── recomputeGroupPerformance (indirectamente vía getByGroup) ─────
 
   describe('recomputeGroupPerformance', () => {
+    it('repeated reads of unchanged facts keep the score, trend and variation without rewriting the snapshot', async () => {
+      prisma.group.findFirst.mockResolvedValue({ id: 10 });
+      const record = createRecord(20, 1, { notaFinal: 4, progresoMateria: 80 });
+      record.inasistenciasJustificadas = 2;
+      setupRecompute({
+        records: [record],
+        students: [{ id: 100, studentId: 20 }],
+        previousPerformance: {
+          id: 1,
+          promedioGeneral: 3,
+          aprobacion: 50,
+          inasistenciasJustificadas: 4,
+          inasistenciasInjustificadas: 0,
+          topStudents: [{ fullName: 'Anterior', average: 3, rank: 1 }],
+        },
+      });
+      const first = await service.getByGroup(secretariaActor, 10);
+      expect(first.leagueScore).toBe(83.5);
+      expect(first.reduccionAusencias).toBe(50);
+      expect(first.tendenciaGeneral).toBe('POSITIVA');
+      prisma.gradePerformance.findUnique.mockResolvedValue({
+        ...first,
+        topStudents: [{ fullName: 'Test User', average: 4, rank: 1 }],
+      });
+      const second = await service.getByGroup(secretariaActor, 10);
+      expect(second.leagueScore).toBe(first.leagueScore);
+      expect(second.reduccionAusencias).toBe(first.reduccionAusencias);
+      expect(second.tendenciaGeneral).toBe(first.tendenciaGeneral);
+      expect(second.variacionPromedio).toBe(1);
+      expect(second.variacionAprobacion).toBe(50);
+      expect(second.updatedAt).toEqual(first.updatedAt);
+      expect(second).not.toHaveProperty('topStudents');
+      expect(prisma.gradePerformance.upsert).toHaveBeenCalledTimes(1);
+      expect(prisma.performanceTopStudent.deleteMany).toHaveBeenCalledTimes(1);
+      expect(prisma.performanceTopStudent.createMany).toHaveBeenCalledTimes(1);
+      expect(prisma.studentGroup.findMany).not.toHaveBeenCalled();
+      expect(prisma.evaluationGrade.findMany).not.toHaveBeenCalled();
+      expect(prisma.studentAcademicRecord.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ subject: { institutionId: 100 } }),
+          select: expect.not.objectContaining({ observaciones: true }),
+        }),
+      );
+    });
+
+    it('keeps each last change independently when another fact changes, and never downloads recovery rows', async () => {
+      prisma.group.findFirst.mockResolvedValue({ id: 10 });
+      const record = createRecord(20, 1, { notaFinal: 4, progresoMateria: 80 });
+      record.inasistenciasJustificadas = 2;
+      setupRecompute({
+        records: [record],
+        students: [{ id: 100, studentId: 20 }],
+        previousPerformance: {
+          promedioGeneral: 3,
+          aprobacion: 50,
+          inasistenciasJustificadas: 4,
+          inasistenciasInjustificadas: 0,
+          topStudents: [],
+        },
+      });
+      prisma.recoveryRequest.groupBy.mockResolvedValue([
+        { status: 'COMPLETED', _count: { _all: 3 } },
+        { status: 'PENDING', _count: { _all: 2 } },
+      ]);
+      const first = await service.getByGroup(secretariaActor, 10);
+      prisma.gradePerformance.findUnique.mockResolvedValue({
+        ...first,
+        topStudents: [{ fullName: 'Test User', average: 4, rank: 1 }],
+      });
+      record.notaFinal = 3.5;
+      const second = await service.getByGroup(secretariaActor, 10);
+      expect(second.variacionPromedio).toBe(-0.5);
+      expect(second.variacionAprobacion).toBe(50);
+      expect(second.reduccionAusencias).toBe(50);
+      expect(second.derivedSignals.recoveryCompletionRate).toBe(60);
+      expect(prisma.recoveryRequest.findMany).not.toHaveBeenCalled();
+      expect(prisma.gradePerformance.upsert).toHaveBeenCalledTimes(2);
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+        isolationLevel: 'RepeatableRead',
+      });
+    });
+
+    it('treats zero variation as neutral and does not rewrite unchanged top students', async () => {
+      prisma.group.findFirst.mockResolvedValue({ id: 10 });
+      const record = createRecord(20, 1, { notaFinal: 4, progresoMateria: 80 });
+      record.inasistenciasJustificadas = 2;
+      setupRecompute({
+        records: [record],
+        students: [{ id: 100, studentId: 20 }],
+        previousPerformance: {
+          id: 1,
+          promedioGeneral: 4,
+          aprobacion: 100,
+          variacionPromedio: 0,
+          variacionAprobacion: 0,
+          inasistenciasJustificadas: 2,
+          inasistenciasInjustificadas: 0,
+          reduccionAusencias: 0,
+          tendenciaGeneral: 'EN_RIESGO',
+          topStudents: [{ fullName: 'Test User', average: 4, rank: 1 }],
+        },
+      });
+      const result = await service.getByGroup(secretariaActor, 10);
+      expect(result.tendenciaGeneral).toBe('MIXTA');
+      expect(result.variacionPromedio).toBe(0);
+      expect(result.reduccionAusencias).toBe(0);
+      expect(prisma.gradePerformance.upsert).toHaveBeenCalledTimes(1);
+      expect(prisma.performanceTopStudent.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.performanceTopStudent.createMany).not.toHaveBeenCalled();
+    });
+
+    it('stably orders tied students and refreshes only changed children under the root write', async () => {
+      prisma.group.findFirst.mockResolvedValue({ id: 10 });
+      const firstStudent = createRecord(20, 1, {
+        notaFinal: 4,
+        progresoMateria: 80,
+      });
+      const secondStudent = createRecord(21, 1, {
+        notaFinal: 4,
+        progresoMateria: 80,
+      });
+      firstStudent.student.nombres = 'A';
+      secondStudent.student.nombres = 'B';
+      setupRecompute({
+        records: [secondStudent, firstStudent],
+        students: [
+          { id: 101, studentId: 21 },
+          { id: 100, studentId: 20 },
+        ],
+      });
+      const first = await service.getByGroup(secretariaActor, 10);
+      expect(prisma.performanceTopStudent.createMany).toHaveBeenLastCalledWith({
+        data: [
+          { gradePerformanceId: 1, fullName: 'A User', average: 4, rank: 1 },
+          { gradePerformanceId: 1, fullName: 'B User', average: 4, rank: 2 },
+        ],
+      });
+      prisma.gradePerformance.findUnique.mockResolvedValue({
+        ...first,
+        topStudents: [
+          { fullName: 'B User', average: 4, rank: 1 },
+          { fullName: 'A User', average: 4, rank: 2 },
+        ],
+      });
+      const second = await service.getByGroup(secretariaActor, 10);
+      expect(second.leagueScore).toBe(first.leagueScore);
+      expect(second).not.toHaveProperty('topStudents');
+      expect(prisma.gradePerformance.upsert).toHaveBeenCalledTimes(2);
+      expect(prisma.performanceTopStudent.deleteMany).toHaveBeenCalledTimes(1);
+      expect(prisma.performanceTopStudent.createMany).toHaveBeenCalledTimes(2);
+      prisma.gradePerformance.findUnique.mockResolvedValue({
+        ...second,
+        topStudents: [
+          { fullName: 'A User', average: 4, rank: 1 },
+          { fullName: 'B User', average: 4, rank: 2 },
+        ],
+      });
+      await service.getByGroup(secretariaActor, 10);
+      expect(prisma.gradePerformance.upsert).toHaveBeenCalledTimes(2);
+      expect(prisma.performanceTopStudent.createMany).toHaveBeenCalledTimes(2);
+    });
+
+    it('retries the whole snapshot on serialization conflict, not only the last write', async () => {
+      prisma.group.findFirst.mockResolvedValue({ id: 10 });
+      setupRecompute();
+      prisma.$transaction.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('concurrent snapshot', {
+          code: 'P2034',
+          clientVersion: '7.10.1',
+        }),
+      );
+      await expect(
+        service.getByGroup(secretariaActor, 10),
+      ).resolves.toBeDefined();
+      expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+      expect(prisma.gradePerformance.upsert).toHaveBeenCalledTimes(1);
+      expect(prisma.performanceTopStudent.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('stops after bounded conflict retries and propagates unrelated failures', async () => {
+      const conflict = new Prisma.PrismaClientKnownRequestError('busy', {
+        code: 'P2034',
+        clientVersion: '7.10.1',
+      });
+      prisma.$transaction.mockRejectedValue(conflict);
+      await expect(service.getByGroup(secretariaActor, 10)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(prisma.$transaction).toHaveBeenCalledTimes(3);
+      prisma.$transaction
+        .mockClear()
+        .mockRejectedValue(new Error('Fixture unrelated'));
+      await expect(service.getByGroup(secretariaActor, 10)).rejects.toThrow(
+        'Fixture unrelated',
+      );
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+
     it('calcula performance con registros vacíos', async () => {
       prisma.group.findFirst.mockResolvedValue({ id: 10 });
       setupRecompute({ records: [], students: [] });
@@ -239,6 +447,48 @@ describe('PerformanceService (unit)', () => {
       const result = await service.getByGroup(secretariaActor, 10);
 
       expect(result.promedioGeneral).toBe(3.75);
+    });
+
+    it('queries fallback grades only for students without a finalized result and preserves zero', async () => {
+      prisma.group.findFirst.mockResolvedValue({ id: 10 });
+      const finalized = createRecord(20, 1, {
+        notaFinal: 0,
+        progresoMateria: 80,
+      });
+      const pending = createRecord(21, 1, {
+        notaFinal: null,
+        progresoMateria: 90,
+      });
+      setupRecompute({
+        records: [finalized, pending],
+        students: [{ id: 101, studentId: 21 }],
+      });
+      prisma.evaluationGrade.findMany.mockResolvedValue([
+        {
+          studentGroupId: 101,
+          nota: 4,
+          academicEvaluation: { academicOfferingId: 200 },
+        },
+      ]);
+      const result = await service.getByGroup(secretariaActor, 10);
+      expect(result.promedioGeneral).toBe(2);
+      expect(prisma.studentGroup.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            studentId: { in: [21] },
+            groupId: 10,
+            academicPeriodId: 5,
+          }),
+        }),
+      );
+      expect(prisma.evaluationGrade.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            studentGroupId: { in: [101] },
+            academicEvaluation: { academicOfferingId: { in: [200] } },
+          },
+        }),
+      );
     });
 
     it('incluye scoreBreakdown con valores normalizados', async () => {
@@ -297,7 +547,7 @@ describe('PerformanceService (unit)', () => {
         id: 10,
         institutionId: 100,
         grade: { id: 1 },
-        subjects: [],
+        _count: { subjects: 0 },
       });
       prisma.academicPeriod.findFirst.mockResolvedValue(null);
 
@@ -346,13 +596,13 @@ describe('PerformanceService (unit)', () => {
           id: 10,
           institutionId: 100,
           grade: { id: 1 },
-          subjects: [{ subject: { nombre: 'Mat' } }],
+          _count: { subjects: 1 },
         })
         .mockResolvedValueOnce({
           id: 11,
           institutionId: 100,
           grade: { id: 1 },
-          subjects: [{ subject: { nombre: 'Mat' } }],
+          _count: { subjects: 1 },
         });
 
       prisma.academicPeriod.findFirst.mockResolvedValue({ id: 5 });
@@ -363,7 +613,7 @@ describe('PerformanceService (unit)', () => {
       prisma.evaluationGrade.findMany.mockResolvedValue([]);
       prisma.studyMaterial.count.mockResolvedValue(0);
       prisma.syllabus.count.mockResolvedValue(0);
-      prisma.recoveryRequest.findMany.mockResolvedValue([]);
+      prisma.recoveryRequest.groupBy.mockResolvedValue([]);
       prisma.gradePerformance.upsert.mockResolvedValue({
         id: 1,
         groupId: 10,
@@ -386,6 +636,53 @@ describe('PerformanceService (unit)', () => {
       expect(result).toHaveLength(2);
       expect(result[0]).toHaveProperty('score');
       expect(result[0]).toHaveProperty('scoreBreakdown');
+    });
+
+    it('caps concurrent group snapshots at four and preserves one active period for the ranking', async () => {
+      prisma.group.findFirst.mockResolvedValue({ id: 10 });
+      const groups = Array.from({ length: 9 }, (_, i) => ({
+        id: i + 10,
+        nombre: 'Grupo ' + i,
+        gradeId: 1,
+        grade: { nombre: 'Primero' },
+      }));
+      prisma.group.findMany.mockResolvedValue(groups);
+      setupRecompute();
+      let inFlight = 0;
+      let peak = 0;
+      prisma.group.findUnique.mockImplementation(async () => {
+        inFlight++;
+        peak = Math.max(peak, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 6));
+        inFlight--;
+        return { id: 10, institutionId: 100, _count: { subjects: 1 } };
+      });
+      const result = await service.getGradeRanking(secretariaActor, 1);
+      expect(result).toHaveLength(9);
+      expect(peak).toBe(4);
+      expect(prisma.group.findUnique).toHaveBeenCalledTimes(9);
+      expect(prisma.academicPeriod.findFirst).toHaveBeenCalledTimes(10);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(10);
+    });
+
+    it('rejects a ranking rather than mixing groups across a period transition', async () => {
+      prisma.group.findFirst.mockResolvedValue({ id: 10 });
+      prisma.group.findMany.mockResolvedValue([
+        {
+          id: 10,
+          nombre: 'Primero A',
+          gradeId: 1,
+          grade: { nombre: 'Primero' },
+        },
+      ]);
+      setupRecompute();
+      prisma.academicPeriod.findFirst
+        .mockResolvedValueOnce({ id: 5 })
+        .mockResolvedValueOnce({ id: 6 });
+      await expect(service.getGradeRanking(secretariaActor, 1)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(prisma.gradePerformance.upsert).not.toHaveBeenCalled();
     });
 
     it('rechaza ESTUDIANTE sin grupo en el grado', async () => {
@@ -894,7 +1191,7 @@ describe('PerformanceService (unit)', () => {
       id: 10,
       institutionId: 100,
       grade: { id: 1, nombre: 'Primero' },
-      subjects: [{ subject: { nombre: 'Mat' } }],
+      _count: { subjects: 1 },
     });
     prisma.academicPeriod.findFirst.mockResolvedValue({ id: 5 });
     prisma.gradePerformance.findUnique.mockResolvedValue(
@@ -905,7 +1202,7 @@ describe('PerformanceService (unit)', () => {
     prisma.evaluationGrade.findMany.mockResolvedValue([]);
     prisma.studyMaterial.count.mockResolvedValue(0);
     prisma.syllabus.count.mockResolvedValue(0);
-    prisma.recoveryRequest.findMany.mockResolvedValue([]);
+    prisma.recoveryRequest.groupBy.mockResolvedValue([]);
     prisma.gradePerformance.upsert.mockImplementation(
       // eslint-disable-next-line @typescript-eslint/require-await
       async (args: any) => ({
