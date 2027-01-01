@@ -6,6 +6,7 @@ import { AppModule } from '../../src/app.module';
 import { SanitizeInputPipe } from '../../src/common/pipes/sanitize-input.pipe';
 import { prismaTestClient as prisma } from '../helpers/prisma-test-client';
 import * as bcrypt from 'bcryptjs';
+import { lockInstitution } from '../../src/common/institution-lock';
 
 const TEST_PASSWORD = 'Test1234!';
 const HASHED_PASSWORD = bcrypt.hashSync(TEST_PASSWORD, 10);
@@ -169,6 +170,219 @@ describe('Materials integration', () => {
 
   afterAll(async () => {
     await app?.close();
+  });
+
+  function publicationRequests(f: TenantFixture, title = 'Recurso de prueba') {
+    const body = { groupId: f.group.id, subjectId: f.subject.id, title };
+    const post = (route: string, payload: object) =>
+      request(app!.getHttpServer())
+        .post(route)
+        .set('Authorization', 'Bearer ' + f.profesorToken)
+        .send(payload);
+    return {
+      material: () =>
+        post('/materials/study', {
+          ...body,
+          type: 'LINK',
+          visibility: 'GROUP',
+          resourceUrl: 'https://example.com/qa',
+        }),
+      syllabus: () => post('/materials/syllabi', { ...body, status: 'ACTIVO' }),
+    };
+  }
+
+  it('P0 material and syllabus reject an ambiguous period, preserving optional provenance', async () => {
+    const a = tenantA;
+    const b = tenantB;
+    const offering = await prisma.academicOffering.create({
+      data: {
+        groupId: a.group.id,
+        subjectId: a.subject.id,
+        academicPeriodId: a.period.id,
+      },
+    });
+    const second = await prisma.academicPeriod.create({
+      data: {
+        institutionId: a.institution.id,
+        nombre: 'Otro activo',
+        codigo: 'P-duplicate',
+        estado: 'ACTIVE',
+        fechaInicio: new Date('2026-02-01'),
+        fechaFin: new Date('2026-12-31'),
+      },
+    });
+    const other = await prisma.academicOffering.create({
+      data: {
+        groupId: a.group.id,
+        subjectId: a.subject.id,
+        academicPeriodId: second.id,
+      },
+    });
+    const own = publicationRequests(a);
+    const foreign = publicationRequests(b);
+    const who = { teacherId: a.profesor.id };
+    const notices = () =>
+      prisma.notification.count({
+        where: { userId: a.estudiante.id, type: 'MATERIAL' },
+      });
+    expect([
+      (await own.material()).status,
+      (await own.syllabus()).status,
+    ]).toEqual([409, 409]);
+    expect(await prisma.studyMaterial.count({ where: who })).toBe(0);
+    expect(await prisma.syllabus.count({ where: who })).toBe(0);
+    expect(await notices()).toBe(0);
+    expect([
+      (await foreign.material()).status,
+      (await foreign.syllabus()).status,
+    ]).toEqual([201, 201]);
+    // Explicitly repair only the fixture; current offering is unambiguous.
+    await prisma.academicPeriod.update({
+      where: { id: second.id },
+      data: { estado: 'CLOSED' },
+    });
+    const material = await own.material();
+    const syllabus = await own.syllabus();
+    expect(material.status).toBe(201);
+    expect(syllabus.status).toBe(201);
+    expect(material.body.academicOfferingId).toBe(offering.id);
+    expect(syllabus.body).toMatchObject({
+      academicPeriodId: a.period.id,
+      academicOfferingId: offering.id,
+    });
+    expect(await notices()).toBe(2);
+    expect(
+      await prisma.academicOffering.findUnique({ where: { id: other.id } }),
+    ).toEqual(other);
+    // Retired offering must not be linked to newly published content.
+    // Existing curriculum grant remains, so missing optional link is allowed.
+    await prisma.academicOffering.update({
+      where: { id: offering.id },
+      data: { isActive: false },
+    });
+    const retired = await own.material();
+    const retiredSyllabus = await own.syllabus();
+    expect(retired.status).toBe(201);
+    expect(retiredSyllabus.status).toBe(201);
+    expect(retired.body.academicOfferingId).toBeNull();
+    expect(retiredSyllabus.body).toMatchObject({
+      academicPeriodId: a.period.id,
+      academicOfferingId: null,
+    });
+    await prisma.academicPeriod.update({
+      where: { id: a.period.id },
+      data: { estado: 'CLOSED' },
+    });
+    const legacy = await own.material();
+    const legacySyllabus = await own.syllabus();
+    expect(legacy.status).toBe(201);
+    expect(legacySyllabus.status).toBe(201);
+    expect(legacy.body.academicOfferingId).toBeNull();
+    expect(legacySyllabus.body).toMatchObject({
+      academicPeriodId: null,
+      academicOfferingId: null,
+    });
+    expect(
+      await prisma.studyMaterial.findUnique({
+        where: { id: material.body.id },
+      }),
+    ).toMatchObject({ academicOfferingId: offering.id });
+  });
+
+  it('P0 material publication waits for concurrent curriculum retirement and rejects without side effects', async () => {
+    const a = tenantA;
+    // Retire the link inside the same exclusive institution lock that
+    // curriculum writers take. MVCC alone would let an unlocked reader
+    // observe the old active assignment.
+    const create = () =>
+      publicationRequests(a, 'No publicar')
+        .material()
+        .then((r) => r);
+    let pending: ReturnType<typeof create> | undefined;
+    let finished = false;
+    let waiting = false;
+    try {
+      await prisma.$transaction(
+        async (tx) => {
+          await lockInstitution(tx, a.institution.id);
+          await tx.groupSubject.updateMany({
+            where: { groupId: a.group.id, subjectId: a.subject.id },
+            data: { isActive: false },
+          });
+          pending = create().finally(() => {
+            finished = true;
+          });
+          for (let i = 0; i < 100; i++) {
+            const [state] = await prisma.$queryRaw<{ waiting: boolean }[]>`
+            SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+              WHERE datname=current_database() AND pid <> pg_backend_pid()
+              AND wait_event_type='Lock' AND query LIKE '%FROM "Institution"%FOR SHARE%') AS waiting`;
+            if (state.waiting) {
+              waiting = true;
+              break;
+            }
+            if (finished) break;
+            await new Promise((resolve) => setTimeout(resolve, 50));
+          }
+        },
+        { timeout: 15000 },
+      );
+      expect(waiting).toBe(true);
+      expect((await pending)?.status).toBe(403);
+    } finally {
+      await pending;
+    }
+    expect(
+      await prisma.studyMaterial.count({ where: { teacherId: a.profesor.id } }),
+    ).toBe(0);
+    expect(
+      await prisma.notification.count({
+        where: { userId: a.estudiante.id, type: 'MATERIAL' },
+      }),
+    ).toBe(0);
+  });
+
+  it('P0 failure to persist offering provenance never leaves an unlinked material or sends notices', async () => {
+    const a = tenantA;
+    await prisma.academicOffering.create({
+      data: {
+        groupId: a.group.id,
+        subjectId: a.subject.id,
+        academicPeriodId: a.period.id,
+      },
+    });
+    // Test-only, scoped failure when the material link is persisted.
+    // Old two-step creation commits an unlinked row and swallows the failure.
+    await prisma.$executeRaw`CREATE FUNCTION rec67_reject_material_link() RETURNS trigger AS $$
+      BEGIN
+        IF NEW.title = 'REC67 fallo sintético' AND NEW."academicOfferingId" IS NOT NULL THEN
+          RAISE EXCEPTION 'REC67 synthetic provenance failure';
+        END IF;
+        RETURN NEW;
+      END; $$ LANGUAGE plpgsql`;
+    await prisma.$executeRaw`CREATE TRIGGER rec67_reject_material_link BEFORE INSERT OR UPDATE ON "StudyMaterial"
+      FOR EACH ROW EXECUTE FUNCTION rec67_reject_material_link()`;
+    try {
+      const result = await publicationRequests(
+        a,
+        'REC67 fallo sintético',
+      ).material();
+      expect(result.status).toBe(500);
+      expect(
+        await prisma.studyMaterial.count({
+          where: { teacherId: a.profesor.id },
+        }),
+      ).toBe(0);
+      expect(
+        await prisma.notification.count({
+          where: { userId: a.estudiante.id, type: 'MATERIAL' },
+        }),
+      ).toBe(0);
+    } finally {
+      await prisma.$executeRaw`DROP TRIGGER rec67_reject_material_link ON "StudyMaterial"`;
+      await prisma.$executeRaw`DROP FUNCTION rec67_reject_material_link()`;
+    }
+    expect((await publicationRequests(a).material()).status).toBe(201);
   });
 
   it('group information writes require the school’s current director', async () => {
