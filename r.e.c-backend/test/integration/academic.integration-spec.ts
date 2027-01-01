@@ -198,6 +198,17 @@ describe('Academic integration', () => {
             institutionId: other,
           })
         ).status,
+      ).toBe(403);
+      // TenantBoundaryGuard rejects an explicit foreign institution before DTO
+      // validation. An unrelated extra field is still a 400 whitelist error.
+      expect(
+        (
+          await put({
+            gradingMode: 'COMPETENCY',
+            competencyWeights: supplied,
+            unexpectedField: true,
+          })
+        ).status,
       ).toBe(400);
       expect(
         (await put({ gradingMode: 'COMPETENCY', competencyWeights: supplied }))
