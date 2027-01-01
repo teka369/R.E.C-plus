@@ -2254,6 +2254,7 @@ export class AcademicService extends TenantScopedService {
             tipo: (dto.tipo ?? EvaluacionTipo.PARCIAL) as EvaluacionTipo,
             porcentaje: dto.porcentaje ?? null,
             orden,
+            termSlot: dto.termSlot ?? null,
             competencyCategory:
               (dto.competencyCategory as CompetencyCategory | undefined) ??
               null,

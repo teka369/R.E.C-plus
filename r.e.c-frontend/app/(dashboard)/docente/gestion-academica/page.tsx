@@ -780,12 +780,14 @@ function AcademicEditor({ teacherId, shortcut }: { teacherId: number; shortcut: 
                                   name: `${s.student.apellidos}, ${s.student.nombres}`,
                                 }))}
                                 competencyWeights={weights}
+                                termSlotFilter={termSlotFilter}
                                 existingEvaluations={offering.academicEvaluations.map((e) => ({
                                   id: e.id,
                                   titulo: e.titulo,
                                   competencyCategory: e.competencyCategory ?? null,
                                   porcentaje: e.porcentaje,
                                   orden: e.orden,
+                                  termSlot: e.termSlot ?? null,
                                 }))}
                                 studentRecords={overview.students.map((s) => ({
                                   studentId: s.student.id,

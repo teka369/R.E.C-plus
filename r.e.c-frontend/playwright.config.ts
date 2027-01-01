@@ -44,7 +44,7 @@ export default defineConfig({
     /* ── Teacher tests — reuse PROFESOR storageState ── */
     {
       name: 'teacher',
-      testMatch: /grade-entry\.spec\.ts|attendance\.spec\.ts|messaging\.spec\.ts/,
+      testMatch: /teacher-report\.spec\.ts|grade-entry\.spec\.ts|attendance\.spec\.ts|messaging\.spec\.ts/,
       dependencies: ['auth-setup'],
       use: {
         ...devices['Desktop Chrome'],
@@ -76,7 +76,7 @@ export default defineConfig({
     /* ── Legacy / routing tests (no storageState) ── */
     {
       name: 'chromium',
-      testIgnore: /auth\.setup\.ts|auth\.spec\.ts|password-recovery\.spec\.ts|grade-entry\.spec\.ts|attendance\.spec\.ts|messaging\.spec\.ts|subject-assignment\.spec\.ts|reports\.spec\.ts/,
+      testIgnore: /auth\.setup\.ts|auth\.spec\.ts|password-recovery\.spec\.ts|teacher-report\.spec\.ts|grade-entry\.spec\.ts|attendance\.spec\.ts|messaging\.spec\.ts|subject-assignment\.spec\.ts|reports\.spec\.ts/,
       use: { ...devices['Desktop Chrome'] },
     },
   ],

@@ -9,12 +9,12 @@ export const revalidate = false;
 export const metadata: Metadata = {
   title: "Reportes para Docentes — Análisis de Rendimiento Académico",
   description:
-    "Genera reportes académicos por grupo, materia y periodo con Recedu. Análisis de rendimiento, exportación de datos y seguimiento para docentes de colegios en Colombia.",
+    "Consulta notas, cobertura e inasistencias por grupo y materia del período activo. Revisa cada corte y descarga el reporte docente en Excel.",
   alternates: { canonical: "/funcionalidades/reportes-docentes" },
   openGraph: {
     title: "Reportes para Docentes | Recedu",
     description:
-      "Reportes académicos claros y exportables para docentes. Rendimiento por grupo, seguimiento por periodo y análisis visual.",
+      "Filtra por grupo, materia y corte del período activo. Descarga en Excel el detalle por estudiante y el resumen del grupo.",
     url: "/funcionalidades/reportes-docentes",
   },
 };
@@ -22,50 +22,50 @@ export const metadata: Metadata = {
 const benefits = [
   {
     icon: "📉",
-    title: "Datos accionables",
-    text: "No solo números: reportes que muestran tendencias, alertas de bajo rendimiento y comparativas entre periodos.",
+    title: "Seguimiento del grupo",
+    text: "Distingue a quienes están por debajo del mínimo de quienes aún no tienen una calificación.",
   },
   {
     icon: "⏱️",
-    title: "Ahorro de tiempo",
-    text: "Los reportes se generan automáticamente. Sin cruzar datos entre planillas ni copiar celdas manualmente.",
+    title: "Notas y definitivas",
+    text: "Consulta el resultado de un corte junto a la definitiva del período y reconoce los ajustes manuales.",
   },
   {
     icon: "📤",
-    title: "Exportación flexible",
-    text: "Descarga reportes en formatos estándar para compartir con coordinación, padres de familia o archivos institucionales.",
+    title: "Descarga en Excel",
+    text: "El archivo de uso interno reúne el detalle por estudiante y el resumen del grupo en dos hojas.",
   },
 ];
 
 const reportTypes = [
   {
     title: "Rendimiento por grupo",
-    desc: "Promedio general del grupo, distribución de notas y comparativa entre materias para identificar fortalezas y debilidades.",
+    desc: "El promedio de la materia incluye solo a estudiantes con nota. La cobertura indica cuántos tienen una calificación.",
     icon: "📊",
   },
   {
     title: "Seguimiento individual",
-    desc: "Historial de calificaciones por estudiante a lo largo de los periodos para detectar tendencias de mejora o declive.",
+    desc: "Busca por nombre o apellido para localizar a un estudiante en el grupo.",
     icon: "👤",
   },
   {
-    title: "Comparativa entre periodos",
-    desc: "Evolución del rendimiento académico de un grupo entre periodo 1, 2, 3 y 4 con métricas claras.",
+    title: "Notas por corte",
+    desc: "Elige un corte dentro del período activo. Una calificación de cero cuenta en el promedio y se distingue de una nota pendiente.",
     icon: "📈",
   },
   {
-    title: "Alertas de bajo rendimiento",
-    desc: "Lista automática de estudiantes por debajo del promedio mínimo, lista para derivar a recuperaciones.",
+    title: "Estudiantes en riesgo",
+    desc: "Filtra las notas inferiores al mínimo del colegio para decidir quién necesita acompañamiento.",
     icon: "⚠️",
   },
   {
-    title: "Reporte de recuperaciones",
-    desc: "Estado consolidado de las recuperaciones por grupo: cuántos estudiantes fueron asignados, cuántos completaron y cuántos aprobaron.",
+    title: "Faltas acumuladas",
+    desc: "Revisa por separado las faltas justificadas e injustificadas de la materia, acumuladas durante el período.",
     icon: "🔄",
   },
   {
-    title: "Resumen institucional",
-    desc: "Vista global para secretaría con los indicadores clave de toda la institución: promedios, aprobación y deserción.",
+    title: "Resumen de la materia",
+    desc: "Consulta el promedio y qué proporción del grupo alcanza el mínimo. El cálculo de aprobación toma como base la matrícula completa.",
     icon: "🏫",
   },
 ];
@@ -74,12 +74,12 @@ const steps = [
   {
     n: "01",
     title: "Selección de parámetros",
-    desc: "Elige grupo, materia y periodo. El sistema filtra los datos relevantes automáticamente.",
+    desc: "Abre Reportes en el menú docente. Elige uno de tus grupos y una materia asignada.",
   },
   {
     n: "02",
-    title: "Generación del reporte",
-    desc: "Recedu calcula promedios, identifica tendencias y presenta los datos de forma visual y ordenada.",
+    title: "Selección del corte",
+    desc: "Consulta el período activo completo o selecciona el corte que deseas revisar.",
   },
   {
     n: "03",
@@ -89,7 +89,7 @@ const steps = [
   {
     n: "04",
     title: "Exportación",
-    desc: "Descarga el reporte para compartirlo con coordinación, padres de familia o para los archivos institucionales.",
+    desc: "Descarga el Excel del grupo completo. Los filtros de búsqueda solo afectan la vista previa.",
   },
 ];
 
@@ -104,10 +104,10 @@ export default function ReportesDocentesPage() {
             Reportes
           </p>
           <h1 className="mb-4 mt-2 text-4xl font-semibold text-rec-text-primary md:text-5xl">
-            Reportes con los datos que el colegio cargó
+            Del grupo a la nota de cada estudiante
           </h1>
           <p className="max-w-xl text-lg text-rec-text-muted">
-            La lectura sale de notas y recuperaciones existentes. No hay un informe automático de comisión ni una alerta que no esté en el panel.
+            Revisa el rendimiento de cada materia del período activo y descarga un Excel de uso interno con las calificaciones y faltas registradas.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link
@@ -141,7 +141,7 @@ export default function ReportesDocentesPage() {
                 className="text-3xl font-extrabold"
                 style={{ color: "var(--rec-title)" }}
               >
-                Reportes que impulsan la mejora continua
+                Qué puedes ver en el reporte
               </h2>
               <div
                 className="h-1 w-14 mx-auto mt-3 rounded-full"
@@ -180,11 +180,10 @@ export default function ReportesDocentesPage() {
               className="text-3xl font-extrabold mb-2"
               style={{ color: "var(--rec-title)" }}
             >
-              Tipos de reportes disponibles
+              Indicadores y detalle por estudiante
             </h2>
             <p className="text-rec-text-muted max-w-2xl mx-auto">
-              Cada reporte está diseñado para responder una pregunta clave de la
-              gestión académica.
+              Cada docente consulta los grupos y materias que tiene asignados.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -303,10 +302,10 @@ export default function ReportesDocentesPage() {
         <section className="border-t border-rec-border-default py-16 text-center">
           <div className="mx-auto max-w-xl px-6">
             <h2 className="mb-3 text-2xl font-semibold text-rec-text-primary">
-              Un reporte solo dice lo que ya está cargado.
+              Un informe para el seguimiento interno
             </h2>
             <p className="mb-8 text-rec-text-muted">
-              No hay una transformación prometida ni una demo en esta página.
+              El archivo contiene información de todo el grupo. Resérvalo para el personal autorizado del colegio.
             </p>
             <div className="flex flex-wrap justify-center gap-3">
               <Link

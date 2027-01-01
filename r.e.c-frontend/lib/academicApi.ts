@@ -83,6 +83,7 @@ export type CreateEvaluationPayload = {
   porcentaje?: number;
   orden?: number;
   competencyCategory?: string;
+  termSlot?: number | null;
 };
 
 export type PromotionSummary = {

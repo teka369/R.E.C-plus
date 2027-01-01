@@ -1414,6 +1414,37 @@ describe('AcademicService (unit)', () => {
       });
 
       expect(result.titulo).toBe('Parcial 1');
+      expect(prisma.academicEvaluation.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ termSlot: null }),
+      });
+    });
+
+    it('persiste el corte indicado en la plantilla de competencias', async () => {
+      prisma.academicOffering.findFirst.mockResolvedValue({
+        id: 100,
+        groupId: 10,
+        subjectId: 1,
+        academicPeriodId: 5,
+      });
+      prisma.academicEvaluation.findFirst.mockResolvedValue(null);
+      prisma.academicEvaluation.create.mockResolvedValue({
+        id: 1,
+        titulo: 'Proyecto',
+        orden: 1,
+        termSlot: 4,
+        competencyCategory: 'PROCEDURAL',
+      });
+      await service.createEvaluation(secretariaActor, 100, {
+        titulo: 'Proyecto',
+        termSlot: 4,
+        competencyCategory: 'PROCEDURAL',
+      });
+      expect(prisma.academicEvaluation.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          termSlot: 4,
+          competencyCategory: 'PROCEDURAL',
+        }),
+      });
     });
 
     it('rechaza si la oferta no existe', async () => {
