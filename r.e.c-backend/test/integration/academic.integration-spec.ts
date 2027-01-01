@@ -406,6 +406,14 @@ describe('Academic integration', () => {
         variacionAprobacion: 50,
         tendenciaGeneral: 'POSITIVA',
         leagueScore: 83.5,
+        metricEvidence: {
+          progressSource: 'SUBJECT_PROGRESS',
+          progressAverage: 80,
+          highestSubjectProgressAverage: 80,
+          progressRecordCount: 1,
+          academicRecordCount: 1,
+          attendanceRate: null,
+        },
       };
       expect(direct.body).toMatchObject({
         ...expected,
@@ -422,8 +430,18 @@ describe('Academic integration', () => {
             groupId: group.id,
             score: 83.5,
             hasStats: true,
+            metricEvidence: expected.metricEvidence,
           }),
-          expect.objectContaining({ groupId: peer.id, hasStats: false }),
+          expect.objectContaining({
+            groupId: peer.id,
+            hasStats: false,
+            metricEvidence: expect.objectContaining({
+              progressAverage: null,
+              progressRecordCount: 0,
+              academicRecordCount: 0,
+              attendanceRate: null,
+            }),
+          }),
         ]),
       );
       expect(
@@ -499,6 +517,58 @@ describe('Academic integration', () => {
       expect(await persisted()).toEqual(committed);
       expect(
         await prisma.studentAcademicRecord.findUnique({
+          where: { id: foreignRecord.id },
+        }),
+      ).toEqual(foreignRecord);
+
+      // Removing operational membership must not turn disappearance of all
+      // source rows into a perfect absence reduction. Academic history stays.
+      const sourceBeforeWithdrawal =
+        await prisma.studentAcademicRecord.findUniqueOrThrow({
+          where: { id: record.id },
+        });
+      await prisma.studentGroup.updateMany({
+        where: {
+          studentId: student.id,
+          groupId: group.id,
+          academicPeriodId: period.id,
+        },
+        data: { status: 'WITHDRAWN', endedAt: new Date() },
+      });
+      const empty = await detail();
+      expect(empty.status).toBe(200);
+      expect(empty.body).toMatchObject({
+        inasistenciasJustificadas: null,
+        inasistenciasInjustificadas: null,
+        reduccionAusencias: null,
+        leagueScore: 0,
+        metricEvidence: {
+          progressSource: 'SUBJECT_PROGRESS',
+          progressAverage: null,
+          highestSubjectProgressAverage: null,
+          progressRecordCount: 0,
+          academicRecordCount: 0,
+          attendanceRate: null,
+        },
+      });
+      expect((await ranking()).body).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            groupId: group.id,
+            score: 0,
+            hasStats: false,
+            metricEvidence: empty.body.metricEvidence,
+          }),
+        ]),
+      );
+      expect((await detail(group.id, studentToken)).status).toBe(403);
+      expect(
+        await prisma.studentAcademicRecord.findUniqueOrThrow({
+          where: { id: record.id },
+        }),
+      ).toEqual(sourceBeforeWithdrawal);
+      expect(
+        await prisma.studentAcademicRecord.findUniqueOrThrow({
           where: { id: foreignRecord.id },
         }),
       ).toEqual(foreignRecord);

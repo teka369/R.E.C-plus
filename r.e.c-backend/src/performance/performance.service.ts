@@ -51,6 +51,7 @@ type GradeRankingRow = {
   hasStats: boolean;
   scoreBreakdown: ScoreBreakdown;
   derivedSignals: DerivedSignals;
+  metricEvidence: LeagueMetricEvidence;
 };
 
 type ScoreComponent = {
@@ -74,10 +75,31 @@ type DerivedSignals = {
   activeSyllabusRate: number;
 };
 
+/** The legacy attendance aliases are derived from subject progress,
+ * not from attendance events. Do not infer an attendance rate from them. */
+type LeagueMetricEvidence = {
+  progressSource: 'SUBJECT_PROGRESS';
+  progressAverage: number | null;
+  highestSubjectProgressAverage: number | null;
+  progressRecordCount: number;
+  academicRecordCount: number;
+  attendanceRate: null;
+};
+
+function isRegisteredProgress(value: number | null): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 100
+  );
+}
+
 type RecomputedGradePerformance = GradePerformanceRow & {
   leagueScore: number;
   scoreBreakdown: ScoreBreakdown;
   derivedSignals: DerivedSignals;
+  metricEvidence: LeagueMetricEvidence;
 };
 
 import { Actor } from '../common/tenant';
@@ -648,19 +670,29 @@ export class PerformanceService extends TenantScopedService {
 
     const progressValues = normalized
       .map((item) => item.record.progresoMateria)
-      .filter((v): v is number => typeof v === 'number');
+      .filter(isRegisteredProgress);
+    // Keep the persisted and response aliases for compatibility. The actual
+    // source is progress, not an attendance rate; return explicit provenance.
     const asistenciaPromedio = this.average(progressValues);
 
-    const inasistenciasJustificadas = normalized.reduce(
-      (acc, item) => acc + item.record.inasistenciasJustificadas,
-      0,
-    );
-    const inasistenciasInjustificadas = normalized.reduce(
-      (acc, item) => acc + item.record.inasistenciasInjustificadas,
-      0,
-    );
+    // An empty data set is not a verified zero-absence group and cannot
+    // earn a reduction merely because its records disappeared.
+    const inasistenciasJustificadas = normalized.length
+      ? normalized.reduce(
+          (acc, item) => acc + item.record.inasistenciasJustificadas,
+          0,
+        )
+      : null;
+    const inasistenciasInjustificadas = normalized.length
+      ? normalized.reduce(
+          (acc, item) => acc + item.record.inasistenciasInjustificadas,
+          0,
+        )
+      : null;
     const totalAusencias =
-      inasistenciasJustificadas + inasistenciasInjustificadas;
+      inasistenciasJustificadas == null || inasistenciasInjustificadas == null
+        ? null
+        : inasistenciasJustificadas + inasistenciasInjustificadas;
 
     const bySubject = new Map<
       number,
@@ -675,7 +707,7 @@ export class PerformanceService extends TenantScopedService {
       };
       if (typeof item.gradeValue === 'number')
         current.grades.push(item.gradeValue);
-      if (typeof item.record.progresoMateria === 'number') {
+      if (isRegisteredProgress(item.record.progresoMateria)) {
         current.progress.push(item.record.progresoMateria);
       }
       bySubject.set(subjectId, current);
@@ -756,6 +788,7 @@ export class PerformanceService extends TenantScopedService {
       (previousRow?.inasistenciasJustificadas ?? 0) +
       (previousRow?.inasistenciasInjustificadas ?? 0);
     const reduccionAusencias =
+      totalAusencias == null ||
       previousRow == null ||
       (previousRow.inasistenciasJustificadas == null &&
         previousRow.inasistenciasInjustificadas == null)
@@ -889,6 +922,14 @@ export class PerformanceService extends TenantScopedService {
       leagueScore: scoreBreakdown.total,
       scoreBreakdown,
       derivedSignals,
+      metricEvidence: {
+        progressSource: 'SUBJECT_PROGRESS',
+        progressAverage: asistenciaPromedio,
+        highestSubjectProgressAverage: porcentajeCursoMayorAsistencia,
+        progressRecordCount: progressValues.length,
+        academicRecordCount: normalized.length,
+        attendanceRate: null,
+      },
     };
   }
 
@@ -1148,6 +1189,7 @@ export class PerformanceService extends TenantScopedService {
             hasStats: perf.promedioGeneral != null || perf.aprobacion != null,
             scoreBreakdown: perf.scoreBreakdown ?? this.buildEmptyBreakdown(),
             derivedSignals: perf.derivedSignals ?? this.buildDefaultSignals(),
+            metricEvidence: perf.metricEvidence,
           };
         }),
       );

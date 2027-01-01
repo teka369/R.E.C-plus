@@ -4,11 +4,12 @@ import { useEffect, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { academicApi } from "@/lib/academicApi";
 import { useLeagueReport } from "@/hooks/useLeagueReport";
+import { highestSubjectProgress, leagueProgress, leagueTraceRows, LEAGUE_ATTENDANCE_NOTE, LEAGUE_MISSING_SCORE_NOTE } from "@/lib/leagueMetrics";
 import { getErrorMessage } from "@/lib/errors";
 import { FiAward, FiBarChart2, FiCalendar, FiTrendingUp } from "react-icons/fi";
 
 function valueOrNA(value: number | string | null | undefined, suffix = "") {
-  if (value == null || value === "") return "N/A";
+  if (value == null || value === "") return "Sin datos";
   return `${value}${suffix}`;
 }
 
@@ -66,38 +67,7 @@ export default function EstudianteLigasPage() {
   const currentScore = currentIndex >= 0 ? ranking[currentIndex].score : null;
   const gapToLeader = leaderScore != null && currentScore != null ? Number((leaderScore - currentScore).toFixed(1)) : null;
 
-  const traceRows = stats?.scoreBreakdown
-    ? [
-        {
-          key: "Promedio",
-          raw: stats.scoreBreakdown.promedio.raw,
-          normalized: stats.scoreBreakdown.promedio.normalized,
-          weight: stats.scoreBreakdown.promedio.weight,
-          contribution: stats.scoreBreakdown.promedio.contribution,
-        },
-        {
-          key: "Asistencia",
-          raw: stats.scoreBreakdown.asistencia.raw,
-          normalized: stats.scoreBreakdown.asistencia.normalized,
-          weight: stats.scoreBreakdown.asistencia.weight,
-          contribution: stats.scoreBreakdown.asistencia.contribution,
-        },
-        {
-          key: "Aprobación",
-          raw: stats.scoreBreakdown.aprobacion.raw,
-          normalized: stats.scoreBreakdown.aprobacion.normalized,
-          weight: stats.scoreBreakdown.aprobacion.weight,
-          contribution: stats.scoreBreakdown.aprobacion.contribution,
-        },
-        {
-          key: "Recuperación de ausencias",
-          raw: stats.scoreBreakdown.recuperacionAusencias.raw,
-          normalized: stats.scoreBreakdown.recuperacionAusencias.normalized,
-          weight: stats.scoreBreakdown.recuperacionAusencias.weight,
-          contribution: stats.scoreBreakdown.recuperacionAusencias.contribution,
-        },
-      ]
-    : [];
+  const traceRows = leagueTraceRows(stats);
 
   return (
     <>
@@ -154,16 +124,22 @@ export default function EstudianteLigasPage() {
                 ]}
               />
               <StatCard
-                title="Asistencia"
+                title="Progreso y ausencias registradas"
+                description={LEAGUE_ATTENDANCE_NOTE}
                 icon={<FiCalendar className="w-5 h-5 text-rec-primary" />}
                 iconWrap="bg-rec-success-bg-muted"
                 items={[
-                  { label: "Asistencia Promedio", value: valueOrNA(stats?.asistenciaPromedio, "%") },
+                  { label: "Progreso promedio registrado", value: valueOrNA(leagueProgress(stats), "%") },
+                  { label: "Tasa de asistencia", value: "No medida" },
+                  ...(stats?.metricEvidence ? [{
+                    label: "Registros con progreso",
+                    value: `${stats.metricEvidence.progressRecordCount} de ${stats.metricEvidence.academicRecordCount}`,
+                  }] : []),
                   { label: "Inasistencias Justificadas", value: valueOrNA(stats?.inasistenciasJustificadas) },
                   { label: "Inasistencias Injustificadas", value: valueOrNA(stats?.inasistenciasInjustificadas) },
                   {
-                    label: "Curso con Mayor Asistencia",
-                    value: valueOrNA(stats?.porcentajeCursoMayorAsistencia, "%"),
+                    label: "Mayor promedio de progreso por materia",
+                    value: valueOrNA(highestSubjectProgress(stats), "%"),
                   },
                 ]}
               />
@@ -175,7 +151,7 @@ export default function EstudianteLigasPage() {
                 items={[
                   { label: "Variación de promedio", value: valueOrNA(stats?.variacionPromedio) },
                   { label: "Variación de aprobación", value: valueOrNA(stats?.variacionAprobacion, " pp") },
-                  { label: "Reducción de ausencias", value: valueOrNA(stats?.reduccionAusencias, "%") },
+                  { label: "Reducción de ausencias registradas", value: valueOrNA(stats?.reduccionAusencias, "%") },
                   { label: "Tendencia general", value: valueOrNA(stats?.tendenciaGeneral) },
                 ]}
               />
@@ -196,6 +172,7 @@ export default function EstudianteLigasPage() {
                 <p className="text-sm text-rec-text-subtle">Sin desglose disponible aún.</p>
               ) : (
                 <>
+                  <p className="mb-3 text-xs leading-relaxed text-rec-text-muted">{LEAGUE_MISSING_SCORE_NOTE}</p>
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm">
                       <thead>
@@ -211,8 +188,8 @@ export default function EstudianteLigasPage() {
                         {traceRows.map((row) => (
                           <tr key={row.key} className="border-b border-rec-border-subtle">
                             <td className="py-2 pr-3 font-medium text-rec-text-secondary">{row.key}</td>
-                            <td className="py-2 pr-3 text-rec-text-secondary">{row.raw.toFixed(2)}</td>
-                            <td className="py-2 pr-3 text-rec-text-secondary">{row.normalized.toFixed(2)}</td>
+                            <td className="py-2 pr-3 text-rec-text-secondary">{row.raw == null ? "Sin datos" : row.raw.toFixed(2)}</td>
+                            <td className="py-2 pr-3 text-rec-text-secondary">{row.normalized == null ? "Sin datos" : row.normalized.toFixed(2)}</td>
                             <td className="py-2 pr-3 text-rec-text-secondary">{(row.weight * 100).toFixed(0)}%</td>
                             <td className="py-2 font-semibold text-rec-success-text">{row.contribution.toFixed(2)}</td>
                           </tr>
@@ -260,7 +237,7 @@ export default function EstudianteLigasPage() {
                         <th className="py-2 pr-3">Puntaje</th>
                         <th className="py-2 pr-3">Promedio</th>
                         <th className="py-2 pr-3">Aprobación</th>
-                        <th className="py-2">Asistencia</th>
+                        <th className="py-2">Progreso registrado</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -276,7 +253,7 @@ export default function EstudianteLigasPage() {
                             <td className="py-2 pr-3 font-semibold text-rec-success-text">{row.score.toFixed(1)}</td>
                             <td className="py-2 pr-3 text-rec-text-secondary">{valueOrNA(row.promedioGeneral)}</td>
                             <td className="py-2 pr-3 text-rec-text-secondary">{valueOrNA(row.aprobacion, "%")}</td>
-                            <td className="py-2 text-rec-text-secondary">{valueOrNA(row.asistenciaPromedio, "%")}</td>
+                            <td className="py-2 text-rec-text-secondary">{valueOrNA(leagueProgress(row), "%")}</td>
                           </tr>
                         );
                       })}

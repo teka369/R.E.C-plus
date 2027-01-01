@@ -307,6 +307,61 @@ describe('PerformanceService (unit)', () => {
       },
     );
 
+    it('does not award absence recovery when no academic records remain', async () => {
+      prisma.group.findFirst.mockResolvedValue({ id: 10 });
+      setupRecompute({
+        records: [],
+        previousPerformance: {
+          promedioGeneral: 4,
+          aprobacion: 100,
+          inasistenciasJustificadas: 4,
+          inasistenciasInjustificadas: 2,
+          topStudents: [],
+        },
+      });
+      const result = await service.getByGroup(secretariaActor, 10);
+      expect(result.inasistenciasJustificadas).toBeNull();
+      expect(result.inasistenciasInjustificadas).toBeNull();
+      expect(result.reduccionAusencias).toBeNull();
+      expect(result.leagueScore).toBe(0);
+      expect(result.metricEvidence).toEqual({
+        progressSource: 'SUBJECT_PROGRESS',
+        progressAverage: null,
+        highestSubjectProgressAverage: null,
+        progressRecordCount: 0,
+        academicRecordCount: 0,
+        attendanceRate: null,
+      });
+    });
+
+    it('distinguishes registered progress including zero from unknown attendance and invalid legacy values', async () => {
+      prisma.group.findFirst.mockResolvedValue({ id: 10 });
+      const first = createRecord(20, 1, { notaFinal: 4, progresoMateria: 0 });
+      first.inasistenciasJustificadas = 5;
+      setupRecompute({
+        records: [
+          first,
+          createRecord(21, 2, { notaFinal: 4, progresoMateria: 80 }),
+          createRecord(22, 2, { notaFinal: 4, progresoMateria: null }),
+          createRecord(23, 3, { notaFinal: 4, progresoMateria: 110 }),
+          createRecord(24, 3, { notaFinal: 4, progresoMateria: NaN }),
+        ],
+      });
+      const result = await service.getByGroup(secretariaActor, 10);
+      expect(result.metricEvidence).toEqual({
+        progressSource: 'SUBJECT_PROGRESS',
+        progressAverage: 40,
+        highestSubjectProgressAverage: 80,
+        progressRecordCount: 2,
+        academicRecordCount: 5,
+        attendanceRate: null,
+      });
+      expect(result.asistenciaPromedio).toBe(40);
+      expect(result.porcentajeCursoMayorAsistencia).toBe(80);
+      expect(result.inasistenciasJustificadas).toBe(5);
+      expect(result.leagueScore).toBe(71);
+    });
+
     it('repeated reads of unchanged facts keep the score, trend and variation without rewriting the snapshot', async () => {
       prisma.group.findFirst.mockResolvedValue({ id: 10 });
       const record = createRecord(20, 1, { notaFinal: 4, progresoMateria: 80 });
