@@ -812,7 +812,13 @@ describe('MaterialsService (unit)', () => {
         groupId: 5,
         summary: 'Resumen',
         infoHighlights: [{ texto: 'H1', orden: 0 }],
-        infoMetrics: [{ etiqueta: 'prom', valor: '4.5', orden: 0 }],
+        infoMetrics: [
+          { etiqueta: 'prom', valor: '4.5', orden: 0 },
+          { etiqueta: 'asistencia', valor: '0', orden: 1 },
+          { etiqueta: 'legacy', valor: 'N/A', orden: 2 },
+          { etiqueta: 'empty', valor: '', orden: 3 },
+          { etiqueta: 'nonfinite', valor: 'Infinity', orden: 4 },
+        ],
         infoLinks: [{ url: 'https://example.com', orden: 0 }],
       });
 
@@ -820,6 +826,13 @@ describe('MaterialsService (unit)', () => {
 
       expect(result.summary).toBe('Resumen');
       expect(result.highlights).toEqual(['H1']);
+      expect(result.metrics).toEqual({
+        prom: 4.5,
+        asistencia: 0,
+        legacy: 'N/A',
+        empty: '',
+        nonfinite: 'Infinity',
+      });
       expect(result.links).toEqual(['https://example.com']);
     });
 
@@ -954,7 +967,7 @@ describe('MaterialsService (unit)', () => {
           info: {
             summary: 'S',
             infoHighlights: [],
-            infoMetrics: [],
+            infoMetrics: [{ etiqueta: 'asistencia', valor: '0', orden: 0 }],
             infoLinks: [],
           },
         },
@@ -969,6 +982,7 @@ describe('MaterialsService (unit)', () => {
 
       expect(result).toHaveLength(2);
       expect(result[0].info.summary).toBe('S');
+      expect(result[0].info.metrics).toEqual({ asistencia: 0 });
       expect(result[1].info.summary).toBeNull();
     });
   });

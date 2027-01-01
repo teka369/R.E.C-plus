@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { academicApi } from "@/lib/academicApi";
-import { performanceApi, type GradePerformance, type GradeRankingRow } from "@/lib/performanceApi";
+import { useLeagueReport } from "@/hooks/useLeagueReport";
 import { getErrorMessage } from "@/lib/errors";
 import { FiAward, FiBarChart2, FiCalendar, FiTrendingUp } from "react-icons/fi";
 
@@ -12,59 +12,53 @@ function valueOrNA(value: number | string | null | undefined, suffix = "") {
   return `${value}${suffix}`;
 }
 
-type RankingRow = {
-} & GradeRankingRow;
-
 export default function EstudianteLigasPage() {
   const { user } = useAuth();
-  const [groupName, setGroupName] = useState<string>("");
-  const [gradeName, setGradeName] = useState<string>("");
-  const [currentGroupId, setCurrentGroupId] = useState<number | null>(null);
-  const [stats, setStats] = useState<GradePerformance | null>(null);
-  const [ranking, setRanking] = useState<RankingRow[]>([]);
-  const [loadingRanking, setLoadingRanking] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const studentId = Number(user?.id) || 0;
+  const [revision, setRevision] = useState(0);
+  const [membership, setMembership] = useState<{
+    key: string;
+    groupId: number | null;
+    gradeId: number | null;
+    groupName: string;
+    gradeName: string;
+    error: string | null;
+  } | null>(null);
+  const key = `${studentId}:${revision}`;
+  const current = membership?.key === key ? membership : null;
 
   useEffect(() => {
+    if (!studentId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     const run = async () => {
-      const studentId = Number(user?.id);
-      if (!studentId) return;
-      setLoading(true);
-      setError(null);
       try {
-        const studentGroup = await academicApi.getStudentGroup(studentId);
-        setGroupName(studentGroup?.group?.nombre ?? "");
-        setGradeName(studentGroup?.group?.grade?.nombre ?? "");
-        setCurrentGroupId(studentGroup?.group?.id ?? null);
-
-        const groupId = studentGroup?.group?.id;
-        const gradeId = studentGroup?.group?.grade?.id;
-        if (!groupId) {
-          setStats(null);
-          setRanking([]);
-          return;
-        }
-
-        const report = await performanceApi.getByGroup(groupId);
-        setStats(report);
-
-        if (!gradeId) {
-          setRanking([]);
-        } else {
-          setLoadingRanking(true);
-          const performanceRows = await performanceApi.getGradeRanking(gradeId);
-          setRanking(performanceRows);
-          setLoadingRanking(false);
-        }
+        const studentGroup = await academicApi.getStudentGroup(studentId, signal);
+        const group = studentGroup?.group;
+        if (!signal.aborted) setMembership({
+          key, groupId: group?.id ?? null,
+          gradeId: group?.grade?.id ?? null,
+          groupName: group?.nombre ?? "", gradeName: group?.grade?.nombre ?? "",
+          error: null,
+        });
       } catch (cause: unknown) {
-        setError(getErrorMessage(cause, "No se pudo cargar el reporte de ligas"));
-      } finally {
-        setLoading(false);
+        if (!signal.aborted) setMembership({
+          key, groupId: null, gradeId: null, groupName: "", gradeName: "",
+          error: getErrorMessage(cause, "No se pudo cargar tu grupo"),
+        });
       }
     };
     void run();
-  }, [user?.id]);
+    return () => controller.abort();
+  }, [studentId, key]);
+
+  const currentGroupId = current?.groupId ?? null;
+  const groupName = current?.groupName ?? "";
+  const gradeName = current?.gradeName ?? "";
+  const { stats, ranking, unrankedCount, loading: reportLoading, error: reportError, refresh } =
+    useLeagueReport(studentId, currentGroupId, current?.gradeId ?? null);
+  const loading = !current || reportLoading;
+  const error = current?.error ?? reportError;
 
   const currentIndex = ranking.findIndex((item) => item.groupId === currentGroupId);
   const currentPosition = currentIndex >= 0 ? currentIndex + 1 : null;
@@ -112,7 +106,7 @@ export default function EstudianteLigasPage() {
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-rec-earth">Mi aprendizaje</p>
           <h1 className="mt-1 text-2xl font-semibold text-rec-text-primary">Ligas</h1>
           <p className="mt-1 text-sm text-rec-text-muted">
-            {groupName
+            {!current ? "Consultando tu grupo…" : current.error ? "No fue posible consultar tu grupo." : groupName
               ? "Rendimiento calculado con los datos cargados de tu grupo."
               : "Todavía no tienes grupo. No hay ranking que mostrar."}
           </p>
@@ -133,10 +127,15 @@ export default function EstudianteLigasPage() {
           </p>
         </div>
 
-        {loading ? <p className="text-sm text-rec-text-muted">Cargando…</p> : null}
-        {error ? <div className="bg-rec-danger-bg border border-rec-danger-border rounded-xl p-4 text-sm text-rec-danger-text">{error}</div> : null}
+        {loading ? <p role="status" className="text-sm text-rec-text-muted">Cargando reporte de ligas…</p> : null}
+        {error ? (
+          <div role="alert" className="bg-rec-danger-bg border border-rec-danger-border rounded-xl p-4 text-sm text-rec-danger-text">
+            <p>{error}</p>
+            <button type="button" className="mt-2 min-h-11 underline font-medium" onClick={current?.error ? () => setRevision(value => value + 1) : refresh}>Reintentar</button>
+          </div>
+        ) : null}
 
-        {!loading && !error && (
+        {!loading && !error && currentGroupId != null && (
           <>
             <p id="tour-est-lig-posicion" className="text-sm text-rec-text-secondary">
               Posición {currentPosition ? `#${currentPosition}` : "sin dato"} de {ranking.length || 0} · puntaje {currentScore != null ? currentScore.toFixed(1) : "sin dato"} · brecha {gapToLeader != null ? `${gapToLeader.toFixed(1)} pts` : "sin dato"}
@@ -247,9 +246,8 @@ export default function EstudianteLigasPage() {
                 </span>
               </div>
 
-              {loadingRanking ? (
-                <p className="text-sm text-rec-text-subtle">Calculando clasificación…</p>
-              ) : ranking.length === 0 ? (
+              {unrankedCount > 0 ? <p className="mb-3 text-xs text-rec-text-muted">{unrankedCount} {unrankedCount === 1 ? "grupo sin datos suficientes" : "grupos sin datos suficientes"} para obtener posición.</p> : null}
+              {ranking.length === 0 ? (
                 <p className="text-sm text-rec-text-subtle">Sin datos suficientes para clasificación.</p>
               ) : (
                 <div className="overflow-x-auto">
