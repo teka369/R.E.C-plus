@@ -75,9 +75,12 @@ test('P0 teacher schedule supports director-only groups, stale requests, retries
     await expect(page.locator('#tour-hor-stats')).toHaveCount(0);
     await page.getByRole('button', { name: 'Reintentar horario' }).click();
     await expect(page.getByText('Bloque sábado C36').first()).toBeVisible();
-    await expect(page.getByText('Sábado', { exact: true })).toBeVisible();
+    // The real school clock can mark Saturday as today (Bogotá), even
+    // though the browser timezone is Tokyo. Assert the same day and row.
+    const saturdayHeading = page.getByRole('heading', { name: /^Sábado(?: · hoy)?$/ });
+    await expect(saturdayHeading).toBeVisible();
     await expect(page.getByText('Puedes editar este horario')).toBeVisible();
-    const mobileRow = page.getByText('Bloque sábado C36', { exact: true }).filter({ visible: true }).locator('../..');
+    const mobileRow = saturdayHeading.locator('..').getByText('Bloque sábado C36', { exact: true }).locator('../..');
     await mobileRow.getByRole('button', { name: 'Eliminar' }).click();
     await page.getByRole('button', { name: 'Sí, eliminar' }).click();
     await expect(page.getByText('No se pudo eliminar (prueba)')).toBeVisible();
