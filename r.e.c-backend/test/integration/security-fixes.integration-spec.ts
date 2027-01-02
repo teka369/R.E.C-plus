@@ -52,6 +52,7 @@ async function buildTenant(
     data: {
       nombre: `Colegio ${label} ${runId}`,
       slug: `colegio-${label.toLowerCase()}-${runId}`,
+      freeMessagingEnabled: label === 'A',
     },
   });
 

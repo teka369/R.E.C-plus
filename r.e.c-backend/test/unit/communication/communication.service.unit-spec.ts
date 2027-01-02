@@ -1,6 +1,7 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { CommunicationService } from '../../../src/communication/communication.service';
 import { UserRole } from '../../../src/users/dto/user-role.enum';
+import * as academicLocks from '../../../src/common/academic-offering-write';
 import type { Actor } from '../../../src/common/tenant';
 
 describe('CommunicationService (unit)', () => {
@@ -24,6 +25,7 @@ describe('CommunicationService (unit)', () => {
     },
     $queryRaw: jest.fn(),
     $transaction: jest.fn(),
+    institution: { findFirst: jest.fn() },
     group: { findFirst: jest.fn() },
     user: { findFirst: jest.fn(), findUnique: jest.fn() },
     studentGroup: {
@@ -494,6 +496,59 @@ describe('CommunicationService (unit)', () => {
   // ─── Mensajes ─────────────────────────────────────────────────────────
 
   describe('sendMessage', () => {
+    beforeEach(() => {
+      prisma.institution.findFirst
+        .mockReset()
+        .mockResolvedValue({ freeMessagingEnabled: true });
+      jest.spyOn(academicLocks, 'lockAcademicRecoveryActor').mockResolvedValue({
+        school: 100,
+        users: [{ id: 20, institutionId: 100, deletedAt: null }] as never,
+      });
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it('mensajería libre cerrada: no persiste ni notifica', async () => {
+      prisma.institution.findFirst.mockResolvedValue({
+        freeMessagingEnabled: false,
+      });
+      prisma.user.findUnique.mockResolvedValue({ id: 20, institutionId: 100 });
+      prisma.message.create.mockResolvedValue({ id: 1 });
+      await expect(
+        service.sendMessage(
+          { recipientId: 20, content: 'Mensaje' },
+          profesorActor,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.message.create).not.toHaveBeenCalled();
+      expect(prisma.notification.create).not.toHaveBeenCalled();
+    });
+
+    it('revalida la política bajo el bloqueo aunque el preflight fuera positivo', async () => {
+      prisma.institution.findFirst
+        .mockResolvedValueOnce({ freeMessagingEnabled: true })
+        .mockResolvedValueOnce({ freeMessagingEnabled: false });
+      prisma.user.findUnique.mockResolvedValue({ id: 20, institutionId: 100 });
+      await expect(
+        service.sendMessage(
+          { recipientId: 20, content: 'Mensaje' },
+          profesorActor,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.message.create).not.toHaveBeenCalled();
+      expect(prisma.notification.create).not.toHaveBeenCalled();
+    });
+
+    it('capability no permite una institución inexistente o archivada', async () => {
+      prisma.institution.findFirst.mockResolvedValue(null);
+      await expect(service.messagingCapability(profesorActor)).resolves.toEqual(
+        { freeMessagingEnabled: false },
+      );
+      expect(prisma.institution.findFirst).toHaveBeenCalledWith({
+        where: { id: 100, activa: true, deletedAt: null },
+        select: { freeMessagingEnabled: true },
+      });
+    });
+
     it('envía mensaje a destinatario de la misma institución', async () => {
       prisma.user.findUnique.mockResolvedValue({
         id: 20,

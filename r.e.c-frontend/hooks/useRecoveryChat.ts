@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import useSWR from "swr";
+import api from "@/lib/axios";
+import { useAuth } from "@/hooks/useAuth";
 import { useSocket } from "@/hooks/useSocket";
 import type { RecoveryMessage } from "@/lib/recoveryApi";
 
@@ -11,6 +14,13 @@ export function useRecoveryChat(
   initialMessages: RecoveryMessage[],
 ) {
   const { socket, isConnected, joinRecovery, leaveRecovery } = useSocket();
+  const { user, token } = useAuth();
+  const { data: capability, error: capabilityError, mutate: refreshCapability } = useSWR(
+    requestId && user && token ? ["/communication/messages/capability", user.id, requestId, isConnected] : null,
+    async ([url]) => (await api.get<{ freeMessagingEnabled: boolean }>(url)).data,
+    { revalidateOnFocus: true, revalidateOnReconnect: true, refreshInterval: 30000, keepPreviousData: false },
+  );
+  const freeMessagingEnabled = !capabilityError && capability?.freeMessagingEnabled === true;
   const [live, setLive] = useState<Record<number, RecoveryMessage[]>>({});
   const pending = useRef(new Set<number>());
   const [sendingIds, setSendingIds] = useState<number[]>([]);
@@ -45,6 +55,8 @@ export function useRecoveryChat(
 
   const sendMessage = useCallback(
     async (body: string) => {
+      if (!freeMessagingEnabled)
+        throw new Error("La mensajería libre está deshabilitada o no se pudo verificar.");
       const trimmed = body.trim();
       if (!requestId || !trimmed) throw new Error("Escribe un mensaje.");
       if (!socket?.connected)
@@ -74,8 +86,10 @@ export function useRecoveryChat(
           typeof reply === "object" &&
           "error" in reply &&
           typeof reply.error === "string"
-        )
+        ) {
+          void refreshCapability();
           throw new Error(reply.error);
+        }
         if (
           !reply ||
           typeof reply !== "object" ||
@@ -93,13 +107,14 @@ export function useRecoveryChat(
         setSendingIds((ids) => ids.filter((id) => id !== requestId));
       }
     },
-    [requestId, socket, receive],
+    [requestId, socket, receive, freeMessagingEnabled, refreshCapability],
   );
 
   return {
     messages,
     sendMessage,
     isConnected,
+    freeMessagingEnabled,
     sending: requestId !== null && sendingIds.includes(requestId),
   };
 }

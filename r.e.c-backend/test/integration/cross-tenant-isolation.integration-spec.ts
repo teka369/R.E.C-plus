@@ -3268,6 +3268,10 @@ describe('Aislamiento multi-tenant: Tenant A NO accede a datos de Tenant B', () 
 
   describe('Communication: Mensajes entre tenants bloqueados', () => {
     it('POST /communication/messages de A a usuario B → 400/403', async () => {
+      await prisma.institution.update({
+        where: { id: tenantA.institution.id },
+        data: { freeMessagingEnabled: true },
+      });
       const res = await request(app.getHttpServer())
         .post('/communication/messages')
         .set('Authorization', `Bearer ${tenantA.profesorToken}`)

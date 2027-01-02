@@ -48,7 +48,11 @@ describe('Socket.IO authorization (real transport)', () => {
 
   async function fixture() {
     const school = await prisma.institution.create({
-      data: { nombre: 'Colegio A', slug: 'socket-school-a' },
+      data: {
+        nombre: 'Colegio A',
+        slug: 'socket-school-a',
+        freeMessagingEnabled: true,
+      },
     });
     const other = await prisma.institution.create({
       data: { nombre: 'Colegio B', slug: 'socket-school-b' },
@@ -184,6 +188,133 @@ describe('Socket.IO authorization (real transport)', () => {
     await delay(75);
     return { socket, accepted };
   }
+
+  it('T-012 uses the same school policy for REST and both live namespaces', async () => {
+    const f = await fixture();
+    const [token, foreignToken, teacherToken] = await Promise.all([
+      login(f.secretary.email),
+      login(f.otherUser.email),
+      login(f.teacher.email),
+    ]);
+    const call = (path: string, auth = token) =>
+      request(app.getHttpServer())
+        .get(path)
+        .set('Authorization', 'Bearer ' + auth);
+    const post = (path: string, body: object, auth = token) =>
+      request(app.getHttpServer())
+        .post(path)
+        .set('Authorization', 'Bearer ' + auth)
+        .send(body);
+    const capability = '/communication/messages/capability';
+    const history = `/recovery/requests/${f.recovery.id}/messages`;
+    expect((await call(capability)).body).toEqual({
+      freeMessagingEnabled: true,
+    });
+    expect((await call(capability, foreignToken)).body).toEqual({
+      freeMessagingEnabled: false,
+    });
+    expect((await call(capability)).headers['cache-control']).toContain(
+      'no-store',
+    );
+    expect(
+      (
+        await post('/communication/messages', {
+          recipientId: f.otherUser.id,
+          content: 'cruce',
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await post(
+          '/communication/messages',
+          { recipientId: f.otherUser.id, content: 'cerrado' },
+          foreignToken,
+        )
+      ).status,
+    ).toBe(403);
+    const direct = await post('/communication/messages', {
+      recipientId: f.teacher.id,
+      content: 'histórico directo',
+    });
+    expect(direct.status).toBe(201);
+    const previous = await post(history, { body: 'histórico recuperación' });
+    expect(previous.status).toBe(201);
+    const general = await open(token);
+    const legacy = await open(token, '/recovery', f.recovery.id);
+    const listener = await open(teacherToken, '/recovery', f.recovery.id);
+    expect([general.accepted, legacy.accepted, listener.accepted]).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    const received = jest.fn();
+    listener.socket.on('newMessage', received);
+
+    // Change the actual institution row while both clients remain connected.
+    // No API allows users to set the flag; this is a disposable DB fixture.
+    await prisma.institution.update({
+      where: { id: f.school.id },
+      data: { freeMessagingEnabled: false },
+    });
+    const notificationsBefore = await prisma.notification.count({
+      where: { userId: { in: [f.student.id, f.teacher.id, f.secretary.id] } },
+    });
+    expect((await call(capability)).body).toEqual({
+      freeMessagingEnabled: false,
+    });
+    expect(
+      (
+        await post('/communication/messages', {
+          recipientId: f.teacher.id,
+          content: 'bloqueado',
+        })
+      ).status,
+    ).toBe(403);
+    expect((await post(history, { body: 'bloqueado REST' })).status).toBe(403);
+    for (const [client, event] of [
+      [general.socket, 'sendRecoveryMessage'],
+      [legacy.socket, 'sendMessage'],
+    ] as const) {
+      const ack = await client.timeout(3000).emitWithAck(event, {
+        requestId: f.recovery.id,
+        body: 'bloqueado socket',
+      });
+      expect(ack).toMatchObject({
+        error: expect.stringContaining('mensajería libre'),
+      });
+    }
+    await delay(150);
+    expect(received).not.toHaveBeenCalled();
+    expect(
+      await prisma.notification.count({
+        where: { userId: { in: [f.student.id, f.teacher.id, f.secretary.id] } },
+      }),
+    ).toBe(notificationsBefore);
+    expect(
+      await prisma.recoveryMessage.count({
+        where: { requestId: f.recovery.id },
+      }),
+    ).toBe(1);
+    expect(
+      await prisma.message.count({ where: { senderId: f.secretary.id } }),
+    ).toBe(1);
+    expect((await call(history)).body).toEqual([
+      expect.objectContaining({ id: previous.body.id }),
+    ]);
+    expect(
+      (await call('/communication/messages/inbox', teacherToken)).body.data,
+    ).toEqual([expect.objectContaining({ id: direct.body.id })]);
+    expect(
+      (
+        await post(
+          '/communication/messages/read',
+          { messageId: direct.body.id },
+          teacherToken,
+        )
+      ).status,
+    ).toBe(201);
+  });
 
   it('rejects old institutional JWTs in both namespaces after reactivation', async () => {
     const f = await fixture();

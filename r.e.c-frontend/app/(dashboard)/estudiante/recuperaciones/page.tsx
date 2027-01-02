@@ -141,7 +141,7 @@ export default function EstudianteRecuperacionesPage() {
   const [messageDrafts,setMessageDrafts]=useState<Record<number,string>>({});
   const messageBody=selectedRequestId?messageDrafts[selectedRequestId]??'':'';
   const setMessageBody=(value:string)=>{if(selectedRequestId)setMessageDrafts(prev=>({...prev,[selectedRequestId]:value}));};
-  const {messages,sendMessage,isConnected,sending}=useRecoveryChat(selectedRequestId,initialMessages);
+  const {messages,sendMessage,isConnected,sending,freeMessagingEnabled}=useRecoveryChat(selectedRequestId,initialMessages);
   const filteredRequests=requests;
   const loadSubjects=useCallback((signal:AbortSignal):Promise<GroupSubject[]>=>academicApi.listStudentSubjects(studentId!,signal),[studentId]);
   const subjectQuery=useRecoveryQuery(studentId?String(studentId):null,loadSubjects);
@@ -613,7 +613,7 @@ export default function EstudianteRecuperacionesPage() {
                     {detailLoading && <p className="text-sm text-rec-text-subtle">Cargando mensajes...</p>}
                     <div className="max-h-80 overflow-y-auto space-y-2 rounded-lg border border-rec-border-default bg-rec-bg-base p-3">
                       {messages.length === 0 && !detailLoading && !detailError && (
-                        <p className="py-4 text-center text-sm text-rec-text-subtle">Sin mensajes. Puedes escribirle a tu docente.</p>
+                        <p className="py-4 text-center text-sm text-rec-text-subtle">No hay mensajes en el historial.</p>
                       )}
                       {messages.map((msg) => {
                         const isMe = msg.authorId === Number(user?.id);
@@ -643,7 +643,12 @@ export default function EstudianteRecuperacionesPage() {
                       })}
                       <div ref={messagesEndRef} />
                     </div>
-                    {selectedRequest.status !== "REJECTED" && selectedRequest.status !== "COMPLETED" && (
+                    {!freeMessagingEnabled && (
+                      <p role="status" className="rounded-lg border border-rec-border-default p-3 text-sm text-rec-text-muted">
+                        Mensajería libre no disponible. Consulta la ruta de convivencia de tu colegio con Secretaría o tu acudiente.
+                      </p>
+                    )}
+                    {freeMessagingEnabled && selectedRequest.status !== "REJECTED" && selectedRequest.status !== "COMPLETED" && (
                       <form onSubmit={onSendMessage} className="flex gap-2">
                         <input
                           className="min-w-0 flex-1 rounded-lg border border-rec-border-strong px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rec-primary"

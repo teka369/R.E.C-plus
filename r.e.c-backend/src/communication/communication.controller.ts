@@ -6,6 +6,7 @@ import {
   Delete,
   Get,
   HttpCode,
+  Header,
   Param,
   ParseIntPipe,
   Patch,
@@ -100,6 +101,13 @@ export class CommunicationController {
   }
 
   // Mensajes
+  @UseGuards(JwtAuthGuard)
+  @Get('messages/capability')
+  @Header('Cache-Control', 'no-store')
+  async messagingCapability(@Request() req: AuthenticatedRequest) {
+    return this.service.messagingCapability(req.user);
+  }
+
   @UseGuards(JwtAuthGuard)
   @Post('messages')
   async sendMessage(
