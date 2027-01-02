@@ -284,6 +284,13 @@ describe('Academic integration', () => {
             totalStudents: 1,
           },
         });
+        expect(groupClosed.body.rectification).toEqual({
+          status: 'SCHOOL_DISABLED',
+          maxGrade: null,
+        });
+        expect(
+          groupClosed.body.students[0].records[0].rectificationEligible,
+        ).toBe(false);
         expect(groupClosed.body.gradeInputMax).toBeUndefined();
         expect(groupClosed.body.students[0].student.email).toBeUndefined();
         expect(groupClosed.body.students[0].records[0].promedioMateria).toBe(3);
@@ -368,6 +375,14 @@ describe('Academic integration', () => {
           where: { institutionId: school },
           data: { allowClosedPeriodEdits: true },
         }); // synthetic school authorization only
+        const availableHistory = await history();
+        expect(availableHistory.body.rectification).toEqual({
+          status: 'AVAILABLE',
+          maxGrade: 5,
+        });
+        expect(
+          availableHistory.body.students[0].records[0].rectificationEligible,
+        ).toBe(true);
         expect((await submit(payload, tenantA.profesorToken)).status).toBe(403);
         expect((await submit(payload, tenantB.secretariaToken)).status).toBe(
           404,
@@ -430,6 +445,10 @@ describe('Academic integration', () => {
           )
           .set('Authorization', 'Bearer ' + tenantA.profesorToken);
         expect(teacherRead.status).toBe(200);
+        expect(teacherRead.body.rectification).toBeUndefined();
+        expect(
+          teacherRead.body.students[0].records[0].rectificationEligible,
+        ).toBeUndefined();
         expect(teacherRead.body.students[0].records[0]).toMatchObject({
           notaFinal: 0,
           promedioMateria: 3,
@@ -577,6 +596,13 @@ describe('Academic integration', () => {
             },
           ],
         });
+        expect(unresolvedGroup.body.rectification).toEqual({
+          status: 'UNVERIFIED',
+          maxGrade: null,
+        });
+        expect(
+          unresolvedGroup.body.students[0].records[0].rectificationEligible,
+        ).toBe(false);
         expect(unresolvedGroup.body.gradingMode).toBeUndefined();
         expect(unresolvedGroup.body.gradeScaleMax).toBeUndefined();
         expect(
@@ -968,6 +994,38 @@ describe('Academic integration', () => {
       });
       expect(await loadRecord()).toEqual(record);
       expect(await auditCount()).toBe(0);
+      const advisory = await request(app!.getHttpServer())
+        .get(
+          `/performance/groups/${group.id}/closed-periods/${period.id}/students-academic`,
+        )
+        .set('Authorization', 'Bearer ' + token);
+      expect(advisory.status).toBe(200);
+      expect(advisory.body.rectification).toEqual({
+        status: 'AVAILABLE',
+        maxGrade: 4,
+      });
+      const advisoryStudents = advisory.body.students as {
+        student: { id: number };
+        records: { rectificationEligible: boolean }[];
+      }[];
+      expect(
+        advisoryStudents.find((s) => s.student.id === student.id)?.records[0]
+          .rectificationEligible,
+      ).toBe(true);
+      expect(
+        advisoryStudents.find((s) => s.student.id === noFinal.id)?.records[0]
+          .rectificationEligible,
+      ).toBe(false);
+      expect(
+        advisoryStudents.find((s) => s.student.id === late.id)?.records[0]
+          .rectificationEligible,
+      ).toBe(false);
+      expect(
+        advisoryStudents.find((s) => s.student.id === missing.id)?.records,
+      ).toEqual([]);
+      expect(
+        advisoryStudents.some((s) => s.student.id === foreignStudent.id),
+      ).toBe(false);
       const results = await Promise.all([
         call(payload),
         call({ ...payload, nuevaDefinitiva: 0 }),

@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import Input from "@/components/ui/Input";
@@ -413,13 +414,16 @@ function AcademicoContent() {
             {grades.length} {grades.length === 1 ? "grado" : "grados"} · {groups.length} {groups.length === 1 ? "grupo" : "grupos"} · {subjects.length} {subjects.length === 1 ? "materia" : "materias"}. Crea el grupo en Estructura y consúltalo en Resumen.
           </p>
         </div>
-        <button
-          type="button"
-          className="inline-flex min-h-11 items-center justify-center rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary"
-          onClick={() => handleTabChange("estructura")}
-        >
-          Crear grupo
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {user?.role === "SECRETARIA" && <Link href="/secretaria/academico/historial" className="inline-flex min-h-11 items-center justify-center rounded-lg border border-rec-border-default bg-rec-bg-elevated px-4 text-sm font-semibold">Historial de calificaciones</Link>}
+          <button
+            type="button"
+            className="inline-flex min-h-11 items-center justify-center rounded-lg bg-rec-primary px-4 text-sm font-semibold text-rec-text-on-primary"
+            onClick={() => handleTabChange("estructura")}
+          >
+            Crear grupo
+          </button>
+        </div>
       </header>
 
       <div className="sec-toolbar">
