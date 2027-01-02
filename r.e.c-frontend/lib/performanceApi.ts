@@ -209,6 +209,8 @@ export type StudentAcademicResponse = {
   academicPeriod?: AcademicPeriodSummary | null;
   termSlotsAvailable?: number[];
   simulatorInputs?: StudentAcademicSimulatorInputs;
+  /** GET ?v=2 — vigencia de la política del período. */
+  gradingPolicyStatus?: 'CURRENT' | 'FROZEN' | 'UNVERIFIED';
   /** GET ?v=2 — política institucional de calificación */
   gradingMode?: string;
   competencyWeights?: Record<string, number>;

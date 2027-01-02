@@ -272,6 +272,123 @@ describe('Academic period integrity through both HTTP entrypoints', () => {
     expect((await read(other)).estado).toBe('ACTIVE');
   });
 
+  it('T015 automatic closure captures only the correct school rule; old closures are not backfilled', async () => {
+    await prisma.institutionGradingPolicy.create({
+      data: {
+        institutionId: a.id,
+        gradingMode: 'COMPETENCY',
+        competencyWeights: { COGNITIVE: 70, PROCEDURAL: 30 },
+      },
+    });
+    await prisma.institutionGradingPolicy.create({
+      data: {
+        institutionId: b.id,
+        gradingMode: 'COMPETENCY',
+        competencyWeights: { COGNITIVE: 100 },
+      },
+    });
+    const legacy = await prisma.academicPeriod.create({
+      data: {
+        institutionId: a.id,
+        nombre: 'Histórico sin regla',
+        codigo: 'HIST',
+        estado: 'CLOSED',
+        fechaInicio: new Date('2026-01-01'),
+        fechaFin: new Date('2026-06-30'),
+      },
+    });
+    const made = await create({ nombre: 'Nuevo', codigo: 'NEXT', ...dates });
+    expect(made.status).toBe(201);
+    const captured = (await read(first)).closedGradingPolicy;
+    expect(captured).toMatchObject({
+      status: 'FROZEN',
+      gradingMode: 'COMPETENCY',
+      competencyWeights: { COGNITIVE: 70, PROCEDURAL: 30 },
+    });
+    expect((await read(other)).closedGradingPolicy).toBeNull();
+    expect((await read(legacy.id)).closedGradingPolicy).toBeNull();
+    const legacyActivate = await request(app.getHttpServer())
+      .put('/academic/periods/' + legacy.id + '/activate')
+      .set('Authorization', 'Bearer ' + secretary);
+    expect(legacyActivate.status).toBe(200);
+    expect((await read(legacy.id)).closedGradingPolicy).toEqual({
+      version: 1,
+      status: 'UNVERIFIED',
+    });
+    const close = await request(app.getHttpServer())
+      .patch('/institutions/' + a.publicId + '/periods/' + legacy.id + '/close')
+      .set('Authorization', 'Bearer ' + platform);
+    expect(close.status).toBe(200);
+    expect((await read(legacy.id)).closedGradingPolicy).toEqual({
+      version: 1,
+      status: 'UNVERIFIED',
+    });
+    expect((await read(first)).closedGradingPolicy).toEqual(captured);
+  });
+
+  it('T015 policy update and closure are serialized by the institution lock', async () => {
+    await prisma.institutionGradingPolicy.create({
+      data: {
+        institutionId: a.id,
+        gradingMode: 'COMPETENCY',
+        competencyWeights: { COGNITIVE: 100 },
+      },
+    });
+    const [closed, changed] = await Promise.all([
+      request(app.getHttpServer())
+        .put('/academic/periods/' + first + '/close')
+        .set('Authorization', 'Bearer ' + secretary),
+      request(app.getHttpServer())
+        .put('/academic/grading-policy')
+        .set('Authorization', 'Bearer ' + secretary)
+        .send({
+          gradingMode: 'COMPETENCY',
+          competencyWeights: { PROCEDURAL: 100 },
+        }),
+    ]);
+    expect([closed.status, changed.status]).toEqual([200, 200]);
+    const logs = await prisma.auditLog.findMany({
+      where: {
+        institutionId: a.id,
+        tableName: { in: ['AcademicPeriod', 'InstitutionGradingPolicy'] },
+      },
+      orderBy: { id: 'asc' },
+    });
+    expect(logs).toHaveLength(2);
+    const firstWasClose = logs[0].tableName === 'AcademicPeriod';
+    expect((await read(first)).closedGradingPolicy).toMatchObject({
+      status: 'FROZEN',
+      competencyWeights: {
+        COGNITIVE: firstWasClose ? 100 : 0,
+        PROCEDURAL: firstWasClose ? 0 : 100,
+      },
+    });
+    expect((await read(other)).estado).toBe('ACTIVE');
+  });
+
+  it('T015 invalid active competency policy rolls back replacement activation', async () => {
+    await prisma.institutionGradingPolicy.create({
+      data: {
+        institutionId: a.id,
+        gradingMode: 'COMPETENCY',
+        competencyWeights: { COGNITIVE: 99 },
+      },
+    });
+    expect(
+      (await create({ nombre: 'No confirmar', codigo: 'NO', ...dates })).status,
+    ).toBe(409);
+    expect(await read(first)).toMatchObject({
+      estado: 'ACTIVE',
+      closedGradingPolicy: null,
+    });
+    expect(
+      await prisma.academicPeriod.count({ where: { institutionId: a.id } }),
+    ).toBe(1);
+    expect(
+      await prisma.auditLog.count({ where: { tableName: 'AcademicPeriod' } }),
+    ).toBe(0);
+  });
+
   it('audit failure rolls back an edit and a replacement activation', async () => {
     const before = await read(first);
     await prisma.$executeRaw`CREATE FUNCTION rec42_fail_period_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."tableName"='AcademicPeriod' THEN RAISE EXCEPTION 'synthetic audit failure'; END IF; RETURN NEW; END $$`;

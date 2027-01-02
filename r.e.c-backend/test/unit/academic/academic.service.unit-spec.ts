@@ -180,6 +180,7 @@ describe('AcademicService (unit)', () => {
 
     it('accepts a valid fractional partial map, canonicalizes missing keys to zero, and audits the write', async () => {
       mockEnrollmentTransaction();
+      prisma.academicPeriod.findMany.mockResolvedValue([]);
       prisma.institutionGradingPolicy.findUnique.mockResolvedValue(null);
       const weights = {
         COGNITIVE: 60.1,
@@ -1317,6 +1318,7 @@ describe('AcademicService (unit)', () => {
   });
 
   function mockPeriodTransaction() {
+    prisma.institutionGradingPolicy.findUnique.mockResolvedValue(null);
     prisma.$transaction.mockImplementation((fn) => fn(prisma));
     prisma.$queryRaw.mockImplementation((strings: TemplateStringsArray) => {
       const sql = strings.join('');

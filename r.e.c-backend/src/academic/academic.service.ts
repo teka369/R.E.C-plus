@@ -21,6 +21,10 @@ import {
   teacherCurriculumScope,
 } from '../common/teacher-curriculum';
 import { UpdateGradingPolicyDto } from './dto/update-grading-policy.dto';
+import {
+  matchesClosedCalculationPolicy,
+  parseClosedGradingPolicy,
+} from '../common/closed-grading-policy';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   activateInstitutionPeriod,
@@ -263,6 +267,34 @@ export class AcademicService extends TenantScopedService {
             equalCompetencyWeights(weights, previousWeights)))
       ) {
         return previous;
+      }
+
+      // Only a reactivated, previously frozen period restricts ordinary
+      // policy changes. New periods and institutions with only closed history
+      // may adopt their next SIEE rule without rewriting that history.
+      const reopened = await tx.academicPeriod.findMany({
+        where: {
+          institutionId,
+          estado: AcademicPeriodStatus.ACTIVE,
+          closedGradingPolicy: { not: Prisma.DbNull },
+        },
+        select: { closedGradingPolicy: true },
+      });
+      const candidate = {
+        gradingMode: dto.gradingMode,
+        competencyWeights: weights ?? previousWeights,
+        gradeScaleMax: previous?.gradeScaleMax ?? 5,
+        passingThreshold: previous?.passingThreshold ?? 3,
+      };
+      if (
+        reopened.some((period) => {
+          const frozen = parseClosedGradingPolicy(period.closedGradingPolicy);
+          return frozen && !matchesClosedCalculationPolicy(frozen, candidate);
+        })
+      ) {
+        throw new ConflictException(
+          'Hay un período reabierto con una regla de cierre verificada. Ciérralo antes de cambiar la política institucional.',
+        );
       }
 
       const result = await tx.institutionGradingPolicy.upsert({

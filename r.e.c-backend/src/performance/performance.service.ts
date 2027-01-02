@@ -109,6 +109,7 @@ const academicOverviewPeriodSelect = {
   fechaInicio: true,
   fechaFin: true,
   fechaCierre: true,
+  closedGradingPolicy: true,
 } satisfies Prisma.AcademicPeriodSelect;
 
 const academicOverviewRecordSelect = {
@@ -155,6 +156,7 @@ import {
   usableCompetencyWeights,
 } from '../common/competency-weights';
 import { academicSubjectScope } from '../common/academic-subject-scope';
+import { parseClosedGradingPolicy } from '../common/closed-grading-policy';
 import { auditAcademicEvaluation } from '../common/academic-evaluation-audit';
 import {
   lockAcademicStaff,
@@ -1452,13 +1454,23 @@ export class PerformanceService extends TenantScopedService {
           })))
         : null;
 
+    const closed = activeAcademicPeriodV2?.estado === 'CLOSED';
+    const frozen = closed
+      ? parseClosedGradingPolicy(activeAcademicPeriodV2.closedGradingPolicy)
+      : null;
+    const unverified = version === 2 && closed && !frozen;
     const gradingPolicyV2 =
-      version === 2
-        ? await this.getInstitutionGradingPolicyWithWeights(
-            institutionIdStudent,
-            db,
-          )
-        : null;
+      version !== 2 || unverified
+        ? null
+        : frozen
+          ? {
+              policy: frozen,
+              competencyWeightsRecord: frozen.competencyWeights,
+            }
+          : await this.getInstitutionGradingPolicyWithWeights(
+              institutionIdStudent,
+              db,
+            );
 
     const records = await db.studentAcademicRecord.findMany({
       where: {
@@ -1555,27 +1567,29 @@ export class PerformanceService extends TenantScopedService {
         record.academicOfferingId != null
           ? (evalByOfferingForStudent.get(record.academicOfferingId) ?? [])
           : [];
-      const promedioMateria = gradingPolicyV2
-        ? this.computeGradeForPolicy(
-            evaluaciones.map(
-              (e: {
-                grade: number;
-                weight: number | null;
-                competencyCategory: string | null;
-              }) => ({
-                nota: e.grade,
-                porcentaje: e.weight ?? null,
-                competencyCategory: e.competencyCategory ?? null,
-              }),
-            ),
-            gradingPolicyV2.policy.gradingMode,
-            gradingPolicyV2.competencyWeightsRecord,
-          )
-        : this.computePromedioFromEvalGrades(
-            evaluaciones
-              .map((e: { nota?: number }) => e.nota)
-              .filter((x): x is number => typeof x === 'number'),
-          );
+      const promedioMateria = unverified
+        ? null
+        : gradingPolicyV2
+          ? this.computeGradeForPolicy(
+              evaluaciones.map(
+                (e: {
+                  grade: number;
+                  weight: number | null;
+                  competencyCategory: string | null;
+                }) => ({
+                  nota: e.grade,
+                  porcentaje: e.weight ?? null,
+                  competencyCategory: e.competencyCategory ?? null,
+                }),
+              ),
+              gradingPolicyV2.policy.gradingMode,
+              gradingPolicyV2.competencyWeightsRecord,
+            )
+          : this.computePromedioFromEvalGrades(
+              evaluaciones
+                .map((e: { nota?: number }) => e.nota)
+                .filter((x): x is number => typeof x === 'number'),
+            );
       return {
         id: record.publicId,
         subjectId: record.subjectId,
@@ -1601,11 +1615,14 @@ export class PerformanceService extends TenantScopedService {
       .filter((r) => r.academicOfferingId == null)
       .map(normalize);
 
-    const promedioGeneral = this.average(
-      normalized.map((item) =>
-        item.notaFinal != null ? item.notaFinal : item.promedioMateria,
-      ),
-    );
+    // Do not present a partial or inferred historical average as verified.
+    const promedioGeneral = unverified
+      ? null
+      : this.average(
+          normalized.map((item) =>
+            item.notaFinal != null ? item.notaFinal : item.promedioMateria,
+          ),
+        );
 
     const totalJustificadas = normalized.reduce(
       (acc, item) => acc + item.inasistenciasJustificadas,
@@ -1648,17 +1665,26 @@ export class PerformanceService extends TenantScopedService {
       },
       records: normalized,
       legacyRecords,
-      ...(version === 2 && gradingPolicyV2
+      ...(version === 2
         ? {
             academicPeriod: activeAcademicPeriodV2,
             termSlotsAvailable: termSlotsAvailableV2,
-            gradingMode: gradingPolicyV2.policy.gradingMode,
-            competencyWeights: gradingPolicyV2.competencyWeightsRecord,
-            simulatorInputs: {
-              termSlotsAvailable: termSlotsAvailableV2,
-              gradeScaleMax: gradingPolicyV2.policy.gradeScaleMax,
-              passingThreshold: gradingPolicyV2.policy.passingThreshold,
-            },
+            gradingPolicyStatus: unverified
+              ? 'UNVERIFIED'
+              : frozen
+                ? 'FROZEN'
+                : 'CURRENT',
+            ...(gradingPolicyV2
+              ? {
+                  gradingMode: gradingPolicyV2.policy.gradingMode,
+                  competencyWeights: gradingPolicyV2.competencyWeightsRecord,
+                  simulatorInputs: {
+                    termSlotsAvailable: termSlotsAvailableV2,
+                    gradeScaleMax: gradingPolicyV2.policy.gradeScaleMax,
+                    passingThreshold: gradingPolicyV2.policy.passingThreshold,
+                  },
+                }
+              : {}),
           }
         : {}),
     };
