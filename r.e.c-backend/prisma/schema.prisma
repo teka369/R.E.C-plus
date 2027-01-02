@@ -250,6 +250,8 @@ model AcademicPeriod {
   fechaInicio      DateTime
   fechaFin         DateTime
   fechaCierre      DateTime?
+  // Null for historic periods without evidence; captured transactionally at closure.
+  closedGradingPolicy Json?
   createdAt        DateTime             @default(now())
   updatedAt        DateTime             @updatedAt
 

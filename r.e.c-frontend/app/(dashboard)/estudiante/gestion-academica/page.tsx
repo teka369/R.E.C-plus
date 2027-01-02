@@ -221,7 +221,34 @@ export default function EstudianteGestionAcademicaPage() {
         </div>
       )}
 
-      {!loading && data && (
+      {!loading && data && data.gradingPolicyStatus === "UNVERIFIED" && (
+        <section className="space-y-4">
+          <div role="status" className="rounded-xl border border-rec-warning-border bg-rec-warning-bg p-4 text-sm text-rec-warning-text">
+            Este período cerrado no tiene una política de calificación verificada.
+            Secretaría debe conciliarla. Se conservan las notas registradas y las
+            definitivas guardadas, sin recalcular promedios ni simular resultados.
+          </div>
+          {records.length === 0 && <p className="text-sm text-rec-text-muted">No hay registros por materia.</p>}
+          {recordsWithEvals.map(({ record, evals }) => (
+            <article key={record.id} className="rounded-xl border border-rec-border-default p-4 bg-rec-bg-elevated">
+              <h2 className="font-semibold text-rec-text-primary">{record.subject.nombre}</h2>
+              <p className="mt-2 text-sm text-rec-text-secondary">
+                Definitiva registrada: {record.notaFinal == null ? "Sin definitiva" : record.notaFinal.toFixed(2)}
+              </p>
+              <p className="mt-1 text-sm text-rec-text-secondary">
+                Inasistencias registradas: {getRecordAbsences(record).justificadas + getRecordAbsences(record).injustificadas}
+              </p>
+              {record.observaciones && <p className="mt-1 break-words text-sm text-rec-text-secondary">{record.observaciones}</p>}
+              <ul className="mt-2 space-y-1 text-sm text-rec-text-muted">
+                {evals.map((ev, index) => <li className="break-words" key={index}>{ev.title}: {ev.grade.toFixed(2)}</li>)}
+              </ul>
+            </article>
+          ))}
+          <LegacyAcademicRecords records={data.legacyRecords} />
+        </section>
+      )}
+
+      {!loading && data && data.gradingPolicyStatus !== "UNVERIFIED" && (
         <>
           {atRisk && (
             <div className="flex items-start gap-3 rounded-xl bg-rec-danger-bg border border-rec-danger-border px-4 py-3 text-sm text-rec-danger-text">

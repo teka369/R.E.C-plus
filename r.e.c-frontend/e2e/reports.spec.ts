@@ -320,3 +320,32 @@ test('P0 competencias: cabecera y boletín respetan pesos, corte vacío y defini
   await filter.selectOption('all');
   await expect(card.locator('header')).toContainText('Nota final: 0.00');
 });
+
+test('T015 historial sin política verificada conserva notas sin recalcular ni simular', async ({ page }) => {
+  const fixture = loadE2eFixture();
+  await page.route(/\/performance\/students\/\d+\/academic\?v=2$/, async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    const record = data.records.find((r: { subject: { nombre: string } }) => r.subject.nombre === fixture.subject);
+    record.evaluaciones = [{ title: 'Taller histórico', grade: 2, weight: 80, termSlot: 1, orden: 1 }];
+    Object.assign(record, { notaFinal: 4, promedioMateria: null, finalSource: 'OVERRIDE', finalOverride: 4 });
+    const historical = {
+      ...data, records: [record], gradingPolicyStatus: 'UNVERIFIED',
+      academicPeriod: { ...data.academicPeriod, estado: 'CLOSED' },
+      summary: { ...data.summary, promedioGeneral: null },
+      gradingMode: undefined, competencyWeights: undefined, simulatorInputs: undefined,
+    };
+    await route.fulfill({ response, json: historical });
+  });
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto('/estudiante/gestion-academica');
+  await dismissWelcomeIfPresent(page);
+  await expect(page.getByText(/no tiene una política de calificación verificada/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: fixture.subject, exact: true })).toBeVisible();
+  await expect(page.getByText('Definitiva registrada: 4.00')).toBeVisible();
+  await expect(page.getByText('Taller histórico: 2.00')).toBeVisible();
+  await expect(page.getByLabel('Corte (filtro)')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Simular', exact: true })).toHaveCount(0);
+  await expect(page.locator('#tour-est-ges-kpis')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+});

@@ -1,4 +1,5 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types';
@@ -104,6 +105,259 @@ describe('Academic integration', () => {
 
   afterAll(async () => {
     await app?.close();
+  });
+
+  describe('T015 institutional policy at period close', () => {
+    it.each(['COMPETENCY', 'SIMPLE'] as const)(
+      'keeps historical student grades stable after the policy changes (%s)',
+      async (mode) => {
+        const school = tenantA.institution.id;
+        const token = tenantA.secretariaToken;
+        const oldWeights = {
+          COGNITIVE: 30,
+          PROCEDURAL: 30,
+          ATTITUDINAL: 30,
+          SELF_EVAL: 5,
+          CO_EVAL: 5,
+        };
+        const newWeights = {
+          COGNITIVE: 60,
+          PROCEDURAL: 10,
+          ATTITUDINAL: 20,
+          SELF_EVAL: 5,
+          CO_EVAL: 5,
+        };
+        const changePolicy = (gradingMode: string, competencyWeights: object) =>
+          request(app!.getHttpServer())
+            .put('/academic/grading-policy')
+            .set('Authorization', 'Bearer ' + token)
+            .send({ gradingMode, competencyWeights });
+        expect((await changePolicy(mode, oldWeights)).status).toBe(200);
+        const grade = await prisma.grade.create({
+          data: { institutionId: school, nombre: 'C80' },
+        });
+        const group = await prisma.group.create({
+          data: { institutionId: school, gradeId: grade.id, nombre: 'T015' },
+        });
+        const subject = await prisma.subject.create({
+          data: { institutionId: school, nombre: 'Materia T015' },
+        });
+        const period = await prisma.academicPeriod.create({
+          data: {
+            institutionId: school,
+            nombre: 'P1',
+            codigo: 'T015',
+            estado: 'ACTIVE',
+            fechaInicio: new Date('2027-01-01'),
+            fechaFin: new Date('2027-06-30'),
+          },
+        });
+        const link = await prisma.groupSubject.create({
+          data: {
+            groupId: group.id,
+            subjectId: subject.id,
+            academicPeriodId: period.id,
+          },
+        });
+        const offering = await prisma.academicOffering.create({
+          data: {
+            groupId: group.id,
+            subjectId: subject.id,
+            academicPeriodId: period.id,
+            groupSubjectId: link.id,
+          },
+        });
+        const student = await prisma.user.create({
+          data: {
+            institutionId: school,
+            nombres: 'Alumno',
+            apellidos: 'Sintético',
+            email: 't015-student@test.edu',
+            password: HASHED_PASSWORD,
+            role: 'ESTUDIANTE',
+          },
+        });
+        const enrollment = await prisma.studentGroup.create({
+          data: {
+            studentId: student.id,
+            groupId: group.id,
+            academicPeriodId: period.id,
+          },
+        });
+        const record = await prisma.studentAcademicRecord.create({
+          data: {
+            studentId: student.id,
+            groupId: group.id,
+            subjectId: subject.id,
+            academicOfferingId: offering.id,
+            notaFinal: null,
+          },
+        });
+        const categories = [
+          'COGNITIVE',
+          'PROCEDURAL',
+          'ATTITUDINAL',
+          'SELF_EVAL',
+          'CO_EVAL',
+        ] as const;
+        for (const [index, category] of categories.entries()) {
+          const evaluation = await prisma.academicEvaluation.create({
+            data: {
+              academicOfferingId: offering.id,
+              titulo: 'Eval ' + index,
+              orden: index + 1,
+              termSlot: 1,
+              porcentaje: oldWeights[category],
+              competencyCategory: category,
+            },
+          });
+          await prisma.evaluationGrade.create({
+            data: {
+              academicEvaluationId: evaluation.id,
+              studentGroupId: enrollment.id,
+              nota: [5, 1, 3, 3, 3][index],
+            },
+          });
+        }
+        const read = () =>
+          request(app!.getHttpServer())
+            .get('/performance/students/' + student.id + '/academic?v=2')
+            .set('Authorization', 'Bearer ' + token);
+        const before = await read();
+        expect(before.status).toBe(200);
+        expect(before.body.records[0].promedioMateria).toBe(3);
+        expect(before.body.gradingPolicyStatus).toBe('CURRENT');
+        expect((await changePolicy('COMPETENCY', newWeights)).status).toBe(200);
+        expect((await read()).body.summary.promedioGeneral).toBe(4);
+        expect((await changePolicy(mode, oldWeights)).status).toBe(200);
+        expect(
+          (
+            await request(app!.getHttpServer())
+              .put('/academic/periods/' + period.id + '/close')
+              .set('Authorization', 'Bearer ' + token)
+          ).status,
+        ).toBe(200);
+        const closed = await read();
+        expect(closed.status).toBe(200);
+        expect(closed.body.summary.promedioGeneral).toBe(3);
+        expect(closed.body.gradingPolicyStatus).toBe('FROZEN');
+        const captured = (
+          await prisma.academicPeriod.findUniqueOrThrow({
+            where: { id: period.id },
+          })
+        ).closedGradingPolicy;
+        expect(captured).toEqual({
+          version: 1,
+          status: 'FROZEN',
+          gradingMode: mode,
+          competencyWeights: oldWeights,
+          gradeScaleMax: 5,
+          passingThreshold: 3,
+        });
+        const audit = await prisma.auditLog.findFirstOrThrow({
+          where: {
+            institutionId: school,
+            tableName: 'AcademicPeriod',
+            recordId: String(period.id),
+            action: 'UPDATE',
+          },
+          orderBy: { id: 'desc' },
+        });
+        expect(audit.newValues).toMatchObject({
+          estado: 'CLOSED',
+          closedGradingPolicy: captured,
+        });
+        // In SIMPLE mode, changing to COMPETENCY exposes mode drift too.
+        expect((await changePolicy('COMPETENCY', newWeights)).status).toBe(200);
+        const changed = await read();
+        expect(changed.status).toBe(200);
+        expect(changed.body.records[0].promedioMateria).toBe(3);
+        expect(changed.body.summary.promedioGeneral).toBe(3);
+        expect((await changePolicy(mode, oldWeights)).status).toBe(200);
+        const restored = await read();
+        expect(restored.body.summary.promedioGeneral).toBe(3);
+        await prisma.studentAcademicRecord.update({
+          where: { id: record.id },
+          data: { notaFinal: 4, finalSource: 'OVERRIDE', finalOverride: 4 },
+        });
+        expect((await changePolicy('COMPETENCY', newWeights)).status).toBe(200);
+        const manual = await read();
+        expect(manual.body.records[0]).toMatchObject({
+          notaFinal: 4,
+          promedioMateria: 3,
+        });
+        expect(manual.body.summary.promedioGeneral).toBe(4);
+        const closeAgain = () =>
+          request(app!.getHttpServer())
+            .put('/academic/periods/' + period.id + '/close')
+            .set('Authorization', 'Bearer ' + token);
+        expect((await closeAgain()).status).toBe(200);
+        expect(
+          (
+            await prisma.academicPeriod.findUniqueOrThrow({
+              where: { id: period.id },
+            })
+          ).closedGradingPolicy,
+        ).toEqual(captured);
+        const reopen = () =>
+          request(app!.getHttpServer())
+            .put('/academic/periods/' + period.id + '/activate')
+            .set('Authorization', 'Bearer ' + token);
+        // A different policy cannot silently become a historical correction.
+        expect((await reopen()).status).toBe(409);
+        expect((await changePolicy(mode, oldWeights)).status).toBe(200);
+        expect((await reopen()).status).toBe(200);
+        expect((await changePolicy('COMPETENCY', newWeights)).status).toBe(409);
+        expect((await closeAgain()).status).toBe(200);
+        expect((await changePolicy('COMPETENCY', newWeights)).status).toBe(200);
+        expect(
+          (
+            await prisma.academicPeriod.findUniqueOrThrow({
+              where: { id: period.id },
+            })
+          ).closedGradingPolicy,
+        ).toEqual(captured);
+        // Simulate a pre-migration closed record without contemporaneous proof.
+        await prisma.academicPeriod.update({
+          where: { id: period.id },
+          data: { closedGradingPolicy: Prisma.DbNull },
+        });
+        expect((await closeAgain()).status).toBe(200);
+        expect(
+          (
+            await prisma.academicPeriod.findUniqueOrThrow({
+              where: { id: period.id },
+            })
+          ).closedGradingPolicy,
+        ).toBeNull();
+        const unresolved = await read();
+        expect(unresolved.status).toBe(200);
+        expect(unresolved.body.gradingPolicyStatus).toBe('UNVERIFIED');
+        expect(unresolved.body.simulatorInputs).toBeUndefined();
+        expect(unresolved.body.summary.promedioGeneral).toBeNull();
+        expect(unresolved.body.records[0]).toMatchObject({
+          notaFinal: 4,
+          promedioMateria: null,
+          finalOverride: 4,
+        });
+        expect(
+          unresolved.body.records[0].evaluaciones.map(
+            (e: { grade: number }) => e.grade,
+          ),
+        ).toEqual([5, 1, 3, 3, 3]);
+        await prisma.studentAcademicRecord.update({
+          where: { id: record.id },
+          data: { notaFinal: null, finalSource: 'NONE', finalOverride: null },
+        });
+        const pending = await read();
+        expect(pending.body.gradingPolicyStatus).toBe('UNVERIFIED');
+        expect(pending.body.records[0]).toMatchObject({
+          notaFinal: null,
+          promedioMateria: null,
+        });
+        expect(pending.body.summary.promedioGeneral).toBeNull();
+      },
+    );
   });
 
   describe('P0 institutional grading policy integrity', () => {

@@ -12,6 +12,12 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { lockAcademicAssignmentManager } from './academic-offering-write';
 import { provisionPeriodCurriculum } from './academic-period-curriculum';
+import {
+  captureClosedGradingPolicy,
+  matchesClosedCalculationPolicy,
+  parseClosedGradingPolicy,
+  UNVERIFIED_CLOSED_GRADING_POLICY,
+} from './closed-grading-policy';
 import { Actor } from './tenant';
 import { isISO8601 } from 'class-validator';
 import {
@@ -49,6 +55,7 @@ const periodSnapshot = (period: AcademicPeriod): Prisma.InputJsonObject => ({
   fechaInicio: period.fechaInicio?.toISOString() ?? null,
   fechaFin: period.fechaFin?.toISOString() ?? null,
   fechaCierre: period.fechaCierre?.toISOString() ?? null,
+  closedGradingPolicy: period.closedGradingPolicy ?? null,
 });
 
 export function periodAudit(
@@ -83,14 +90,29 @@ export async function closeOtherActivePeriods(
     },
     data: { estado: AcademicPeriodStatus.CLOSED, fechaCierre: new Date() },
   });
-  if (closed.length)
-    await tx.auditLog.createMany({
-      data: closed.map((period) =>
-        periodAudit(actor, institutionId, period, 'UPDATE', {
-          estado: AcademicPeriodStatus.ACTIVE,
-        }),
-      ),
-    });
+  if (!closed.length) return;
+  // The transaction still holds the institution lock; capture only periods
+  // which have never recorded a historical rule or reconciliation marker.
+  const snapshot = closed.some((period) => period.closedGradingPolicy == null)
+    ? await captureClosedGradingPolicy(tx, institutionId)
+    : null;
+  const captured = [];
+  for (const period of closed) {
+    const updated =
+      period.closedGradingPolicy == null && snapshot
+        ? await tx.academicPeriod.update({
+            where: { id: period.id, institutionId },
+            data: { closedGradingPolicy: snapshot },
+          })
+        : period;
+    captured.push(
+      periodAudit(actor, institutionId, updated, 'UPDATE', {
+        estado: AcademicPeriodStatus.ACTIVE,
+        closedGradingPolicy: period.closedGradingPolicy ?? null,
+      }),
+    );
+  }
+  await tx.auditLog.createMany({ data: captured });
 }
 
 function parsePeriodDate(value: string, label: string): Date {
@@ -272,6 +294,19 @@ export async function activateInstitutionPeriod(
     if (!period) throw new NotFoundException('Período académico no encontrado');
 
     assertPeriodRange(period.fechaInicio, period.fechaFin);
+    const frozen = parseClosedGradingPolicy(period.closedGradingPolicy);
+    if (
+      period.estado === AcademicPeriodStatus.CLOSED &&
+      frozen &&
+      !matchesClosedCalculationPolicy(
+        frozen,
+        await captureClosedGradingPolicy(tx, institutionId),
+      )
+    ) {
+      throw new ConflictException(
+        'El período tiene una regla de calificación de cierre distinta. Secretaría debe conciliarla antes de reabrirlo.',
+      );
+    }
     await closeOtherActivePeriods(tx, actor, institutionId, periodId);
     const active =
       period.estado === AcademicPeriodStatus.ACTIVE &&
@@ -279,7 +314,16 @@ export async function activateInstitutionPeriod(
         ? period
         : await tx.academicPeriod.update({
             where: { id: periodId, institutionId },
-            data: { estado: AcademicPeriodStatus.ACTIVE, fechaCierre: null },
+            data: {
+              estado: AcademicPeriodStatus.ACTIVE,
+              fechaCierre: null,
+              // Reopening an old unverified closure must not manufacture
+              // historical evidence at the next closure.
+              ...(period.estado === AcademicPeriodStatus.CLOSED &&
+              period.closedGradingPolicy == null
+                ? { closedGradingPolicy: UNVERIFIED_CLOSED_GRADING_POLICY }
+                : {}),
+            },
           });
     await provisionPeriodCurriculum(tx, actor, institutionId, active.id);
     if (active !== period)
@@ -311,7 +355,18 @@ export async function closeInstitutionPeriod(
     if (period.estado === AcademicPeriodStatus.CLOSED) return period;
     const closed = await tx.academicPeriod.update({
       where: { id: periodId, institutionId },
-      data: { estado: AcademicPeriodStatus.CLOSED, fechaCierre: new Date() },
+      data: {
+        estado: AcademicPeriodStatus.CLOSED,
+        fechaCierre: new Date(),
+        ...(period.closedGradingPolicy == null
+          ? {
+              closedGradingPolicy: await captureClosedGradingPolicy(
+                tx,
+                institutionId,
+              ),
+            }
+          : {}),
+      },
     });
     await tx.auditLog.create({
       data: periodAudit(

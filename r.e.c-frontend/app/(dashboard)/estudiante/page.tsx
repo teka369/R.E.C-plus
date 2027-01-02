@@ -82,9 +82,11 @@ export default function EstudiantePanel() {
                 ? "no disponible"
                 : academic.data === null
                   ? "consultando…"
-                  : average == null
-                    ? "sin registro"
-                    : average.toFixed(1)}
+                  : academic.data.gradingPolicyStatus === "UNVERIFIED"
+                    ? "pendiente de revisión"
+                    : average == null
+                      ? "sin registro"
+                      : average.toFixed(1)}
             </span>
           </p>
           <p className="mt-1">

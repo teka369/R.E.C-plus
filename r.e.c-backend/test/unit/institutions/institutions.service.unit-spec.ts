@@ -25,6 +25,7 @@ describe('InstitutionsService (unit)', () => {
       findMany: jest.fn(),
       deleteMany: jest.fn(),
     },
+    institutionGradingPolicy: { findUnique: jest.fn() },
     academicPeriod: {
       findMany: jest.fn(),
       findFirst: jest.fn(),
