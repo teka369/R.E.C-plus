@@ -477,7 +477,8 @@ test('teacher and student can browse every recovery page and filter across the w
               : 'Guardar cambios',
         }),
       ).toBeDisabled();
-      await p.getByRole('button', { name: 'Mensajes', exact: true }).click();
+      // The tab includes the persisted message count after history loads.
+      await p.getByRole('button', { name: 'Mensajes (1)', exact: true }).click({ timeout: 10000 });
       await expect(p.getByText('Mensajería libre no disponible.', { exact: false })).toBeVisible();
       await expect(p.getByLabel('Mensaje de recuperación')).toHaveCount(0);
       await expect(p.getByText(message, { exact: true })).toBeVisible();
