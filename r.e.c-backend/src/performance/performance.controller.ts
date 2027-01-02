@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseIntPipe,
   Post,
@@ -87,6 +88,21 @@ export class PerformanceController {
       req.user,
       groupId,
       version,
+    );
+  }
+
+  @Roles(UserRole.PROFESOR, UserRole.SECRETARIA)
+  @Header('Cache-Control', 'no-store')
+  @Get('groups/:groupId/closed-periods/:periodId/students-academic')
+  getClosedGroupAcademicOverview(
+    @Param('groupId', ParseIntPipe) groupId: number,
+    @Param('periodId', ParseIntPipe) periodId: number,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.performance.getClosedGroupAcademicOverview(
+      req.user,
+      groupId,
+      periodId,
     );
   }
 
