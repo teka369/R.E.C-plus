@@ -4,6 +4,9 @@
 # Uso:
 #   ./scripts/restore-uploads.sh --file backup.tar.gz --target-dir /ruta/uploads --confirm /ruta/uploads
 set -euo pipefail
+umask 077
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$ROOT/verify-backup-checksum.sh"
 
 FILE=""
 TARGET_DIR=""
@@ -31,17 +34,17 @@ if [[ "$CONFIRM" != "$TARGET_DIR" ]]; then
   exit 2
 fi
 
-command -v tar >/dev/null 2>&1 || { echo "tar no esta instalado." >&2; exit 2; }
+for program in tar python3 sha256sum; do
+  command -v "$program" >/dev/null 2>&1 || { echo "$program no está instalado." >&2; exit 2; }
+done
 
-CHECKSUM_FILE="$FILE.sha256"
-if [[ -f "$CHECKSUM_FILE" ]]; then
-  ( cd "$(dirname "$FILE")" && sha256sum -c "$(basename "$CHECKSUM_FILE")" ) >/dev/null
-fi
+verify_backup_checksum "$FILE"
+verify_upload_archive "$FILE"
 
-mkdir -p "$TARGET_DIR"
+# Atomic creation refuses existing targets, including symlinks; no overwrites.
+mkdir -- "$TARGET_DIR"
+chmod 700 -- "$TARGET_DIR"
+tar --extract --gzip --file="$FILE" --directory="$TARGET_DIR" --keep-old-files --no-same-owner --no-same-permissions
 
-# Extraer el contenido directamente en el directorio de destino.
-tar --extract --gzip --file="$FILE" --directory="$TARGET_DIR" --keep-old-files
-
-echo "Restauracion de uploads completada en: $TARGET_DIR"
-echo "Revise los archivos restaurados antes de reiniciar la aplicacion."
+echo "Restauracion de uploads completada en el directorio nuevo: $TARGET_DIR"
+echo "Revise los archivos restaurados y sus vínculos antes de reiniciar la aplicacion."

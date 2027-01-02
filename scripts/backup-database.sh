@@ -5,6 +5,7 @@
 # El archivo se escribe fuera del repositorio. La contrasena se toma de DATABASE_URL
 # y se exporta como PGPASSWORD; no se pasa en la linea de comandos.
 set -euo pipefail
+umask 077
 
 DEST="${BACKUP_DIR:-/var/backups/recedu}"
 RETENTION=14
@@ -38,18 +39,30 @@ if [[ -z "$PGUSER" || -z "$PGHOST" || -z "$PGDATABASE" ]]; then
   exit 2
 fi
 
-command -v pg_dump >/dev/null 2>&1 || { echo "pg_dump no esta instalado." >&2; exit 2; }
+if ! [[ "$RETENTION" =~ ^[1-9][0-9]{0,3}$ ]]; then
+  echo "Retención inválida (días positivos)." >&2
+  exit 2
+fi
+for key in PGHOSTADDR PGSERVICE PGSERVICEFILE PGSYSCONFDIR PGOPTIONS; do
+  if [[ -n "${!key:-}" ]]; then
+    echo "Elimina $key antes de respaldar: destino u opciones implícitas." >&2
+    exit 2
+  fi
+done
+for program in pg_dump pg_restore; do
+  command -v "$program" >/dev/null 2>&1 || { echo "$program no está instalado." >&2; exit 2; }
+done
 
 mkdir -p "$DEST"
 chmod 700 "$DEST" 2>/dev/null || true
 
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+STAMP="$(date -u +%Y%m%dT%H%M%S%NZ)"
 FILE="$DEST/recedu-db-$STAMP.dump"
 TMP="$FILE.tmp.$$"
 
 export PGPASSWORD
 # --no-password evita prompts; la contrasena viene de PGPASSWORD.
-if ! pg_dump --host="$PGHOST" --port="$PGPORT" --username="$PGUSER" \
+if ! pg_dump --no-password --host="$PGHOST" --port="$PGPORT" --username="$PGUSER" \
   --dbname="$PGDATABASE" --format=custom --no-owner --no-privileges \
   --file="$TMP" ; then
   rm -f "$TMP"

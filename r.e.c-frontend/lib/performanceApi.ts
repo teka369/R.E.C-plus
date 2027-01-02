@@ -261,6 +261,21 @@ export type GroupAcademicOverview = {
   };
 };
 
+/** Historical read-only API; deliberately not assignable to the grade editor. */
+export type ClosedGroupAcademicOverview = Omit<GroupAcademicOverview,
+  "students" | "academicPeriod" | "stats" | "gradeInputMax"> & {
+  readOnly: true;
+  scope: "ASSIGNED_SUBJECTS" | "RETAINED_GROUP";
+  gradingPolicyStatus: "FROZEN" | "UNVERIFIED";
+  academicPeriod: AcademicPeriodSummary;
+  students: (Omit<GroupStudentEntry, "student"> & { student: Omit<GroupStudentEntry["student"], "email"> })[];
+  stats: Omit<NonNullable<GroupAcademicOverview["stats"]>, "passingThreshold" | "approvedCount" | "approvalRate"> & {
+    passingThreshold: number | null;
+    approvedCount: number | null;
+    approvalRate: number | null;
+  };
+};
+
 // ── API ───────────────────────────────────────────────────────────────────────
 
 export const performanceApi = {
@@ -307,9 +322,16 @@ export const performanceApi = {
     return res.data;
   },
 
-  async getGroupAcademicOverview(groupId: number): Promise<GroupAcademicOverview> {
+  async getGroupAcademicOverview(groupId: number, signal?: AbortSignal): Promise<GroupAcademicOverview> {
     const res = await api.get<GroupAcademicOverview>(
-      `/performance/groups/${groupId}/students-academic?v=2`,
+      `/performance/groups/${groupId}/students-academic?v=2`, { signal },
+    );
+    return res.data;
+  },
+
+  async getClosedGroupAcademicOverview(groupId: number, periodId: number, signal?: AbortSignal): Promise<ClosedGroupAcademicOverview> {
+    const res = await api.get<ClosedGroupAcademicOverview>(
+      `/performance/groups/${groupId}/closed-periods/${periodId}/students-academic`, { signal },
     );
     return res.data;
   },

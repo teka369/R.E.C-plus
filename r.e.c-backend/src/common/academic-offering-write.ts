@@ -179,8 +179,11 @@ export async function lockUniqueActiveAcademicPeriod(
   school: number,
   expectedPeriodId?: number | null,
 ): Promise<LockedActivePeriod> {
-  const periods = await tx.$queryRaw<{ id: number }[]>`
-    SELECT id FROM "AcademicPeriod" WHERE "institutionId" = ${school}
+  const periods = await tx.$queryRaw<
+    { id: number; previouslyClosed: boolean }[]
+  >`
+    SELECT id, ("closedGradingPolicy" IS NOT NULL) AS "previouslyClosed"
+    FROM "AcademicPeriod" WHERE "institutionId" = ${school}
       AND estado = 'ACTIVE' ORDER BY id LIMIT 2 FOR SHARE`;
   const period = uniqueActivePeriod(periods);
   if (!period)
@@ -190,6 +193,13 @@ export async function lockUniqueActiveAcademicPeriod(
   if (expectedPeriodId != null && expectedPeriodId !== period.id)
     throw new ConflictException(
       'El período cambió. Actualiza la gestión académica antes de guardar.',
+    );
+  // Reactivation can restore other operational context, but never turns
+  // a previously closed gradebook into an ordinary editable one. The only
+  // historical definitive write is the explicit audited rectification.
+  if (period.previouslyClosed)
+    throw new ConflictException(
+      'El período ya tuvo un cierre. Secretaría debe cerrarlo y usar la rectificación histórica autorizada.',
     );
   return { id: period.id, school, [lockedActivePeriod]: true };
 }

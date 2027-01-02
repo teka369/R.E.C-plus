@@ -49,12 +49,13 @@ Si hay un proxy inverso, define `TRUST_PROXY=1` en el backend. En el frontend, `
 
 ## Copias
 
-El repositorio incluye scripts de respaldo y restauracion en scripts/. El administrador debe copiar, fuera de la máquina si es posible:
+Un volcado de la base no incluye archivos. El administrador debe custodiar **un corte coordinado de PostgreSQL y uploads**, cifrado y fuera del futuro VPS. Consultar [ensayo T-027](T027-ENSAYO-RESTAURACION.md). La pausa real de todos los escritores es responsabilidad del operador; el script no la realiza automáticamente.
 
-- la base PostgreSQL (`pg_dump`);
-- el directorio `uploads/` del backend.
+- Con la conexión de origen cargada de forma segura en el entorno y todos los escritores detenidos: `bash scripts/backup-recovery-pair.sh --dest /ruta/copias --source /ruta/uploads --cut-id corte-unico --writes-paused`. Verificar el corte sellado antes de transferirlo y reanudar escritores; cifrar con claves custodiadas por separado, retener cortes completos.
+- En otro clúster aislado y con el padre del directorio ya creado, configurar los datos de conexión del rol de recuperación (contraseña mediante entorno protegido, no argumento) y ejecutar `bash scripts/restore-recovery-pair.sh --pair /ruta/corte --target-db recedu_restore_nueva --confirm-db recedu_restore_nueva --target-dir /ruta/recuperacion/uploads-nuevos --confirm-dir /ruta/recuperacion/uploads-nuevos`.
+- Ambos destinos deben ser **nuevos, no existentes**, nunca el origen; el checksum y el manifiesto son obligatorios en el flujo de corte. No se restauran sobre la aplicación actual ni se usa `--clean`. Validar recuentos, archivos/vínculos, notas, permisos, sesiones, salud y pruebas antes de dar acceso a la aplicación. Si falla un soporte, mantener en cuarentena e investigar; no reintentar sobre ese destino.
 
-Un volcado de la base no incluye los archivos.
+RPO 24 h y RTO 4 h son objetivos propuestos, no garantías. El laboratorio local pasó, pero la réplica off-host, programación/retención, tiempos representativos y prueba integral del futuro VPS están pendientes. No registrar claves ni dumps en Git.
 
 ## Qué no hace este repositorio
 

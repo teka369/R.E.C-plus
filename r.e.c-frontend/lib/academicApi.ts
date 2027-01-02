@@ -1,6 +1,8 @@
 import api from "@/lib/axios";
 import { collectCatalogPages, type CatalogPage } from "@/lib/catalog-pagination";
 
+export type ReportPeriod = { id: number; nombre: string; codigo?: string | null; estado: string; fechaCierre?: string | null };
+
 export type Grade = { id: number; nombre: string; groups?: Group[] };
 export type Group = { id: number; nombre: string; gradeId: number; directorId?: number };
 export type Subject = { id: number; nombre: string; codigo?: string | null };
@@ -113,6 +115,12 @@ async function listCatalog<T extends { id: number }>(path: string, signal?: Abor
 }
 
 export const academicApi = {
+  async listReportPeriods(signal?: AbortSignal): Promise<ReportPeriod[]> {
+    const list = await listCatalog<ReportPeriod>("/academic/periods", signal);
+    // Do not retain raw policy snapshots or institutions from the period catalog.
+    return list.map(({ id, nombre, codigo, estado, fechaCierre }) => ({ id, nombre, codigo, estado, fechaCierre }));
+  },
+
   // Grados
   async listGrades(signal?: AbortSignal): Promise<Grade[]> {
     return listCatalog<Grade>("/academic/grades", signal);

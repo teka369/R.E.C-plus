@@ -3,6 +3,7 @@
 # Uso:
 #   UPLOADS_DIR=/ruta/a/uploads ./scripts/backup-uploads.sh [--dest DIR] [--retention DAYS]
 set -euo pipefail
+umask 077
 
 DEST="${BACKUP_DIR:-/var/backups/recedu}"
 RETENTION=14
@@ -23,24 +24,41 @@ if [[ -z "$UPLOADS_DIR" ]]; then
   UPLOADS_DIR="$ROOT/r.e.c-backend/uploads"
 fi
 
-if [[ ! -d "$UPLOADS_DIR" ]]; then
+if [[ ! -d "$UPLOADS_DIR" || -L "$UPLOADS_DIR" ]]; then
   echo "El directorio de uploads no existe: $UPLOADS_DIR" >&2
   exit 2
 fi
 
+if ! [[ "$RETENTION" =~ ^[1-9][0-9]{0,3}$ ]]; then
+  echo "Retención inválida (días positivos)." >&2
+  exit 2
+fi
+# Backups are run with all application writers paused. Do not follow links
+# or archive special files, nor recurse into a destination under uploads.
+UPLOADS_DIR="$(realpath -e -- "$UPLOADS_DIR")"
+DEST="$(realpath -m -- "$DEST")"
+if [[ "$DEST" == "$UPLOADS_DIR" || "$DEST" == "$UPLOADS_DIR/"* ]]; then
+  echo "El destino de copias no puede estar dentro de uploads." >&2
+  exit 2
+fi
+unsafe="$(find "$UPLOADS_DIR" -mindepth 1 \( -type l -o \( -type f -links +1 \) -o \( ! -type d ! -type f \) \) -print -quit)"
+if [[ -n "$unsafe" ]]; then
+  echo "Uploads contiene enlaces o entradas especiales; no se creará la copia." >&2
+  exit 2
+fi
 command -v tar >/dev/null 2>&1 || { echo "tar no esta instalado." >&2; exit 2; }
 
 mkdir -p "$DEST"
 chmod 700 "$DEST" 2>/dev/null || true
 
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+STAMP="$(date -u +%Y%m%dT%H%M%S%NZ)"
 FILE="$DEST/recedu-uploads-$STAMP.tar.gz"
 TMP="$FILE.tmp.$$"
 
 # Se respalda el CONTENIDO del directorio (no el directorio mismo)
 # para que la restauracion lo deje directamente en el destino.
 if ! tar --create --gzip --file="$TMP" --directory="$UPLOADS_DIR" \
-  --dereference -- . ; then
+  -- . ; then
   rm -f "$TMP"
   echo "tar fallo." >&2
   exit 1

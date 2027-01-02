@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseIntPipe,
   Post,
@@ -17,6 +18,7 @@ import { UserRole } from '../users/dto/user-role.enum';
 import { PerformanceService } from './performance.service';
 import { UpsertGradePerformanceDto } from './dto/performance.dto';
 import { UpsertStudentAcademicDto } from './dto/student-academic.dto';
+import { ClosedFinalRectificationDto } from './dto/closed-final-rectification.dto';
 
 type AuthenticatedRequest = {
   user: {
@@ -87,6 +89,44 @@ export class PerformanceController {
       req.user,
       groupId,
       version,
+    );
+  }
+
+  @Roles(UserRole.PROFESOR, UserRole.SECRETARIA)
+  @Header('Cache-Control', 'no-store')
+  @Get('groups/:groupId/closed-periods/:periodId/students-academic')
+  getClosedGroupAcademicOverview(
+    @Param('groupId', ParseIntPipe) groupId: number,
+    @Param('periodId', ParseIntPipe) periodId: number,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.performance.getClosedGroupAcademicOverview(
+      req.user,
+      groupId,
+      periodId,
+    );
+  }
+
+  @Roles(UserRole.SECRETARIA)
+  @Header('Cache-Control', 'no-store')
+  @Post(
+    'groups/:groupId/closed-periods/:periodId/students/:studentId/subjects/:subjectId/rectify-final',
+  )
+  rectifyClosedFinal(
+    @Param('groupId', ParseIntPipe) groupId: number,
+    @Param('periodId', ParseIntPipe) periodId: number,
+    @Param('studentId', ParseIntPipe) studentId: number,
+    @Param('subjectId', ParseIntPipe) subjectId: number,
+    @Body() dto: ClosedFinalRectificationDto,
+    @Req() req: AuthenticatedRequest,
+  ) {
+    return this.performance.rectifyClosedFinal(
+      req.user,
+      groupId,
+      periodId,
+      studentId,
+      subjectId,
+      dto,
     );
   }
 

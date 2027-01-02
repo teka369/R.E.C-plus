@@ -1,7 +1,7 @@
 import { computeAverage, displayAverage } from "./academicGrades";
 import { COMPETENCY_ORDER, computeCompetencyFinal, parseCompetencyWeights } from "./competencyConfig";
 import type { GroupOfferingRow, TeacherAssignment } from "./academicApi";
-import type { GroupAcademicOverview, StudentAcademicRecord } from "./performanceApi";
+import type { ClosedGroupAcademicOverview, GroupAcademicOverview, StudentAcademicRecord } from "./performanceApi";
 
 export const slots = ["all", "1", "2", "3", "4"] as const;
 export type Slot = typeof slots[number];
@@ -52,18 +52,44 @@ function competencyScore(record: StudentAcademicRecord, slot: Slot, categories: 
 
 export function buildReport(data: GroupAcademicOverview, pair: TeacherAssignment, slot: Slot,
   offerings: GroupOfferingRow[] = []) {
+  return buildReportForPeriod(data, pair, slot, offerings);
+}
+
+export function buildClosedReport(data: ClosedGroupAcademicOverview, pair: TeacherAssignment, periodId: number) {
+  return buildReportForPeriod(data, pair, "all", [], periodId);
+}
+
+function buildReportForPeriod(data: GroupAcademicOverview | ClosedGroupAcademicOverview, pair: TeacherAssignment, slot: Slot,
+  offerings: GroupOfferingRow[], closedPeriodId?: number) {
   const { academicPeriod, stats, students, gradingMode, group } = data;
-  if (!academicPeriod || academicPeriod.estado !== "ACTIVE") {
+  const historical = closedPeriodId !== undefined;
+  if (historical) {
+    if (!academicPeriod || academicPeriod.estado !== "CLOSED" || academicPeriod.id !== closedPeriodId ||
+        !("readOnly" in data) || data.readOnly !== true || data.scope !== "ASSIGNED_SUBJECTS") {
+      throw new ReportUnavailable(unavailable);
+    }
+    if (data.gradingPolicyStatus !== "FROZEN") {
+      throw new ReportUnavailable("Regla histórica sin verificar. Secretaría debe conciliar este período antes de generar o descargar el reporte.");
+    }
+    if (!academicPeriod.fechaCierre || !Number.isFinite(Date.parse(academicPeriod.fechaCierre))) {
+      throw new ReportUnavailable(incomplete);
+    }
+  } else if (!academicPeriod || academicPeriod.estado !== "ACTIVE" || "readOnly" in data) {
     throw new ReportUnavailable("No hay un período activo. Consulta con Secretaría antes de generar el informe.");
   }
-  const subject = data.subjects.find(s => s.id === pair.subject.id);
-  if (!subject || group.id !== pair.group.id) throw new ReportUnavailable(unavailable);
-  if (!stats || !Number.isFinite(stats.passingThreshold) || stats.totalStudents !== students.length ||
+  const matchingSubjects = data.subjects.filter(s => s.id === pair.subject.id);
+  const subject = matchingSubjects[0];
+  if (matchingSubjects.length !== 1 || group.id !== pair.group.id) throw new ReportUnavailable(unavailable);
+  if (!stats || typeof stats.passingThreshold !== "number" || !Number.isFinite(stats.passingThreshold) || stats.totalStudents !== students.length ||
       !Number.isSafeInteger(academicPeriod.id) || !slots.includes(slot) ||
       (gradingMode !== "COMPETENCY" && gradingMode !== "SIMPLE")) {
     throw new ReportUnavailable(incomplete);
   }
   const threshold = stats.passingThreshold;
+  if (historical && (typeof data.gradeScaleMax !== "number" || !Number.isFinite(data.gradeScaleMax) ||
+      data.gradeScaleMax <= 0 || threshold < 0 || threshold > data.gradeScaleMax)) {
+    throw new ReportUnavailable(incomplete);
+  }
   const competencies = gradingMode === "COMPETENCY";
   const weights = competencies ? parseCompetencyWeights(data.competencyWeights) : null;
   if (competencies && !weights) throw new ReportUnavailable(missingWeights);
@@ -87,13 +113,22 @@ export function buildReport(data: GroupAcademicOverview, pair: TeacherAssignment
     const manual = final !== null && (record.finalSource === "OVERRIDE" || record.finalOverride != null);
     let score: number | null = null;
     if (record) {
-      if (!competencies) score = displayAverage(record, slot);
+      // Closed reports use the canonical server result. A null result cannot
+      // be replaced by a client-side average, even with raw evaluations present.
+      if (historical) {
+        if (record.notaFinal === undefined || record.promedioMateria === undefined)
+          throw new ReportUnavailable(incomplete);
+        score = record.notaFinal ?? record.promedioMateria;
+      } else if (!competencies) score = displayAverage(record, slot);
       else score = competencyScore(record, slot, categories, weights!);
     }
     const justified = record?.inasistenciasJustificadas ?? null;
     const unjustified = record?.inasistenciasInjustificadas ?? null;
     if ([score, final].some(v => v != null && !Number.isFinite(v)) ||
         [justified, unjustified].some(v => v != null && (!Number.isSafeInteger(v) || v < 0))) {
+      throw new ReportUnavailable(incomplete);
+    }
+    if (historical && [score, final].some(v => v !== null && (v < 0 || v > data.gradeScaleMax!))) {
       throw new ReportUnavailable(incomplete);
     }
     const result: Result = score === null ? "missing" : score >= threshold ? "meets" : "risk";
@@ -116,12 +151,20 @@ export function buildReport(data: GroupAcademicOverview, pair: TeacherAssignment
     group: [group.grade?.nombre, group.nombre].filter(Boolean).join(" · "),
     subjectId: subject.id, subject: subject.nombre, slot, threshold, competencies, rows, counts, distribution,
     total: rows.length, graded: rows.length - counts.missing, average: computeAverage(rows.map(r => r.score)),
+    ...(historical ? { history: {
+      closedAt: academicPeriod.fechaCierre!,
+      code: academicPeriod.codigo,
+      scale: data.gradeScaleMax!,
+      weights,
+    } } : {}),
   };
 }
 
 export type TeacherReport = ReturnType<typeof buildReport>;
 
 export function calculationNote(report: TeacherReport) {
+  if (report.history) return "Período cerrado: definitiva guardada o resultado canónico con la regla congelada al cierre (escala " +
+    scoreText(report.history.scale) + "). No se recalcula con la política actual. Sólo esta materia y matrículas históricas retenidas; excluye registros retirados, eliminados, trasladados o sin vínculo verificable.";
   if (report.competencies) {
     return report.slot === "all"
       ? "Se usa la definitiva guardada o, si falta, el cálculo por competencias con los pesos del colegio."
