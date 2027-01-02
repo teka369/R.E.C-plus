@@ -27,7 +27,8 @@ export async function reportWorkbook(report: TeacherReport, now: Date) {
   const stamp = new Intl.DateTimeFormat("es-CO", {
     timeZone: "America/Bogota", dateStyle: "medium", timeStyle: "short",
   }).format(now);
-  const context = [report.subject, report.group, report.period, slotName(report.slot)].join("   /   ");
+  const context = [report.subject, report.group, report.period, slotName(report.slot),
+    ...(report.history ? ["CERRADO · Regla congelada · #" + report.periodId] : [])].join("   /   ");
   const details = book.addWorksheet("Estudiantes", {
     views: [{ state: "frozen", ySplit: 4, showGridLines: false }],
     pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: "1:4" },
@@ -40,7 +41,7 @@ export async function reportWorkbook(report: TeacherReport, now: Date) {
   }
 
   [37, 17, 24, 18, 18, 20, 22].forEach((width, i) => { details.getColumn(i + 1).width = width; });
-  band(details, 1, 7, "Recedu    /    Reporte académico", true);
+  band(details, 1, 7, report.history ? "Recedu    /    Reporte histórico · sólo lectura" : "Recedu    /    Reporte académico", true);
   band(details, 2, 7, context);
   band(details, 3, 7, "Uso interno docente   ·   Faltas acumuladas del período   ·   Celdas vacías sin dato   ·   " + stamp + " (Bogotá)");
   const header = details.addRow(["Estudiante", report.slot === "all" ? "Nota del período" : slotName(report.slot),
@@ -73,19 +74,20 @@ export async function reportWorkbook(report: TeacherReport, now: Date) {
 
   summary.getColumn(1).width = 42;
   summary.getColumn(2).width = 38;
-  band(summary, 1, 2, "Recedu    /    Resumen del grupo", true);
+  band(summary, 1, 2, report.history ? "Recedu    /    Resumen histórico de la materia" : "Recedu    /    Resumen del grupo", true);
   band(summary, 2, 2, context);
+  if (report.history) summary.getRow(2).height = 44;
   const metrics: [string, number | string | null, string?][] = [
     ["Modalidad", report.competencies ? "Competencias" : "Simple"],
-    ["Estudiantes matriculados", report.total],
+    [report.history ? "Matrículas históricas retenidas" : "Estudiantes matriculados", report.total],
     ["Con nota", report.graded],
     ["Sin nota", report.counts.missing],
     ["Promedio entre quienes tienen nota", report.average, "0.00"],
-    ["Mínimo del colegio", report.threshold, "0.00"],
+    [report.history ? "Mínimo al cierre" : "Mínimo del colegio", report.threshold, "0.00"],
     ["Alcanzan el mínimo", report.counts.meets],
     ["En riesgo", report.counts.risk],
     ["Cobertura sobre matrícula", report.total ? report.graded / report.total : null, "0%"],
-    ["Aprobación sobre matrícula", report.graded ? report.counts.meets / report.total : null, "0%"],
+    [report.history ? "Alcanzan el mínimo / retenidos" : "Aprobación sobre matrícula", report.graded ? report.counts.meets / report.total : null, "0%"],
   ];
   for (const [label, value, format] of metrics) {
     const row = summary.addRow([label, value ?? "Sin dato"]);
@@ -98,8 +100,12 @@ export async function reportWorkbook(report: TeacherReport, now: Date) {
     if (format) row.getCell(2).numFmt = format;
   }
   band(summary, 14, 2, calculationNote(report));
-  summary.getRow(14).height = 48;
-  band(summary, 15, 2, "Informe interno docente · " + stamp + " (Bogotá) · Sin validez de boletín oficial.");
+  summary.getRow(14).height = report.history ? 102 : 48;
+  const closure = report.history ? " · Cierre: " + new Intl.DateTimeFormat("es-CO", {
+    timeZone: "America/Bogota", dateStyle: "medium", timeStyle: "short",
+  }).format(new Date(report.history.closedAt)) : "";
+  band(summary, 15, 2, "Informe interno docente · " + stamp + " (Bogotá)" + closure + " · Sin validez de boletín oficial.");
+  if (report.history) summary.getRow(15).height = 44;
   if (report.graded) {
     band(summary, 17, 2, "Distribución de notas", true);
     const titles = summary.addRow(["Nota", "Estudiantes"]);

@@ -1,7 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import ExcelJS from "exceljs";
-import type { GroupAcademicOverview, StudentAcademicRecord } from "../lib/performanceApi";
-import { activeAssignments, buildReport, needsCategories } from "../lib/teacherReport";
+import type { ClosedGroupAcademicOverview, GroupAcademicOverview, StudentAcademicRecord } from "../lib/performanceApi";
+import { activeAssignments, buildClosedReport, buildReport, needsCategories } from "../lib/teacherReport";
+import { reportWorkbook } from "../lib/teacherReportExcel";
 import { displayName, loadE2eFixture } from "./fixtures/load-fixture";
 import { dismissWelcomeIfPresent } from "./fixtures/dismiss-welcome";
 
@@ -204,4 +205,172 @@ test("El profesor abre Reportes desde su menú y descarga la matrícula de prueb
   const names = book.worksheets[0].getColumn(1).values;
   expect(names.filter(n => n === target)).toHaveLength(1);
   expect(book.worksheets[0].getRow(names.indexOf(target)).getCell(4).value).toBe(3.7);
+});
+
+const periodsPath = "**/api/rec/academic/periods?*";
+const closedPath = "**/api/rec/performance/groups/*/closed-periods/*/students-academic";
+const frozenWeights = { COGNITIVE: 30, PROCEDURAL: 30, ATTITUDINAL: 30, SELF_EVAL: 5, CO_EVAL: 5 };
+
+function closedOverview(): ClosedGroupAcademicOverview {
+  const current = overview();
+  const raw = record([[5,30], [1,30], [3,30], [3,5], [3,5]]);
+  const rows = [ { ...raw, promedioMateria: 3 }, { ...raw, notaFinal: 0, finalOverride: 0, promedioMateria: 3 },
+    { ...raw, notaFinal: 4, finalOverride: 4, promedioMateria: 3 }, { ...raw, promedioMateria: null }, null ];
+  return {
+    readOnly: true, scope: "ASSIGNED_SUBJECTS", gradingPolicyStatus: "FROZEN",
+    group, subjects: [subject], academicPeriod: {
+      id: 8, nombre: "Histórico 2025", codigo: "H25", estado: "CLOSED", fechaCierre: "2025-12-15T12:00:00Z",
+    },
+    gradingMode: "COMPETENCY", gradeScaleMax: 5, competencyWeights: frozenWeights,
+    stats: { totalStudents: 5, passingThreshold: 3, approvedCount: 2, groupAverage: 2.33, approvalRate: 40, coverageCount: 3 },
+    students: current.students.map(({ student, ...entry }, i) => ({
+      ...entry, student: { id: student.id, nombres: student.nombres, apellidos: student.apellidos },
+      records: rows[i] ? [rows[i]!] : [], legacyRecords: [record([], 5)],
+    })),
+  };
+}
+
+test("Histórico usa sólo resultados canónicos de cierre, valida contexto y conserva cero/definitiva", async () => {
+  const data = closedOverview();
+  for (const mode of ["COMPETENCY", "SIMPLE"]) {
+    data.gradingMode = mode;
+    const report = buildClosedReport(data, assignment, 8);
+    expect(report).toMatchObject({ periodId: 8, slot: "all", history: { scale: 5 }, total: 5, graded: 3, average: 2.33,
+      counts: { meets: 2, risk: 1, missing: 2 } });
+    expect(report.rows.find(r => r.studentId === 1)?.score).toBe(3);
+    expect(report.rows.find(r => r.studentId === 2)?.score).toBe(0);
+    expect(report.rows.find(r => r.studentId === 3)?.score).toBe(4);
+    expect(report.rows.find(r => r.studentId === 4)?.score).toBeNull();
+    expect(report.rows.find(r => r.studentId === 5)?.score).toBeNull();
+  }
+  data.gradingMode = "COMPETENCY";
+  // Even if a weight configuration would produce another number, the export
+  // consumes the response's verified canonical result, not the raw marks.
+  const different = { ...data, competencyWeights: { COGNITIVE: 60, PROCEDURAL: 10, ATTITUDINAL: 20, SELF_EVAL: 5, CO_EVAL: 5 } };
+  expect(buildClosedReport(different, assignment, 8).rows.find(r => r.studentId === 1)?.score).toBe(3);
+  expect(buildClosedReport(different, assignment, 8)).not.toEqual(buildClosedReport(data, assignment, 8));
+  const otherPeriod = { ...data, academicPeriod: { ...data.academicPeriod, id: 9 }, stats: { ...data.stats, passingThreshold: 4 } };
+  expect(buildClosedReport(otherPeriod, assignment, 9).counts.meets).toBe(1);
+  expect(() => buildClosedReport(data, assignment, 9)).toThrow(/asignación/);
+  expect(() => buildClosedReport(data, second, 8)).toThrow(/asignación/);
+  expect(() => buildClosedReport({ ...data, scope: "RETAINED_GROUP" }, assignment, 8)).toThrow(/asignación/);
+  expect(() => buildClosedReport({ ...data, academicPeriod: { ...data.academicPeriod, estado: "ACTIVE" } }, assignment, 8)).toThrow(/asignación/);
+  expect(() => buildClosedReport({ ...data, gradingPolicyStatus: "UNVERIFIED" }, assignment, 8)).toThrow(/conciliar/);
+  expect(() => buildClosedReport({ ...data, stats: { ...data.stats, passingThreshold: null } }, assignment, 8)).toThrow(/incompletos/);
+  expect(() => buildClosedReport({ ...data, gradeScaleMax: undefined }, assignment, 8)).toThrow(/incompletos/);
+  expect(() => buildClosedReport({ ...data, competencyWeights: { COGNITIVE: 90 } }, assignment, 8)).toThrow(/pesos/);
+  expect(() => buildClosedReport({ ...data, academicPeriod: { ...data.academicPeriod, fechaCierre: null } }, assignment, 8)).toThrow(/incompletos/);
+  expect(() => buildReport(data as unknown as GroupAcademicOverview, assignment, "all")).toThrow(/período activo/);
+  // Exercise the actual XLSX writer in both historical modes independently
+  // of browser and network; reopening the bytes must preserve 0 and null.
+  for (const mode of ["COMPETENCY", "SIMPLE"]) {
+    const bytes = await reportWorkbook(buildClosedReport({ ...data, gradingMode: mode }, assignment, 8), new Date("2027-01-02T08:00:00Z"));
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await bytes.arrayBuffer());
+    const detail = book.worksheets[0];
+    const names = detail.getColumn(1).values;
+    expect(detail.getRow(names.indexOf("Acosta, Laura")).getCell(2).value).toBe(3);
+    expect(detail.getRow(names.indexOf("Bernal, Juan")).getCell(2).value).toBe(0);
+    expect(detail.getRow(names.indexOf("Castro, María")).getCell(2).value).toBe(4);
+    expect(detail.getRow(names.indexOf("Díaz, Iván")).getCell(2).value).toBeNull();
+    expect(book.worksheets[1].getCell("B7").value).toBe(2.33);
+    expect(book.worksheets[1].getCell("A14").value).toMatch(/regla congelada al cierre/);
+  }
+});
+
+async function prepareClosed(page: Page) {
+  const state = { data: closedOverview(), status: 200, assignments: [assignment, second], reads: 0 };
+  await page.route(assignmentPath, r => r.fulfill({ json: state.assignments }));
+  await page.route(groupPath, r => r.fulfill({ json: overview() }));
+  await page.route(periodsPath, r => r.fulfill({ json: {
+    data: [state.data.academicPeriod, { id: 9, nombre: "Anterior", codigo: "H24", estado: "CLOSED" },
+      { id: 10, nombre: "Borrador", estado: "DRAFT" }],
+    meta: { total: 3, page: 1, limit: 100, totalPages: 1 },
+  } }));
+  await page.route(closedPath, r => {
+    state.reads++;
+    return r.fulfill({ status: state.status, json: state.status === 200 ? state.data : {} });
+  });
+  await page.goto("/docente/reportes");
+  await dismissWelcomeIfPresent(page);
+  const select = page.getByRole("combobox", { name: "Período", exact: true });
+  await expect(select.locator('option[value="8"]')).toHaveCount(1);
+  await expect(select.locator('option[value="10"]')).toHaveCount(0);
+  await select.selectOption("8");
+  await expect(page.getByText(/Cerrado · Regla congelada/)).toBeVisible({ timeout: 15_000 });
+  return state;
+}
+
+test("Histórico docente explícito: Excel usa notas congeladas y matrícula retenida", async ({ page }) => {
+  test.setTimeout(90_000);
+  const state = await prepareClosed(page);
+  await expect(page.getByRole("combobox", { name: "Corte", exact: true })).toBeDisabled();
+  await expect(page.getByRole("combobox", { name: "Corte", exact: true })).toHaveValue("all");
+  await expect(page.getByText("2,33", { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 860 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBeTruthy();
+  await page.getByLabel("Buscar estudiante").fill("Acosta");
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  const reads = state.reads;
+  const book = await downloadBook(page);
+  expect(state.reads).toBeGreaterThan(reads);
+  const detail = book.worksheets[0];
+  expect(detail.actualRowCount).toBe(9);
+  expect(detail.getCell("A1").value).toMatch(/histórico/);
+  expect(detail.getCell("A2").value).toMatch(/CERRADO · Regla congelada/);
+  const names = detail.getColumn(1).values;
+  expect(detail.getRow(names.indexOf("Acosta, Laura")).getCell(2).value).toBe(3);
+  expect(detail.getRow(names.indexOf("Bernal, Juan")).getCell(2).value).toBe(0);
+  expect(detail.getRow(names.indexOf("Castro, María")).getCell(2).value).toBe(4);
+  expect(detail.getRow(names.indexOf("Díaz, Iván")).getCell(2).value).toBeNull();
+  expect(book.worksheets[1].getCell("B7").value).toBe(2.33);
+  expect(book.worksheets[1].getCell("A14").value).toMatch(/regla congelada al cierre/);
+  expect(JSON.stringify(detail.getSheetValues())).not.toMatch(/oculto@|Privada|interno"/);
+});
+
+test("Histórico cancela Excel ante revocación, regla sin evidencia y cambio de período", async ({ page }) => {
+  test.setTimeout(90_000);
+  const state = await prepareClosed(page);
+  let downloads = 0;
+  page.on("download", () => { downloads++; });
+  const button = page.getByRole("button", { name: "Descargar Excel" });
+  state.data.students[0].records[0].notaFinal = 4;
+  await button.click();
+  await expect(page.getByText(/Los datos cambiaron/)).toBeVisible({ timeout: 20_000 });
+  expect(downloads).toBe(0);
+  state.data.gradingPolicyStatus = "UNVERIFIED";
+  await button.click();
+  await expect(page.getByRole("alert").filter({ hasText: "conciliar" })).toBeVisible();
+  await expect(button).toHaveCount(0);
+  await expect(page.locator("tbody tr")).toHaveCount(0);
+  state.data.gradingPolicyStatus = "FROZEN";
+  await page.getByRole("button", { name: "Reintentar consulta" }).click();
+  await expect(button).toBeEnabled();
+  state.status = 403;
+  await button.click();
+  await expect(page.getByRole("alert").filter({ hasText: "asignación ya no está disponible" })).toBeVisible();
+  await expect(button).toHaveCount(0);
+  state.status = 200;
+  await page.getByRole("button", { name: "Reintentar consulta" }).click();
+  await expect(button).toBeEnabled();
+  // An export revalidation may still be in flight when the period changes.
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  await page.route(closedPath, async r => {
+    await hold;
+    await r.fulfill({ json: state.data }).catch(() => { /* aborted on selection change */ });
+  }, { times: 1 });
+  const late = page.waitForRequest(closedPath);
+  await button.click();
+  await late;
+  await page.getByRole("combobox", { name: "Período", exact: true }).selectOption("active");
+  await expect(button).toBeEnabled();
+  release();
+  await page.getByRole("combobox", { name: "Período", exact: true }).selectOption("9");
+  await expect(page.getByRole("alert").filter({ hasText: "asignación ya no está disponible" })).toBeVisible(); // server returned H25 instead of H24
+  await expect(page.locator("tbody tr")).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Período", exact: true }).selectOption("active");
+  await expect(button).toBeEnabled();
+  await expect(page.getByRole("combobox", { name: "Corte", exact: true })).toBeEnabled();
+  expect(downloads).toBe(0);
 });

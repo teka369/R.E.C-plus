@@ -18,7 +18,7 @@ function Summary({ report: r }: { report: TeacherReport }) {
   const metrics = [
     ["Promedio", scoreText(r.average), "Mínimo " + scoreText(r.threshold)],
     ["Cobertura", percentage(graded, total), graded + " de " + total + " con nota"],
-    ["Aprobación", graded ? percentage(counts.meets, total) : "—", counts.meets + " de " + total + " matriculados"],
+    [r.history ? "Alcanzan el mínimo" : "Aprobación", graded ? percentage(counts.meets, total) : "—", counts.meets + " de " + total + (r.history ? " retenidos" : " matriculados")],
     ["En riesgo", String(counts.risk), "Por debajo del mínimo"],
   ];
   return (
@@ -61,7 +61,7 @@ function Summary({ report: r }: { report: TeacherReport }) {
         </details>
       )}
       <p className="mt-2 border-t border-rec-border-subtle pt-3 text-sm text-rec-text-secondary">
-        {calculationNote(r)} El promedio del grupo excluye a quienes no tienen nota.
+        {calculationNote(r)} El promedio de esta materia excluye a quienes no tienen nota.
       </p>
     </div>
   );
@@ -82,7 +82,7 @@ export default function ReportPreview({ report }: { report: TeacherReport }) {
           <div>
             <h3 id="preview-title" className="text-lg font-semibold">Estudiantes</h3>
             <p role="status" className="text-sm text-rec-text-secondary">
-              {visible.length} de {report.total} en pantalla · El Excel incluye todo el grupo.
+              {visible.length} de {report.total} en pantalla · {report.history ? "El Excel incluye todas las matrículas históricas autorizadas." : "El Excel incluye todo el grupo."}
             </p>
           </div>
           <div className="flex w-full flex-wrap gap-2 text-sm sm:w-auto">
