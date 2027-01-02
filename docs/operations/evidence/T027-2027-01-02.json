@@ -1,0 +1,110 @@
+{
+  "syntheticOnly": true,
+  "exactSourceCommit": "ca8ed5d7a96fbabfd00a1d41ad14c9f7351601fb",
+  "serverVersion": "PostgreSQL 15.20",
+  "clientVersion": "Debian PostgreSQL 15.18",
+  "encryptedVault": "AES-256-GCM synthetic same-host directory only",
+  "sourceUnchanged": true,
+  "sourceAfterRestoreSha256": "f923723e16080c1b08a695da2289948ed68870c67b99eaa972c1fd04c0fd2755",
+  "postgresTables": 42,
+  "migrations": 58,
+  "sequences": 40,
+  "cuts": [
+    {
+      "id": "c1",
+      "at": "2027-01-02T07:02:50.710Z",
+      "rtoMs": 2480,
+      "artifacts": {
+        "database": {
+          "name": "recedu-db-20270102T070250725654345Z.dump",
+          "bytes": 230113,
+          "sha256": "82a07e25a4e31d08a703f238f8c30dcb313c76c949d6d45a89d7ee3d5550032a"
+        },
+        "uploads": {
+          "name": "recedu-uploads-20270102T070250984558437Z.tar.gz",
+          "bytes": 503,
+          "sha256": "a046c73937eb7343f0930f8b367f7d85937d689c834da02df4531ab66508836b"
+        }
+      },
+      "files": 6,
+      "validatedSnapshotSha256": "7382d11451ad5d6d21155ea2d4f42ebd280cb700e660fc1e1c339faa4a42c7f7",
+      "matchesExpected": true,
+      "schools": [
+        {
+          "slug": "t027-a",
+          "finals": [
+            4.1
+          ],
+          "events": 1,
+          "attachments": 1,
+          "materials": 1,
+          "schedules": 1
+        },
+        {
+          "slug": "t027-b",
+          "finals": [
+            3.2
+          ],
+          "events": 1,
+          "attachments": 1,
+          "materials": 1,
+          "schedules": 1
+        }
+      ]
+    },
+    {
+      "id": "c2",
+      "at": "2027-01-02T07:02:53.232Z",
+      "rtoMs": 3123,
+      "artifacts": {
+        "database": {
+          "name": "recedu-db-20270102T070253239107471Z.dump",
+          "bytes": 230193,
+          "sha256": "8adc2ccc739acfbd8600fcb4dfe7065ee7a6b6dc1ef9b05b2b1351a6b26753ce"
+        },
+        "uploads": {
+          "name": "recedu-uploads-20270102T070253412053704Z.tar.gz",
+          "bytes": 579,
+          "sha256": "5b6f5455e3305a1a5a5a4cb9d7b6862004bcf88bb6bd9e4577af41af7e4ca110"
+        }
+      },
+      "files": 8,
+      "validatedSnapshotSha256": "fbdfd7bb74b4b65d60b885169cfab7177c5cec19a72c79d58a6de4af8cbc812c",
+      "matchesExpected": true,
+      "schools": [
+        {
+          "slug": "t027-a",
+          "finals": [
+            4.1
+          ],
+          "events": 2,
+          "attachments": 2,
+          "materials": 1,
+          "schedules": 1
+        },
+        {
+          "slug": "t027-b",
+          "finals": [
+            3.2
+          ],
+          "events": 2,
+          "attachments": 2,
+          "materials": 1,
+          "schedules": 1
+        }
+      ]
+    }
+  ],
+  "observedRpoMs": 1470,
+  "lostEvents": 2,
+  "lostAttachments": 2,
+  "negativeChecks": [
+    "incomplete-no-destination",
+    "mixed",
+    "modified-ciphertext",
+    "existing-db-preserved",
+    "existing-uploads-preserved",
+    "origin-preserved",
+    "public-connect-revoked"
+  ]
+}
