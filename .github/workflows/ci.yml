@@ -150,7 +150,7 @@ jobs:
         run: pnpm --filter r.e.c-backend exec prisma generate
 
       - name: Test synthetic treatment-readiness model
-        run: node --test scripts/t041-treatment-readiness.test.mjs
+        run: node --test scripts/t041-treatment-readiness.test.mjs scripts/t042-minor-import-readiness.test.mjs
 
       - name: Run unit tests with coverage
         run: pnpm --filter r.e.c-backend run test:cov
