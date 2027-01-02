@@ -62,4 +62,4 @@ No crea bases, no compra dominios y no publica la aplicación. El supervisor de 
 
 ## Validación previa al piloto
 
-Esta guía describe una instalación posible, no certifica el origen operativo de los dominios. Consulta el [acta de conciliación T-026](T026-CONCILIACION-INFRAESTRUCTURA.md) antes de decidir sobre despliegue, backups o datos reales. Requiere el mapa privado validado por el propietario; no ejecutar las comprobaciones de arranque o conectividad contra producción como parte de una auditoría de sólo lectura.
+Esta guía prepara el futuro VPS propio; actualmente el desarrollo de Rec es local, según aclaración del propietario en C77. Render, Neon y Vercel fueron pruebas anteriores y no son proveedores activos de Rec. Consulta el [acta de conciliación T-026](T026-CONCILIACION-INFRAESTRUCTURA.md); la ficha de mapa privado se completará cuando exista el nuevo entorno, antes del piloto real. No se solicita evidencia del VPS anterior ni se contrata, reactiva o despliega nada durante la preparación local.
