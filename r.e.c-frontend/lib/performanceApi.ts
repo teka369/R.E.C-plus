@@ -268,12 +268,36 @@ export type ClosedGroupAcademicOverview = Omit<GroupAcademicOverview,
   scope: "ASSIGNED_SUBJECTS" | "RETAINED_GROUP";
   gradingPolicyStatus: "FROZEN" | "UNVERIFIED";
   academicPeriod: AcademicPeriodSummary;
-  students: (Omit<GroupStudentEntry, "student"> & { student: Omit<GroupStudentEntry["student"], "email"> })[];
+  rectification?: { status: "AVAILABLE" | "SCHOOL_DISABLED" | "UNVERIFIED"; maxGrade: number | null };
+  students: (Omit<GroupStudentEntry, "student" | "records"> & {
+    student: Omit<GroupStudentEntry["student"], "email">;
+    records: (StudentAcademicRecord & { rectificationEligible?: boolean })[];
+  })[];
   stats: Omit<NonNullable<GroupAcademicOverview["stats"]>, "passingThreshold" | "approvedCount" | "approvalRate"> & {
     passingThreshold: number | null;
     approvedCount: number | null;
     approvalRate: number | null;
   };
+};
+
+export type ClosedFinalRectificationInput = {
+  expectedRecordId: string;
+  expectedUpdatedAt: string;
+  expectedNotaFinal: number;
+  nuevaDefinitiva: number;
+  motivo: string;
+  referenciaAutorizacion: string;
+};
+
+export type ClosedFinalRectificationResult = {
+  recordId: string;
+  periodId: number;
+  notaFinal: number;
+  finalOverride: number;
+  finalSource: "OVERRIDE";
+  updatedAt: string;
+  auditId: number;
+  fecha: string;
 };
 
 // ── API ───────────────────────────────────────────────────────────────────────
@@ -332,6 +356,18 @@ export const performanceApi = {
   async getClosedGroupAcademicOverview(groupId: number, periodId: number, signal?: AbortSignal): Promise<ClosedGroupAcademicOverview> {
     const res = await api.get<ClosedGroupAcademicOverview>(
       `/performance/groups/${groupId}/closed-periods/${periodId}/students-academic`, { signal },
+    );
+    return res.data;
+  },
+
+  async rectifyClosedFinal(groupId: number, periodId: number, studentId: number, subjectId: number,
+    payload: ClosedFinalRectificationInput, signal?: AbortSignal): Promise<ClosedFinalRectificationResult> {
+    // One attempt per deliberate confirmation: even a 401 requires a fresh
+    // consultation, not the client's usual transparent authentication retry.
+    const config = { signal, _retried: true };
+    const res = await api.post<ClosedFinalRectificationResult>(
+      `/performance/groups/${groupId}/closed-periods/${periodId}/students/${studentId}/subjects/${subjectId}/rectify-final`,
+      payload, config,
     );
     return res.data;
   },

@@ -125,6 +125,7 @@ const academicOverviewRecordSelect = {
   inasistenciasJustificadas: true,
   inasistenciasInjustificadas: true,
   observaciones: true,
+  createdAt: true,
   updatedAt: true,
   finalSource: true,
   finalOverride: true,
@@ -2009,6 +2010,22 @@ export class PerformanceService extends TenantScopedService {
       ? parseClosedGradingPolicy(historical.period.closedGradingPolicy)
       : null;
     const unverified = historical !== null && !frozen;
+    // Advisory capability only for Secretaría, in the same read snapshot.
+    // The rectification write still acquires locks and rechecks all permissions.
+    const secretaryHistory =
+      historical !== null && actor.role === UserRole.SECRETARIA;
+    const rectificationPermission =
+      secretaryHistory && frozen
+        ? await db.institutionGradingPolicy.findUnique({
+            where: { institutionId: group.institutionId },
+            select: { allowClosedPeriodEdits: true, allowFinalOverride: true },
+          })
+        : null;
+    const rectificationAvailable = Boolean(
+      frozen &&
+      rectificationPermission?.allowClosedPeriodEdits &&
+      rectificationPermission.allowFinalOverride,
+    );
     const gradingPolicyGroupV2 = unverified
       ? null
       : frozen
@@ -2054,6 +2071,18 @@ export class PerformanceService extends TenantScopedService {
           updatedAt: record.updatedAt,
           finalSource: record.finalSource,
           finalOverride: record.finalOverride,
+          ...(secretaryHistory
+            ? {
+                rectificationEligible: Boolean(
+                  rectificationAvailable &&
+                  historical?.period.fechaCierre &&
+                  record.createdAt <= historical.period.fechaCierre &&
+                  record.notaFinal != null &&
+                  Number.isFinite(record.notaFinal) &&
+                  record.academicOfferingId != null,
+                ),
+              }
+            : {}),
         };
       };
       const normalizedRecords = studentRecords
@@ -2153,6 +2182,24 @@ export class PerformanceService extends TenantScopedService {
                 ? 'ASSIGNED_SUBJECTS'
                 : 'RETAINED_GROUP',
             gradingPolicyStatus: unverified ? 'UNVERIFIED' : 'FROZEN',
+            ...(secretaryHistory
+              ? {
+                  rectification: {
+                    status: unverified
+                      ? 'UNVERIFIED'
+                      : rectificationAvailable
+                        ? 'AVAILABLE'
+                        : 'SCHOOL_DISABLED',
+                    maxGrade:
+                      rectificationAvailable && frozen
+                        ? Math.min(
+                            frozen.gradeScaleMax,
+                            MAX_ACADEMIC_INPUT_GRADE,
+                          )
+                        : null,
+                  },
+                }
+              : {}),
             academicPeriod: {
               id: historical.period.id,
               nombre: historical.period.nombre,
