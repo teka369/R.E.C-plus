@@ -161,6 +161,8 @@ import {
 import { academicSubjectScope } from '../common/academic-subject-scope';
 import { parseClosedGradingPolicy } from '../common/closed-grading-policy';
 import { auditAcademicEvaluation } from '../common/academic-evaluation-audit';
+import { rectifyClosedAcademicFinal } from '../common/closed-academic-rectification';
+import { ClosedFinalRectificationDto } from './dto/closed-final-rectification.dto';
 import {
   lockAcademicStaff,
   lockAcademicGroupAccess,
@@ -1345,7 +1347,17 @@ export class PerformanceService extends TenantScopedService {
       take: 2,
       select: academicOverviewPeriodSelect,
     });
-    return uniqueActivePeriod(periods) ?? null;
+    const active = uniqueActivePeriod(periods) ?? null;
+    // An old closure reactivated for administrative work retains its marker.
+    // Do not reinterpret that unverified gradebook with today's policy.
+    if (
+      active?.closedGradingPolicy != null &&
+      !parseClosedGradingPolicy(active.closedGradingPolicy)
+    )
+      throw new ConflictException(
+        'La regla histórica requiere conciliación. Cierra el período para consultar las notas conservadas.',
+      );
+    return active;
   }
 
   /** A report must not pair a pre-commit final, new evaluation grades,
@@ -2180,6 +2192,32 @@ export class PerformanceService extends TenantScopedService {
         approvalRate: unverified ? null : approvalRate,
       },
     };
+  }
+
+  async rectifyClosedFinal(
+    actor: Actor,
+    groupId: number,
+    periodId: number,
+    studentId: number,
+    subjectId: number,
+    dto: ClosedFinalRectificationDto,
+  ) {
+    return this.prisma.$transaction(
+      (tx) =>
+        rectifyClosedAcademicFinal(
+          tx,
+          actor,
+          groupId,
+          periodId,
+          studentId,
+          subjectId,
+          dto,
+        ),
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+        timeout: 15000,
+      },
+    );
   }
 
   async upsertStudentAcademic(

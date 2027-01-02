@@ -167,6 +167,20 @@ describe('Academic integration', () => {
             groupSubjectId: link.id,
           },
         });
+        await prisma.teacherAssignment.create({
+          data: {
+            teacherId: tenantA.profesor.id,
+            groupId: group.id,
+            subjectId: subject.id,
+            academicOfferingId: offering.id,
+          },
+        });
+        await prisma.teacherOfferingAssignment.create({
+          data: {
+            teacherId: tenantA.profesor.id,
+            academicOfferingId: offering.id,
+          },
+        });
         const student = await prisma.user.create({
           data: {
             institutionId: school,
@@ -326,18 +340,122 @@ describe('Academic integration', () => {
           promedioGeneral: 4,
           records: [{ notaFinal: 4, promedioMateria: 3, finalOverride: 4 }],
         });
-        await prisma.studentAcademicRecord.update({
+        const correctionPath = `/performance/groups/${group.id}/closed-periods/${period.id}/students/${student.id}/subjects/${subject.id}/rectify-final`;
+        const submit = (body: object, bearer = token) =>
+          request(app!.getHttpServer())
+            .post(correctionPath)
+            .set('Authorization', 'Bearer ' + bearer)
+            .send(body);
+        const oldRecord = await prisma.studentAcademicRecord.findUniqueOrThrow({
           where: { id: record.id },
-          data: { notaFinal: 0, finalSource: 'OVERRIDE', finalOverride: 0 },
         });
+        const payload = {
+          expectedRecordId: record.publicId,
+          expectedUpdatedAt: oldRecord.updatedAt.toISOString(),
+          expectedNotaFinal: 4,
+          nuevaDefinitiva: 0,
+          motivo: 'Rectificación de prueba autorizada',
+          referenciaAutorizacion: 'ACTA-SINTETICA-001',
+        };
+        // Nothing is enabled by default; no API flips the school flag.
+        expect((await submit(payload)).status).toBe(403);
+        expect(
+          await prisma.studentAcademicRecord.findUniqueOrThrow({
+            where: { id: record.id },
+          }),
+        ).toEqual(oldRecord);
+        await prisma.institutionGradingPolicy.update({
+          where: { institutionId: school },
+          data: { allowClosedPeriodEdits: true },
+        }); // synthetic school authorization only
+        expect((await submit(payload, tenantA.profesorToken)).status).toBe(403);
+        expect((await submit(payload, tenantB.secretariaToken)).status).toBe(
+          404,
+        );
+        const corrected = await submit(payload);
+        expect(corrected.status).toBe(201);
+        expect(corrected.headers['cache-control']).toBe('no-store');
+        expect(corrected.body).toMatchObject({
+          recordId: record.publicId,
+          periodId: period.id,
+          notaFinal: 0,
+          finalOverride: 0,
+          finalSource: 'OVERRIDE',
+        });
+        const correctionAudit = await prisma.auditLog.findUniqueOrThrow({
+          where: { id: corrected.body.auditId },
+        });
+        expect(correctionAudit).toMatchObject({
+          userId: tenantA.secretaria.id,
+          institutionId: school,
+          tableName: 'StudentAcademicRecord',
+          recordId: String(record.id),
+          action: 'UPDATE',
+          oldValues: {
+            notaFinal: 4,
+            finalOverride: 4,
+            finalSource: 'OVERRIDE',
+            academicPeriodId: period.id,
+            academicOfferingId: offering.id,
+          },
+          newValues: {
+            notaFinal: 0,
+            finalOverride: 0,
+            finalSource: 'OVERRIDE',
+            rectificacion: {
+              tipo: 'DEFINITIVA_PERIODO_CERRADO',
+              motivo: payload.motivo,
+              referenciaAutorizacion: payload.referenciaAutorizacion,
+              permisosInstitucionales: {
+                allowClosedPeriodEdits: true,
+                allowFinalOverride: true,
+              },
+              reglaVersion: 1,
+              escala: 5,
+            },
+          },
+          createdAt: expect.any(Date),
+        });
+        expect(corrected.body.fecha).toBe(
+          correctionAudit.createdAt.toISOString(),
+        );
+        expect((await read()).body.summary.promedioGeneral).toBe(0);
         expect((await history()).body.students[0]).toMatchObject({
           promedioGeneral: 0,
           records: [{ notaFinal: 0, promedioMateria: 3, finalOverride: 0 }],
         });
-        await prisma.studentAcademicRecord.update({
-          where: { id: record.id },
-          data: { notaFinal: 4, finalSource: 'OVERRIDE', finalOverride: 4 },
+        const teacherRead = await request(app!.getHttpServer())
+          .get(
+            `/performance/groups/${group.id}/closed-periods/${period.id}/students-academic`,
+          )
+          .set('Authorization', 'Bearer ' + tenantA.profesorToken);
+        expect(teacherRead.status).toBe(200);
+        expect(teacherRead.body.students[0].records[0]).toMatchObject({
+          notaFinal: 0,
+          promedioMateria: 3,
         });
+        expect((await submit(payload)).status).toBe(409);
+        const restorePayload = {
+          ...payload,
+          expectedUpdatedAt: corrected.body.updatedAt,
+          expectedNotaFinal: 0,
+          nuevaDefinitiva: 4,
+          referenciaAutorizacion: 'ACTA-SINTETICA-002',
+        };
+        const correctedAgain = await submit(restorePayload);
+        expect(correctedAgain.status).toBe(201);
+        expect((await history()).body.students[0].records[0]).toMatchObject({
+          notaFinal: 4,
+          promedioMateria: 3,
+          finalOverride: 4,
+        });
+        expect(
+          (
+            await prisma.academicPeriod.findUniqueOrThrow({
+              where: { id: period.id },
+            })
+          ).closedGradingPolicy,
+        ).toEqual(captured);
         const closeAgain = () =>
           request(app!.getHttpServer())
             .put('/academic/periods/' + period.id + '/close')
@@ -359,6 +477,50 @@ describe('Academic integration', () => {
         expect((await changePolicy(mode, oldWeights)).status).toBe(200);
         expect((await reopen()).status).toBe(200);
         expect((await changePolicy('COMPETENCY', newWeights)).status).toBe(409);
+        // Reopening administrative context does not bypass the audit-only path.
+        const reopenedWrite = await request(app!.getHttpServer())
+          .post(
+            `/performance/groups/${group.id}/students/${student.id}/subjects/${subject.id}/academic`,
+          )
+          .set('Authorization', 'Bearer ' + token)
+          .send({
+            expectedAcademicPeriodId: period.id,
+            expectedOfferingId: offering.id,
+            finalOverride: 1,
+          });
+        expect(reopenedWrite.status).toBe(409);
+        const ev = await prisma.academicEvaluation.findFirstOrThrow({
+          where: { academicOfferingId: offering.id },
+        });
+        expect(
+          (
+            await request(app!.getHttpServer())
+              .delete(`/academic/evaluations/${ev.id}`)
+              .set('Authorization', 'Bearer ' + token)
+          ).status,
+        ).toBe(409);
+        expect(
+          await prisma.academicEvaluation.findUniqueOrThrow({
+            where: { id: ev.id },
+          }),
+        ).toEqual(ev);
+        expect(
+          (
+            await submit({
+              ...restorePayload,
+              expectedUpdatedAt: correctedAgain.body.updatedAt,
+              expectedNotaFinal: 4,
+              nuevaDefinitiva: 1,
+            })
+          ).status,
+        ).toBe(409);
+        expect(
+          (
+            await prisma.studentAcademicRecord.findUniqueOrThrow({
+              where: { id: record.id },
+            })
+          ).notaFinal,
+        ).toBe(4);
         expect((await closeAgain()).status).toBe(200);
         expect((await changePolicy('COMPETENCY', newWeights)).status).toBe(200);
         expect(
@@ -381,6 +543,16 @@ describe('Academic integration', () => {
             })
           ).closedGradingPolicy,
         ).toBeNull();
+        expect(
+          (
+            await submit({
+              ...restorePayload,
+              expectedUpdatedAt: correctedAgain.body.updatedAt,
+              expectedNotaFinal: 4,
+              nuevaDefinitiva: 1,
+            })
+          ).status,
+        ).toBe(409);
         const unresolved = await read();
         expect(unresolved.status).toBe(200);
         expect(unresolved.body.gradingPolicyStatus).toBe('UNVERIFIED');
@@ -433,8 +605,486 @@ describe('Academic integration', () => {
           promedioMateria: null,
         });
         expect(pending.body.summary.promedioGeneral).toBeNull();
+        // A legacy reactivation must not turn unverified history into
+        // today's calculated gradebook (nor enable ordinary note edits).
+        expect((await reopen()).status).toBe(200);
+        expect((await read()).status).toBe(409);
+        expect((await operational()).status).toBe(409);
+        expect(
+          (
+            await request(app!.getHttpServer())
+              .post(
+                `/performance/groups/${group.id}/students/${student.id}/subjects/${subject.id}/academic`,
+              )
+              .set('Authorization', 'Bearer ' + token)
+              .send({
+                expectedAcademicPeriodId: period.id,
+                expectedOfferingId: offering.id,
+                finalOverride: 1,
+              })
+          ).status,
+        ).toBe(409);
+        expect((await closeAgain()).status).toBe(200);
+        expect((await read()).body.gradingPolicyStatus).toBe('UNVERIFIED');
       },
     );
+  });
+
+  describe('T015 audited closed definitive rectification', () => {
+    it('requires school approval, exact retained context and stale guard; serializes and rolls back atomically', async () => {
+      const school = tenantA.institution.id;
+      const other = tenantB.institution.id;
+      const token = tenantA.secretariaToken;
+      const makeGrade = (institutionId: number) =>
+        prisma.grade.create({
+          data: { institutionId, nombre: 'Rectificación' },
+        });
+      const makeGroup = (institutionId: number, gradeId: number) =>
+        prisma.group.create({
+          data: { institutionId, gradeId, nombre: 'R84' },
+        });
+      const grade = await makeGrade(school);
+      const group = await makeGroup(school, grade.id);
+      const foreignGrade = await makeGrade(other);
+      const foreignGroup = await makeGroup(other, foreignGrade.id);
+      const subject = await prisma.subject.create({
+        data: { institutionId: school, nombre: 'Rectificar' },
+      });
+      const foreignSubject = await prisma.subject.create({
+        data: { institutionId: other, nombre: 'Ajena' },
+      });
+      const period = await prisma.academicPeriod.create({
+        data: {
+          institutionId: school,
+          codigo: 'R84',
+          nombre: 'R84',
+          estado: 'ACTIVE',
+          fechaInicio: new Date('2026-01-01'),
+          fechaFin: new Date('2026-12-31'),
+        },
+      });
+      const link = await prisma.groupSubject.create({
+        data: {
+          groupId: group.id,
+          subjectId: subject.id,
+          academicPeriodId: period.id,
+        },
+      });
+      const offering = await prisma.academicOffering.create({
+        data: {
+          groupId: group.id,
+          subjectId: subject.id,
+          academicPeriodId: period.id,
+          groupSubjectId: link.id,
+        },
+      });
+      const addStudent = (label: string, institutionId = school) =>
+        prisma.user.create({
+          data: {
+            institutionId,
+            nombres: label,
+            apellidos: 'Sintético',
+            email: `r84-${label}@test.edu`,
+            password: HASHED_PASSWORD,
+            role: 'ESTUDIANTE',
+          },
+        });
+      const student = await addStudent('alumno');
+      const missing = await addStudent('sin-registro');
+      const noFinal = await addStudent('sin-definitiva');
+      const late = await addStudent('registro-tardio');
+      const foreignStudent = await addStudent('ajeno', other);
+      const enroll = (studentId: number) =>
+        prisma.studentGroup.create({
+          data: { studentId, groupId: group.id, academicPeriodId: period.id },
+        });
+      const enrollment = await enroll(student.id);
+      await enroll(missing.id);
+      await enroll(noFinal.id);
+      await enroll(late.id);
+      // A pre-existing inconsistent cross-tenant enrollment must not become a grant.
+      await enroll(foreignStudent.id);
+      const record = await prisma.studentAcademicRecord.create({
+        data: {
+          studentId: student.id,
+          groupId: group.id,
+          subjectId: subject.id,
+          academicOfferingId: offering.id,
+          notaFinal: 3,
+          finalSource: 'COMPUTED',
+          inasistenciasJustificadas: 2,
+          observaciones: 'Dato sintético intacto',
+        },
+      });
+      const pendingFinal = await prisma.studentAcademicRecord.create({
+        data: {
+          studentId: noFinal.id,
+          groupId: group.id,
+          subjectId: subject.id,
+          academicOfferingId: offering.id,
+          notaFinal: null,
+        },
+      });
+      const ev = await prisma.academicEvaluation.create({
+        data: {
+          academicOfferingId: offering.id,
+          titulo: 'Prueba',
+          orden: 1,
+          porcentaje: 100,
+        },
+      });
+      const note = await prisma.evaluationGrade.create({
+        data: {
+          studentGroupId: enrollment.id,
+          academicEvaluationId: ev.id,
+          nota: 3,
+        },
+      });
+      const policy = await prisma.institutionGradingPolicy.create({
+        data: {
+          institutionId: school,
+          gradeScaleMax: 4,
+          passingThreshold: 3,
+          allowClosedPeriodEdits: false,
+          allowFinalOverride: true,
+        },
+      });
+      const close = await request(app!.getHttpServer())
+        .put(`/academic/periods/${period.id}/close`)
+        .set('Authorization', 'Bearer ' + token);
+      expect(close.status).toBe(200);
+      const closed = await prisma.academicPeriod.findUniqueOrThrow({
+        where: { id: period.id },
+      });
+      expect(closed.closedGradingPolicy).toMatchObject({
+        gradeScaleMax: 4,
+        status: 'FROZEN',
+      });
+      const lateRecord = await prisma.studentAcademicRecord.create({
+        data: {
+          studentId: late.id,
+          groupId: group.id,
+          subjectId: subject.id,
+          academicOfferingId: offering.id,
+          notaFinal: 3,
+          createdAt: new Date(closed.fechaCierre!.getTime() + 1000),
+        },
+      });
+      // Only test fixtures alter policy directly. Current calculation scale 5
+      // must NOT permit a value above the historical scale 4.
+      await prisma.institutionGradingPolicy.update({
+        where: { id: policy.id },
+        data: { gradeScaleMax: 5 },
+      });
+      const payload = {
+        expectedRecordId: record.publicId,
+        expectedUpdatedAt: record.updatedAt.toISOString(),
+        expectedNotaFinal: 3,
+        nuevaDefinitiva: 4,
+        motivo: 'Revisión sintética autorizada',
+        referenciaAutorizacion: 'ACTA-R84-FICTICIA',
+      };
+      const call = (
+        body: object,
+        bearer = token,
+        g = group.id,
+        p = period.id,
+        u = student.id,
+        s = subject.id,
+      ) =>
+        request(app!.getHttpServer())
+          .post(
+            `/performance/groups/${g}/closed-periods/${p}/students/${u}/subjects/${s}/rectify-final`,
+          )
+          .set('Authorization', 'Bearer ' + bearer)
+          .send(body);
+      const loadRecord = () =>
+        prisma.studentAcademicRecord.findUniqueOrThrow({
+          where: { id: record.id },
+        });
+      const auditCount = () =>
+        prisma.auditLog.count({
+          where: {
+            institutionId: school,
+            tableName: 'StudentAcademicRecord',
+            recordId: String(record.id),
+          },
+        });
+      expect((await call(payload)).status).toBe(403);
+      await prisma.institutionGradingPolicy.update({
+        where: { id: policy.id },
+        data: { allowClosedPeriodEdits: true, allowFinalOverride: false },
+      });
+      expect((await call(payload)).status).toBe(403);
+      await prisma.institutionGradingPolicy.update({
+        where: { id: policy.id },
+        data: { allowFinalOverride: true },
+      });
+      expect((await call(payload, tenantB.secretariaToken)).status).toBe(404);
+      expect((await call(payload, token, foreignGroup.id)).status).toBe(403);
+      expect(
+        (await call(payload, token, group.id, period.id, foreignStudent.id))
+          .status,
+      ).toBe(404);
+      expect(
+        (await call(payload, token, group.id, period.id, missing.id)).status,
+      ).toBe(404);
+      expect(
+        (
+          await call(
+            payload,
+            token,
+            group.id,
+            period.id,
+            student.id,
+            foreignSubject.id,
+          )
+        ).status,
+      ).toBe(404);
+      expect((await call(payload, tenantA.profesorToken)).status).toBe(403);
+      const studentToken = await loginUser(app!, student.email);
+      expect((await call(payload, studentToken)).status).toBe(403);
+      const formerStaff = await prisma.user.create({
+        data: {
+          institutionId: school,
+          nombres: 'Secretaría',
+          apellidos: 'Ficticia',
+          email: 'r84-former@test.edu',
+          password: HASHED_PASSWORD,
+          role: 'SECRETARIA',
+        },
+      });
+      const formerToken = await loginUser(app!, formerStaff.email);
+      await prisma.user.update({
+        where: { id: formerStaff.id },
+        data: { role: 'PROFESOR' },
+      });
+      expect([401, 403]).toContain((await call(payload, formerToken)).status);
+      expect(
+        (
+          await call(
+            {
+              ...payload,
+              expectedRecordId: pendingFinal.publicId,
+              expectedUpdatedAt: pendingFinal.updatedAt.toISOString(),
+            },
+            token,
+            group.id,
+            period.id,
+            noFinal.id,
+          )
+        ).status,
+      ).toBe(409);
+      expect(
+        (
+          await call(
+            {
+              ...payload,
+              expectedRecordId: lateRecord.publicId,
+              expectedUpdatedAt: lateRecord.updatedAt.toISOString(),
+            },
+            token,
+            group.id,
+            period.id,
+            late.id,
+          )
+        ).status,
+      ).toBe(404);
+      expect(
+        await prisma.studentAcademicRecord.findUniqueOrThrow({
+          where: { id: pendingFinal.id },
+        }),
+      ).toEqual(pendingFinal);
+      expect(
+        await prisma.studentAcademicRecord.findUniqueOrThrow({
+          where: { id: lateRecord.id },
+        }),
+      ).toEqual(lateRecord);
+      expect(
+        (
+          await call({
+            ...payload,
+            expectedRecordId: '00000000-0000-4000-8000-000000000001',
+          })
+        ).status,
+      ).toBe(404);
+      expect(
+        (
+          await call({
+            ...payload,
+            expectedUpdatedAt: '2000-01-01T00:00:00.000Z',
+          })
+        ).status,
+      ).toBe(409);
+      expect((await call({ ...payload, expectedNotaFinal: 2 })).status).toBe(
+        409,
+      );
+      expect((await call({ ...payload, nuevaDefinitiva: 3 })).status).toBe(409);
+      expect((await call({ ...payload, nuevaDefinitiva: 5 })).status).toBe(409);
+      for (const invalid of [
+        { nuevaDefinitiva: -1 },
+        { nuevaDefinitiva: '4' },
+        { nuevaDefinitiva: null },
+        { motivo: '     ' },
+        { motivo: '........' },
+        { motivo: 'x'.repeat(501) },
+        { referenciaAutorizacion: '' },
+        { expectedUpdatedAt: '2027-01-01' },
+        { expectedNotaFinal: null },
+        { evaluaciones: [] },
+      ])
+        expect((await call({ ...payload, ...invalid })).status).toBe(400);
+      await prisma.studentGroup.update({
+        where: { id: enrollment.id },
+        data: { status: 'WITHDRAWN' },
+      });
+      expect((await call(payload)).status).toBe(404);
+      await prisma.studentGroup.update({
+        where: { id: enrollment.id },
+        data: { status: 'CLOSED', deletedAt: new Date() },
+      });
+      expect((await call(payload)).status).toBe(404);
+      await prisma.studentGroup.update({
+        where: { id: enrollment.id },
+        data: { deletedAt: null },
+      });
+      await prisma.academicOffering.update({
+        where: { id: offering.id },
+        data: { deletedAt: new Date() },
+      });
+      expect((await call(payload)).status).toBe(404);
+      await prisma.academicOffering.update({
+        where: { id: offering.id },
+        data: { deletedAt: null },
+      });
+      await prisma.user.update({
+        where: { id: student.id },
+        data: { deletedAt: new Date() },
+      });
+      expect((await call(payload)).status).toBe(404);
+      await prisma.user.update({
+        where: { id: student.id },
+        data: { deletedAt: null },
+      });
+      expect(await loadRecord()).toEqual(record);
+      expect(await auditCount()).toBe(0);
+      const results = await Promise.all([
+        call(payload),
+        call({ ...payload, nuevaDefinitiva: 0 }),
+      ]);
+      expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+      expect(await auditCount()).toBe(1);
+      const committed = await loadRecord();
+      expect([4, 0]).toContain(committed.notaFinal);
+      expect(committed).toMatchObject({
+        finalSource: 'OVERRIDE',
+        finalOverride: committed.notaFinal,
+        updatedByTeacherId: tenantA.secretaria.id,
+      });
+      const next = {
+        ...payload,
+        expectedUpdatedAt: committed.updatedAt.toISOString(),
+        expectedNotaFinal: committed.notaFinal,
+        nuevaDefinitiva: 2,
+      };
+      await prisma.$executeRaw`CREATE FUNCTION rec84_fail_rectification_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW."tableName" = 'StudentAcademicRecord' AND NEW."newValues"->'rectificacion'->>'tipo' = 'DEFINITIVA_PERIODO_CERRADO' THEN RAISE EXCEPTION 'synthetic rectification audit failure'; END IF; RETURN NEW; END $$`;
+      try {
+        await prisma.$executeRaw`CREATE TRIGGER rec84_fail_rectification_audit BEFORE INSERT ON "AuditLog" FOR EACH ROW EXECUTE FUNCTION rec84_fail_rectification_audit()`;
+        expect((await call(next)).status).toBe(500);
+        expect(await loadRecord()).toEqual(committed);
+        expect(await auditCount()).toBe(1);
+      } finally {
+        await prisma.$executeRaw`DROP TRIGGER IF EXISTS rec84_fail_rectification_audit ON "AuditLog"`;
+        await prisma.$executeRaw`DROP FUNCTION IF EXISTS rec84_fail_rectification_audit()`;
+      }
+      expect((await call(next)).status).toBe(201);
+      expect(await auditCount()).toBe(2);
+      expect(
+        await prisma.evaluationGrade.findUniqueOrThrow({
+          where: { id: note.id },
+        }),
+      ).toEqual(note);
+      expect(
+        await prisma.academicEvaluation.findUniqueOrThrow({
+          where: { id: ev.id },
+        }),
+      ).toEqual(ev);
+      expect(
+        await prisma.academicPeriod.findUniqueOrThrow({
+          where: { id: period.id },
+        }),
+      ).toEqual(closed);
+      expect(await loadRecord()).toMatchObject({
+        notaFinal: 2,
+        inasistenciasJustificadas: 2,
+        observaciones: 'Dato sintético intacto',
+      });
+      const current = await loadRecord();
+      const draftPayload = {
+        ...next,
+        expectedUpdatedAt: current.updatedAt.toISOString(),
+        expectedNotaFinal: 2,
+        nuevaDefinitiva: 1,
+      };
+      // An already submitted correction must observe revocation that wins
+      // the shared institution lock, not authorize from stale request state.
+      let pending: Promise<{ status: number }> | undefined;
+      let waiting = false;
+      let revokedResult: { status: number } | undefined;
+      try {
+        await prisma.$transaction(
+          async (tx) => {
+            await tx.$queryRaw`SELECT id FROM "Institution" WHERE id = ${school} FOR NO KEY UPDATE`;
+            pending = call(draftPayload).then((response) => ({
+              status: response.status,
+            }));
+            for (let attempt = 0; attempt < 80 && !waiting; attempt++) {
+              // Poll through a separate connection, not the lock holder's
+              // transaction-local statistics snapshot.
+              const [check] = await prisma.$queryRaw<{ waiting: boolean }[]>`
+              SELECT EXISTS(SELECT 1 FROM pg_stat_activity
+                WHERE datname = current_database() AND wait_event_type = 'Lock'
+                  AND query LIKE '%FROM "Institution" WHERE id%'
+              ) AS waiting`;
+              waiting = check.waiting;
+              if (!waiting)
+                await new Promise((resolve) => setTimeout(resolve, 50));
+            }
+            await tx.institutionGradingPolicy.update({
+              where: { id: policy.id },
+              data: { allowClosedPeriodEdits: false },
+            });
+          },
+          { timeout: 15000 },
+        );
+      } finally {
+        // Drain the HTTP request even if the observation fails, before the
+        // next test's disposable database cleanup.
+        if (pending) revokedResult = await pending;
+      }
+      expect(waiting).toBe(true);
+      expect(revokedResult?.status).toBe(403);
+      expect(await loadRecord()).toEqual(current);
+      expect(await auditCount()).toBe(2);
+      await prisma.institutionGradingPolicy.update({
+        where: { id: policy.id },
+        data: { allowClosedPeriodEdits: true },
+      });
+      await prisma.academicPeriod.update({
+        where: { id: period.id },
+        data: { closedGradingPolicy: Prisma.DbNull },
+      });
+      expect((await call(draftPayload)).status).toBe(409);
+      expect(await loadRecord()).toEqual(current);
+      expect(await auditCount()).toBe(2);
+      // After institutional suspension the previous token cannot rectify.
+      await prisma.institution.update({
+        where: { id: school },
+        data: { activa: false },
+      });
+      expect([401, 403]).toContain((await call(draftPayload)).status);
+      expect(await loadRecord()).toEqual(current);
+    });
   });
 
   describe('T015 closed group historical authorization', () => {
