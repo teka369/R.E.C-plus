@@ -37,10 +37,10 @@ describe('Recovery workflow and academic scope', () => {
     await app?.close();
   });
 
-  async function fixture() {
+  async function fixture(freeMessagingEnabled = true) {
     const key = randomUUID();
     const institution = await prisma.institution.create({
-      data: { nombre: 'Colegio prueba', slug: key },
+      data: { nombre: 'Colegio prueba', slug: key, freeMessagingEnabled },
     });
     const institutionId = institution.id;
     const createUser = (
@@ -176,6 +176,61 @@ describe('Recovery workflow and academic scope', () => {
       token,
     };
   }
+
+  it('T-012 closed school retains academic activities, file access and status changes', async () => {
+    const f = await fixture(false);
+    const parent = await f.create();
+    const [teacher, student] = await Promise.all([
+      f.token(f.teacher.email),
+      f.token(f.student.email),
+    ]);
+    const id = parent.id;
+    const post = (url: string, body: object, token = teacher) =>
+      request(app.getHttpServer())
+        .post(url)
+        .set('Authorization', token)
+        .send(body);
+    expect(
+      (
+        await post(
+          `/recovery/requests/${id}/messages`,
+          { body: 'Bloqueado' },
+          student,
+        )
+      ).status,
+    ).toBe(403);
+    const approval = await request(app.getHttpServer())
+      .patch(`/recovery/requests/${id}/status`)
+      .set('Authorization', teacher)
+      .send({ status: 'APPROVED' });
+    expect(approval.status).toBe(200);
+    const activity = await post(`/recovery/requests/${id}/activities`, {
+      title: 'Actividad sintética',
+      description: 'Ejercicio curricular',
+      activityType: 'HOMEWORK',
+      dueAt: date(1).toISOString(),
+    });
+    expect(activity.status).toBe(201);
+    const attachment = `/recovery/activities/${activity.body.id}/attachment`;
+    const uploaded = await request(app.getHttpServer())
+      .post(attachment)
+      .set('Authorization', teacher)
+      .attach('archivo', Buffer.from('%PDF-1.7 sintético'), {
+        filename: 'ensayo.pdf',
+        contentType: 'application/pdf',
+      });
+    expect(uploaded.status).toBe(201);
+    expect(
+      (
+        await request(app.getHttpServer())
+          .get(attachment)
+          .set('Authorization', student)
+      ).status,
+    ).toBe(200);
+    expect(
+      await prisma.recoveryMessage.count({ where: { requestId: id } }),
+    ).toBe(0);
+  });
 
   // Pause a competing transaction after its change, before commit. The
   // request must wait for the relevant lock, then authorize fresh state.

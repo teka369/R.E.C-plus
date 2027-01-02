@@ -28,7 +28,14 @@ import { FirebaseAdminService } from '../services/firebase-admin.service';
 import { UsersService } from '../users/users.service';
 import { currentEnrollment } from '../common/current-enrollment';
 import { feedbackTenantWhere } from '../common/feedback-tenant-scope';
-import { lockAcademicStaff } from '../common/academic-offering-write';
+import {
+  lockAcademicStaff,
+  lockAcademicRecoveryActor,
+} from '../common/academic-offering-write';
+import {
+  readFreeMessagingEnabled,
+  requireFreeMessaging,
+} from '../common/free-messaging-policy';
 import {
   hasTeacherCurriculum,
   readTeacherCurriculum,
@@ -476,32 +483,56 @@ export class CommunicationService extends TenantScopedService {
   }
 
   // Mensajes
+  async messagingCapability(actor: Actor) {
+    return {
+      freeMessagingEnabled: await readFreeMessagingEnabled(
+        this.prisma,
+        this.getActorInstitutionId(actor),
+      ),
+    };
+  }
+
   async sendMessage(dto: SendMessageDto, actor: Actor) {
     const school = this.getActorInstitutionId(actor);
+    // Closed schools do not inspect recipients. When enabled, scope the
+    // related identity before acquiring locks, then revalidate under lock.
+    await requireFreeMessaging(this.prisma, school);
     const recipient = await this.prisma.user.findUnique({
       where: { id: dto.recipientId },
       select: { id: true, institutionId: true },
     });
     if (!recipient) throw new NotFoundException('Destinatario no encontrado');
-
-    if (recipient.institutionId !== school) {
+    if (recipient.institutionId !== school)
       throw new ForbiddenException(
         'No autorizado para mensajeria entre instituciones',
       );
-    }
 
-    // Ignorar senderId del payload y usar el actor
-    const message = await this.prisma.message.create({
-      data: {
-        senderId: actor.userId,
-        recipientId: dto.recipientId,
-        content: dto.content,
+    const message = await this.prisma.$transaction(
+      async (tx) => {
+        const { users } = await lockAcademicRecoveryActor(tx, actor, [
+          recipient.id,
+        ]);
+        const target = users.find((u) => u.id === recipient.id);
+        if (!target || target.deletedAt || target.institutionId !== school)
+          throw new ForbiddenException(
+            'Destinatario no disponible en su institución',
+          );
+        // FOR SHARE on the institution row is held through the insert.
+        await requireFreeMessaging(tx, school);
+        return tx.message.create({
+          data: {
+            senderId: actor.userId,
+            recipientId: recipient.id,
+            content: dto.content,
+          },
+        });
       },
-    });
+      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted },
+    );
     await this.notify(
-      dto.recipientId,
+      recipient.id,
       '💬 Nuevo mensaje',
-      `Tienes un nuevo mensaje en Recedu.`,
+      'Tienes un nuevo mensaje en Recedu.',
       'MESSAGE',
     );
     return message;

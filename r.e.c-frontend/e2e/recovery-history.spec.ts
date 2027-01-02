@@ -457,6 +457,13 @@ test('teacher and student can browse every recovery page and filter across the w
     expect(messages.some((m: { body: string }) => m.body === draft)).toBe(
       false,
     );
+    // The capability is authoritative on the server (see PG + socket test).
+    // Simulate a closed response here to prove both web clients keep history
+    // without providing a composer, including after reload.
+    for (const p of [studentPage, teacherPage])
+      await p.route('**/api/rec/communication/messages/capability', (route) =>
+        route.fulfill({ status: 200, json: { freeMessagingEnabled: false } }),
+      );
     await Promise.all([studentPage.reload(), teacherPage.reload()]);
     for (const p of [studentPage, teacherPage]) {
       await expect(
@@ -470,6 +477,10 @@ test('teacher and student can browse every recovery page and filter across the w
               : 'Guardar cambios',
         }),
       ).toBeDisabled();
+      await p.getByRole('button', { name: 'Mensajes', exact: true }).click();
+      await expect(p.getByText('Mensajería libre no disponible.', { exact: false })).toBeVisible();
+      await expect(p.getByLabel('Mensaje de recuperación')).toHaveCount(0);
+      await expect(p.getByText(message, { exact: true })).toBeVisible();
     }
     await expect(
       teacherPage

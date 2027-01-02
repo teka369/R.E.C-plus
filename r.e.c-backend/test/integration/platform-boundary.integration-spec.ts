@@ -171,6 +171,7 @@ describe('Platform minimum privilege and explicit restore', () => {
       '/academic/teachers/load-summary',
       '/schedule/groups/' + group.id + '/entries',
       '/performance/groups/' + group.id,
+      '/communication/messages/capability',
       '/communication/messages/inbox',
       '/communication/messages/sent',
       '/performance/students/' + student.id + '/academic',

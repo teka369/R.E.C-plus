@@ -32,6 +32,7 @@ describe('RecoveryService (unit)', () => {
     user: { findFirst: jest.fn() },
     $queryRaw: jest.fn(),
     $transaction: jest.fn(),
+    institution: { findFirst: jest.fn() },
     auditLog: { create: jest.fn() },
     notification: { create: jest.fn() },
     pushToken: { findMany: jest.fn() },
@@ -694,7 +695,23 @@ describe('RecoveryService (unit)', () => {
   });
 
   describe('createMessage', () => {
+    it('mensajería libre cerrada: no persiste ni notifica', async () => {
+      setupRecoveryPeriodActive();
+      prisma.institution.findFirst.mockResolvedValue({
+        freeMessagingEnabled: false,
+      });
+      prisma.recoveryMessage.create.mockResolvedValue({ id: 1 });
+      await expect(
+        service.createMessage(profesor, 1, { body: 'Mensaje' }),
+      ).rejects.toThrow(ForbiddenException);
+      expect(prisma.recoveryMessage.create).not.toHaveBeenCalled();
+      expect(prisma.notification.create).not.toHaveBeenCalled();
+    });
+
     it('crea mensaje en solicitud', async () => {
+      prisma.institution.findFirst.mockResolvedValue({
+        freeMessagingEnabled: true,
+      });
       setupRecoveryPeriodActive();
       prisma.recoveryRequest.findUnique.mockResolvedValue(mockRequest);
       prisma.recoveryMessage.create.mockResolvedValue({

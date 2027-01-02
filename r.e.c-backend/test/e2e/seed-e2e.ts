@@ -136,7 +136,7 @@ async function main() {
     await resetSyntheticInstitution(prisma, SLUG);
 
     const institution = await prisma.institution.create({
-      data: { nombre: 'E2E Recedu', slug: SLUG },
+      data: { nombre: 'E2E Recedu', slug: SLUG, freeMessagingEnabled: true },
     });
     const period = await prisma.academicPeriod.create({
       data: {

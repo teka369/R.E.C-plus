@@ -165,7 +165,7 @@ export default function DocenteRecuperacionesPage() {
   const [messageDrafts,setMessageDrafts]=useState<Record<number,string>>({});
   const messageBody=selectedRequestId?messageDrafts[selectedRequestId]??'':'';
   const setMessageBody=(value:string)=>{if(selectedRequestId)setMessageDrafts(prev=>({...prev,[selectedRequestId]:value}));};
-  const {messages,sendMessage,isConnected,sending}=useRecoveryChat(selectedRequestId,initialMessages);
+  const {messages,sendMessage,isConnected,sending,freeMessagingEnabled}=useRecoveryChat(selectedRequestId,initialMessages);
   const filteredRequests=requests;
   const disabled=periodLoading||!periodActive||selectedRequest?.currentAssignment!==true;
 
@@ -838,7 +838,7 @@ export default function DocenteRecuperacionesPage() {
                     {detailLoading && <p className="text-sm text-rec-text-subtle">Cargando mensajes...</p>}
                     <div className="max-h-80 overflow-y-auto space-y-2 rounded-lg border border-rec-border-default bg-rec-bg-base p-3">
                       {messages.length === 0 && !detailLoading && !detailError && (
-                        <p className="py-4 text-center text-sm text-rec-text-subtle">Sin mensajes. Inicia la conversación.</p>
+                        <p className="py-4 text-center text-sm text-rec-text-subtle">No hay mensajes en el historial.</p>
                       )}
                       {messages.map((msg) => {
                         const isMe = msg.authorId === Number(user?.id);
@@ -868,7 +868,12 @@ export default function DocenteRecuperacionesPage() {
                         );
                       })}
                     </div>
-                    <form onSubmit={onSendMessage} className="flex gap-2">
+                    {!freeMessagingEnabled && (
+                      <p role="status" className="rounded-lg border border-rec-border-default p-3 text-sm text-rec-text-muted">
+                        Mensajería libre no disponible. Consulta la ruta de convivencia de tu colegio con Secretaría.
+                      </p>
+                    )}
+                    {freeMessagingEnabled && <form onSubmit={onSendMessage} className="flex gap-2">
                       <input
                         className="min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[color:var(--rec-primary)]"
                         style={{ borderColor: "var(--rec-soft)" }}
@@ -887,7 +892,7 @@ export default function DocenteRecuperacionesPage() {
                       >
                         {sending?"Enviando…":"Enviar"}
                       </button>
-                    </form>
+                    </form>}
                   </div>
                 )}
               </div>

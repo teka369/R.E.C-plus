@@ -35,6 +35,7 @@ import {
 } from '../common/dto/pagination.dto';
 
 import { Actor } from '../common/tenant';
+import { requireFreeMessaging } from '../common/free-messaging-policy';
 import { lockAcademicRecoveryActor } from '../common/academic-offering-write';
 import { AuditContextService } from '../common/audit-context.service';
 import { activeRecoveryWindow } from '../common/recovery-window';
@@ -1178,6 +1179,8 @@ export class RecoveryService extends TenantScopedService {
       actor,
       requestId,
       async (tx, req) => {
+        // withRequestWrite has revalidated the actor and holds the school lock.
+        await requireFreeMessaging(tx, this.getActorInstitutionId(actor));
         const saved = await tx.recoveryMessage.create({
           data: { requestId, authorId: actor.userId, body },
           include: {
