@@ -59,3 +59,7 @@ Un volcado de la base no incluye los archivos.
 ## Qué no hace este repositorio
 
 No crea bases, no compra dominios y no publica la aplicación. El supervisor de procesos lo elige el administrador.
+
+## Validación previa al piloto
+
+Esta guía describe una instalación posible, no certifica el origen operativo de los dominios. Consulta el [acta de conciliación T-026](T026-CONCILIACION-INFRAESTRUCTURA.md) antes de decidir sobre despliegue, backups o datos reales. Requiere el mapa privado validado por el propietario; no ejecutar las comprobaciones de arranque o conectividad contra producción como parte de una auditoría de sólo lectura.
